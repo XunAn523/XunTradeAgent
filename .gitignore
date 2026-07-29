@@ -1,0 +1,38 @@
+# 本机研究资料，不纳入当前仓库
+不上传git文档/
+
+# 密钥与本机配置
+.env
+.env.*
+!.env.example
+secrets/
+credentials*.json
+*.pem
+*.key
+
+# Python / Java / Node 构建产物
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+dist/
+build/
+target/
+
+# 本地运行数据与产物
+data/
+artifacts/
+checkpoints/
+logs/
+*.parquet
+*.pt
+*.pth
+*.log
+
+# 本地基础设施卷与 IDE 文件
+infra/compose/.volumes/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
