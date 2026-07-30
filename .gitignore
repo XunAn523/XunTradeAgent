@@ -1,10 +1,5 @@
-# 本机研究资料不纳入当前仓库；本次确认的三份 MVP 基线文档例外并受版本管理。
-不上传git文档/*
-!不上传git文档/设计文档/
-不上传git文档/设计文档/*
-!不上传git文档/设计文档/XunTradeAgent-最小MVP技术实现设计.md
-!不上传git文档/设计文档/XunTradeAgent-MVP最终实施规范.md
-!不上传git文档/设计文档/XunTradeAgent-MVP详细目录树.md
+# 本机研究资料与设计文档，不纳入当前仓库
+不上传git文档/
 
 # 密钥与本机配置
 .env
