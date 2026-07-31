@@ -5,6 +5,7 @@ import ResearchRunPage from './pages/ResearchRunPage';
 import MarketCanvasPage from './pages/MarketCanvasPage';
 import FactorBacktestPage from './pages/FactorBacktestPage';
 import PaperTradingPage from './pages/PaperTradingPage';
+import TradingTerminalPage from './pages/TradingTerminalPage';
 
 export default function App() {
   return (
@@ -14,6 +15,7 @@ export default function App() {
         <Route path="/research" element={<ResearchRunPage />} />
         <Route path="/market" element={<MarketCanvasPage />} />
         <Route path="/factors" element={<FactorBacktestPage />} />
+        <Route path="/terminal" element={<TradingTerminalPage />} />
         <Route path="/paper" element={<PaperTradingPage />} />
         <Route path="*" element={<Navigate to="/research" replace />} />
       </Routes>

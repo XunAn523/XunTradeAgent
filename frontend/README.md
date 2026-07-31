@@ -15,6 +15,7 @@ pnpm dev
 - `/research`：Agent 研究过程演示
 - `/market`：静态市场画布
 - `/factors`：因子和回测报告
+- `/terminal`：MT5 风格的 Paper 交易终端
 - `/paper`：Paper 订单审计阅读器
 
 `/research` 是默认路由。页面上的“播放”“批准”和“提交”相关控件只改变内存中的演示状态，不会产生订单。
