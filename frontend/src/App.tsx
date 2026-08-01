@@ -7,6 +7,7 @@ import FactorBacktestPage from './pages/FactorBacktestPage';
 import PaperTradingPage from './pages/PaperTradingPage';
 import TradingTerminalPage from './pages/TradingTerminalPage';
 import WatchlistPage from './pages/WatchlistPage';
+import StrategyPage from './pages/StrategyPage';
 
 export default function App() {
   return (
@@ -15,6 +16,7 @@ export default function App() {
         <Route path="/workspace" element={<WorkspacePage />} />
         <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/research" element={<ResearchRunPage />} />
+        <Route path="/strategies" element={<StrategyPage />} />
         <Route path="/market" element={<MarketCanvasPage />} />
         <Route path="/factors" element={<FactorBacktestPage />} />
         <Route path="/terminal" element={<TradingTerminalPage />} />

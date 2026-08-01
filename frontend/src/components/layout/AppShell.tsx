@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { BarChart3, Bot, ChartNoAxesCombined, ChevronLeft, ChevronRight, FlaskConical, LayoutGrid, MoreHorizontal, PanelRightOpen, Search, Settings2, ShieldCheck, Star, TrendingUp, UserRound } from 'lucide-react';
+import { BarChart3, Bot, ChartNoAxesCombined, ChevronLeft, ChevronRight, FlaskConical, LayoutGrid, MoreHorizontal, PanelRightOpen, Search, Settings2, ShieldCheck, Star, TrendingUp, UserRound, Workflow } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { demoThreads, demoWorkspaces } from '../../demo/data';
 import './AppShell.css';
@@ -10,6 +10,7 @@ const navigation = [
   { to: '/workspace', label: '总览', icon: LayoutGrid },
   { to: '/watchlist', label: '自选资产', icon: Star },
   { to: '/research', label: 'Agent 研究', icon: Bot },
+  { to: '/strategies', label: '自动化策略', icon: Workflow },
   { to: '/terminal', label: '交易终端', icon: TrendingUp },
   { to: '/market', label: '市场画布', icon: ChartNoAxesCombined },
   { to: '/factors', label: '因子与回测', icon: FlaskConical },
