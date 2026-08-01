@@ -13,6 +13,7 @@ import {
   type MarketProvider,
   searchMarketInstruments,
 } from '../services/marketApi';
+import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import './pages.css';
 
 const timeframeOrder: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
@@ -58,42 +59,6 @@ function apiErrorMessage(error: unknown) {
     return error.code ? `${error.code}：${error.message}` : error.message;
   }
   return '市场数据请求失败，请稍后重试。';
-}
-
-function MarketCandleChart({ name, symbol, bars, precision }: { name: string; symbol: string; bars: ChartBar[]; precision: number }) {
-  const width = 860;
-  const height = 390;
-  const pad = { top: 24, right: 76, bottom: 34, left: 16 };
-  const highs = bars.map((bar) => bar[1]);
-  const lows = bars.map((bar) => bar[2]);
-  const rawMin = Math.min(...lows);
-  const rawMax = Math.max(...highs);
-  const range = Math.max(rawMax - rawMin, Math.abs(rawMax) * .01, 1);
-  const min = rawMin - range * .08;
-  const max = rawMax + range * .08;
-  const usableWidth = width - pad.left - pad.right;
-  const usableHeight = height - pad.top - pad.bottom;
-  const step = usableWidth / bars.length;
-  const y = (value: number) => pad.top + (max - value) / (max - min) * usableHeight;
-  const average = bars.map((_, index) => bars.slice(Math.max(0, index - 5), index + 1).reduce((sum, bar) => sum + bar[3], 0) / Math.min(index + 1, 6));
-  const movingAverage = average.map((value, index) => `${pad.left + step * index + step / 2},${y(value)}`).join(' ');
-  const latest = bars.at(-1)?.[3] ?? 0;
-
-  return <svg className="candle-chart market-data-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${name} ${symbol} K 线图`}>
-    {[0, .2, .4, .6, .8, 1].map((fraction) => <line key={fraction} x1={pad.left} x2={width - pad.right} y1={pad.top + usableHeight * fraction} y2={pad.top + usableHeight * fraction} className="chart-grid" />)}
-    {[0, .25, .5, .75, 1].map((fraction) => <text key={fraction} x={width - pad.right + 10} y={pad.top + usableHeight * fraction + 4} className="chart-axis">{formatPrice(max - (max - min) * fraction, precision)}</text>)}
-    {bars.map(([open, high, low, close], index) => {
-      const x = pad.left + step * index + step / 2;
-      const up = close >= open;
-      const color = up ? 'var(--color-profit)' : 'var(--color-loss)';
-      const top = y(Math.max(open, close));
-      const bottom = y(Math.min(open, close));
-      return <g key={`${symbol}-${index}`}><line x1={x} x2={x} y1={y(high)} y2={y(low)} stroke={color} strokeWidth="1.5" /><rect x={x - Math.max(3, step * .25)} y={top} width={Math.max(6, step * .5)} height={Math.max(2, bottom - top)} fill={color} rx="1" /></g>;
-    })}
-    <polyline points={movingAverage} fill="none" stroke="#7f9bca" strokeWidth="2" strokeLinejoin="round" />
-    <line x1={pad.left} x2={width - pad.right} y1={y(latest)} y2={y(latest)} className="market-data-chart__quote-line" /><rect x={width - pad.right + 4} y={y(latest) - 11} width="64" height="21" rx="3" className="market-data-chart__quote-box" /><text x={width - pad.right + 36} y={y(latest) + 4} textAnchor="middle" className="market-data-chart__quote-text">{formatPrice(latest, precision)}</text>
-    <text x={pad.left} y={height - 12} className="chart-axis">历史</text><text x={width * .47} y={height - 12} className="chart-axis">K 线</text><text x={width - pad.right - 20} y={height - 12} className="chart-axis">当前</text>
-  </svg>;
 }
 
 export default function MarketCanvasPage() {
@@ -219,7 +184,7 @@ export default function MarketCanvasPage() {
     {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>已登记的 A 股标的：</span>{['600519', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
       <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div></section>
       <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button is-active" type="button"><Layers3 size={15} /> 规范字段</button><button className="toolbar-button" type="button" disabled><SlidersHorizontal size={15} /> 指标</button><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
-      {chartBars.length ? <div className="market-data-layout"><main className="market-chart-card"><div className="market-chart-card__header"><span><CandlestickChart size={17} /> {interval} K 线 · {selected.venue_id}</span><span>EMA 6 · CanonicalMarketBar</span></div><MarketCandleChart name={selected.display_name} symbol={selected.symbol} bars={chartBars} precision={precision} /><div className="chart-legend"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span>统一报价货币 {selected.quote_currency}</span></div></main><aside className="market-aside"><div className="market-aside__card"><div className="panel-title"><span>数据中台投影</span><span className={`status-chip${barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ' status-chip--success'}`}>{barsResult?.cache_status}</span></div><dl className="metric-list"><div><dt>provider_id</dt><dd>{source?.provider_id}</dd></div><div><dt>transformer</dt><dd>{latestBar?.source.transformer_version}</dd></div><div><dt>quality</dt><dd><span className="market-quality"><Check size={12} /> {latestBar?.quality_status}</span></dd></div><div><dt>fetched_at</dt><dd>{barsResult ? new Date(barsResult.fetched_at).toLocaleTimeString() : '—'}</dd></div><div><dt>latency</dt><dd>{barsResult?.provider_latency_ms ?? '—'} ms</dd></div></dl></div><div className="market-aside__card market-aside__card--accent"><ScanSearch size={19} /><h3>统一资产与来源映射</h3><p>前端仅提交 <code>instrument_id</code> 与规范周期；不会暴露或拼接 Provider 私有 secid、klt 参数。</p><button className="secondary-button" type="button" onClick={() => navigate('/watchlist')}>查看自选资产 <ArrowRight size={15} /></button></div><div className="market-aside__card"><div className="panel-title"><span>快照规格</span><span>{latestBar?.is_closed ? '已闭合' : '形成中'}</span></div><dl className="metric-list"><div><dt>timeframe</dt><dd>{interval}</dd></div><div><dt>venue</dt><dd>{selected.venue_id}</dd></div><div><dt>quote_currency</dt><dd>{selected.quote_currency}</dd></div><div><dt>schema</dt><dd>CanonicalMarketBar</dd></div></dl></div></aside></div> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
+      {chartBars.length ? <div className="market-data-layout"><main className="market-chart-card"><div className="market-chart-card__header"><span><CandlestickChart size={17} /> {interval} K 线 · {selected.venue_id}</span><span>EMA 6 · 成交量 · CanonicalMarketBar</span></div><InteractiveCandlestickChart name={selected.display_name} symbol={selected.symbol} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><div className="chart-legend"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span>统一报价货币 {selected.quote_currency}</span></div></main><aside className="market-aside"><div className="market-aside__card"><div className="panel-title"><span>数据中台投影</span><span className={`status-chip${barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ' status-chip--success'}`}>{barsResult?.cache_status}</span></div><dl className="metric-list"><div><dt>provider_id</dt><dd>{source?.provider_id}</dd></div><div><dt>transformer</dt><dd>{latestBar?.source.transformer_version}</dd></div><div><dt>quality</dt><dd><span className="market-quality"><Check size={12} /> {latestBar?.quality_status}</span></dd></div><div><dt>fetched_at</dt><dd>{barsResult ? new Date(barsResult.fetched_at).toLocaleTimeString() : '—'}</dd></div><div><dt>latency</dt><dd>{barsResult?.provider_latency_ms ?? '—'} ms</dd></div></dl></div><div className="market-aside__card market-aside__card--accent"><ScanSearch size={19} /><h3>统一资产与来源映射</h3><p>前端仅提交 <code>instrument_id</code> 与规范周期；不会暴露或拼接 Provider 私有 secid、klt 参数。</p><button className="secondary-button" type="button" onClick={() => navigate('/watchlist')}>查看自选资产 <ArrowRight size={15} /></button></div><div className="market-aside__card"><div className="panel-title"><span>快照规格</span><span>{latestBar?.is_closed ? '已闭合' : '形成中'}</span></div><dl className="metric-list"><div><dt>timeframe</dt><dd>{interval}</dd></div><div><dt>venue</dt><dd>{selected.venue_id}</dd></div><div><dt>quote_currency</dt><dd>{selected.quote_currency}</dd></div><div><dt>schema</dt><dd>CanonicalMarketBar</dd></div></dl></div></aside></div> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
     </>}
   </section>;
 }
