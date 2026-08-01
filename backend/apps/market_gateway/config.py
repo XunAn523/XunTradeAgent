@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class MarketGatewaySettings:
+    cache_backend: str = "memory"
+    redis_url: str = "redis://localhost:6379/0"
+    catalog_backend: str = "seeded"
+    database_url: str = "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
+    provider_rate_per_second: float = 1.0
+    provider_burst: float = 2.0
+    provider_max_inflight: int = 4
+    provider_failure_threshold: int = 5
+    provider_circuit_break_seconds: int = 60
+
+    @classmethod
+    def from_environment(cls) -> "MarketGatewaySettings":
+        return cls(
+            cache_backend=os.getenv("MARKET_CACHE_BACKEND", "memory").casefold(),
+            redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+            catalog_backend=os.getenv("CATALOG_BACKEND", "seeded").casefold(),
+            database_url=os.getenv(
+                "DATABASE_URL",
+                "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
+            ),
+            provider_rate_per_second=float(os.getenv("PROVIDER_RATE_PER_SECOND", "1")),
+            provider_burst=float(os.getenv("PROVIDER_BURST", "2")),
+            provider_max_inflight=int(os.getenv("PROVIDER_MAX_INFLIGHT", "4")),
+            provider_failure_threshold=int(os.getenv("PROVIDER_FAILURE_THRESHOLD", "5")),
+            provider_circuit_break_seconds=int(os.getenv("PROVIDER_CIRCUIT_BREAK_SECONDS", "60")),
+        )

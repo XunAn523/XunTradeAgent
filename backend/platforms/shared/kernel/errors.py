@@ -1,0 +1,64 @@
+"""Stable application errors exposed through API and gRPC adapters."""
+
+from __future__ import annotations
+
+
+class DataHubError(Exception):
+    """Base error carrying a stable, client-safe code."""
+
+    code = "DATA_HUB_ERROR"
+    status_code = 400
+
+    def __init__(self, message: str, *, details: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        self.details = details or {}
+
+
+class ProviderNotEnabledError(DataHubError):
+    code = "PROVIDER_NOT_ENABLED"
+    status_code = 404
+
+
+class UnknownInstrumentMappingError(DataHubError):
+    code = "UNKNOWN_INSTRUMENT_MAPPING"
+    status_code = 404
+
+
+class TimeframeNotSupportedError(DataHubError):
+    code = "TIMEFRAME_NOT_SUPPORTED"
+    status_code = 422
+
+
+class HistoryRangeNotAvailableError(DataHubError):
+    code = "HISTORY_RANGE_NOT_AVAILABLE"
+    status_code = 422
+
+
+class UpstreamRateLimitedError(DataHubError):
+    code = "UPSTREAM_RATE_LIMITED"
+    status_code = 429
+
+
+class UpstreamSchemaInvalidError(DataHubError):
+    code = "UPSTREAM_SCHEMA_INVALID"
+    status_code = 502
+
+
+class ProviderUnavailableError(DataHubError):
+    code = "PROVIDER_UNAVAILABLE"
+    status_code = 503
+
+
+class CacheMissError(DataHubError):
+    code = "CACHE_MISS"
+    status_code = 404
+
+
+class RefreshNotAllowedError(DataHubError):
+    code = "REFRESH_NOT_ALLOWED"
+    status_code = 403
+
+
+class InvalidMarketDataError(DataHubError):
+    code = "INVALID_MARKET_DATA"
+    status_code = 422

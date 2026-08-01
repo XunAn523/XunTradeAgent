@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+
+from platforms.data_hub.application.derive_4h_bars import derive_4h_bars
+from platforms.data_hub.domain.canonical_market_bar import BarQueryResult
+from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
+from platforms.data_hub.domain.quality import CacheStatus, Freshness
+from platforms.data_hub.domain.provider_capability import ProviderStatus
+from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.factories.data_source_factory import DataSourceFactory
+from platforms.data_hub.factories.format_transformer_factory import FormatTransformerFactory
+from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
+from platforms.data_hub.ports.market_cache import CachedBars, MarketCache
+from platforms.data_hub.ports.market_calendar_reader import MarketCalendarReader
+from platforms.data_hub.ports.market_data_provider import ProviderBarRequest
+from platforms.data_hub.ports.provider_rate_limiter import ProviderRateLimiter
+from platforms.data_hub.ports.singleflight import SingleFlightCoordinator
+from platforms.shared.kernel.errors import (
+    CacheMissError,
+    ProviderNotEnabledError,
+    RefreshNotAllowedError,
+    TimeframeNotSupportedError,
+    UnknownInstrumentMappingError,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+class MarketQueryService:
+    """Read-through market query service with no market database persistence."""
+
+    _ttl_seconds = {
+        CanonicalTimeframe.M1: (10, 45),
+        CanonicalTimeframe.M5: (20, 120),
+        CanonicalTimeframe.M15: (20, 120),
+        CanonicalTimeframe.M30: (20, 120),
+        CanonicalTimeframe.H1: (20, 120),
+        CanonicalTimeframe.H4: (20, 120),
+        CanonicalTimeframe.D1: (600, 43_200),
+        CanonicalTimeframe.MONTH1: (1_800, 604_800),
+    }
+
+    def __init__(
+        self,
+        catalog: InstrumentCatalogRepository,
+        calendars: MarketCalendarReader,
+        providers: DataSourceFactory,
+        transformers: FormatTransformerFactory,
+        cache: MarketCache,
+        limiter: ProviderRateLimiter,
+        singleflight: SingleFlightCoordinator,
+    ) -> None:
+        self._catalog = catalog
+        self._calendars = calendars
+        self._providers = providers
+        self._transformers = transformers
+        self._cache = cache
+        self._limiter = limiter
+        self._singleflight_coordinator = singleflight
+
+    async def execute(self, query: BarQuery, *, allow_refresh: bool = False) -> BarQueryResult:
+        if query.cache_policy is CachePolicy.REFRESH and not allow_refresh:
+            raise RefreshNotAllowedError("Forced refresh is not available to the market UI")
+        provider = self._providers.create(query.provider_id)
+        capabilities = provider.capabilities()
+        if capabilities.status is not ProviderStatus.ENABLED:
+            raise ProviderNotEnabledError(f"Provider '{query.provider_id}' is not enabled")
+        if not capabilities.supports_timeframe(query.timeframe):
+            raise TimeframeNotSupportedError(
+                f"Provider '{query.provider_id}' does not support '{query.timeframe.value}'"
+            )
+        if query.timeframe is CanonicalTimeframe.H4:
+            return await self._execute_derived_4h(query)
+        return await self._execute_native(query)
+
+    async def _execute_native(self, query: BarQuery) -> BarQueryResult:
+        mapping = await self._catalog.get_mapping(
+            query.instrument_id, query.provider_id, datetime.now(timezone.utc)
+        )
+        if mapping is None:
+            raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
+        cache_key = self._cache_key(query, mapping.mapping_version)
+        cached = await self._cache.get_bars(cache_key)
+        age_seconds = self._age_seconds(cached)
+        soft_ttl, hard_ttl = self._ttl_seconds[query.timeframe]
+
+        if query.cache_policy is CachePolicy.CACHE_ONLY:
+            if cached is None or age_seconds > hard_ttl:
+                raise CacheMissError("No valid market cache entry exists")
+            return self._result_from_cached(query, cached, CacheStatus.FRESH if age_seconds <= soft_ttl else CacheStatus.STALE)
+
+        if query.cache_policy is CachePolicy.CACHE_FIRST and cached is not None:
+            if age_seconds <= soft_ttl:
+                return self._result_from_cached(query, cached, CacheStatus.FRESH)
+            if age_seconds <= hard_ttl:
+                asyncio.create_task(self._refresh_in_background(query, cache_key, cached.created_at))
+                return self._result_from_cached(query, cached, CacheStatus.STALE_REVALIDATING)
+
+        try:
+            refreshed = await self._refresh(query, cache_key, cached.created_at if cached else None)
+        except Exception:
+            if cached is not None and age_seconds <= hard_ttl and query.cache_policy is CachePolicy.REFRESH:
+                return self._result_from_cached(query, cached, CacheStatus.STALE)
+            raise
+        return self._result_from_cached(query, refreshed, CacheStatus.MISS)
+
+    async def _execute_derived_4h(self, query: BarQuery) -> BarQueryResult:
+        hourly_query = BarQuery(
+            provider_id=query.provider_id,
+            instrument_id=query.instrument_id,
+            timeframe=CanonicalTimeframe.H1,
+            adjustment=query.adjustment,
+            limit=min(500, max(8, query.limit * 4)),
+            include_forming=query.include_forming,
+            cache_policy=query.cache_policy,
+        )
+        hourly_result = await self._execute_native(hourly_query)
+        calendar = await self._calendars.get_for_instrument(query.instrument_id)
+        bars = derive_4h_bars(hourly_result.bars, calendar, query.include_forming)[-query.limit :]
+        return BarQueryResult(
+            bars=bars,
+            cache_status=hourly_result.cache_status,
+            freshness=hourly_result.freshness,
+            fetched_at=hourly_result.fetched_at,
+            observed_at=hourly_result.observed_at,
+            stale_age_ms=hourly_result.stale_age_ms,
+            provider_latency_ms=hourly_result.provider_latency_ms,
+        )
+
+    async def _refresh(self, query: BarQuery, cache_key: str, requested_created_at: datetime | None) -> CachedBars:
+        async with self._singleflight_coordinator.lock(cache_key):
+            current = await self._cache.get_bars(cache_key)
+            if current is not None and (
+                requested_created_at is None or current.created_at > requested_created_at
+            ):
+                return current
+            instrument = await self._catalog.get(query.instrument_id)
+            if instrument is None:
+                raise UnknownInstrumentMappingError(f"Unknown instrument '{query.instrument_id}'")
+            mapping = await self._catalog.get_mapping(
+                query.instrument_id, query.provider_id, datetime.now(timezone.utc)
+            )
+            if mapping is None:
+                raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
+            calendar = await self._calendars.get_for_instrument(query.instrument_id)
+            provider = self._providers.create(query.provider_id)
+            await self._limiter.acquire(query.provider_id)
+            try:
+                page = await provider.fetch_bars(
+                    ProviderBarRequest(
+                        provider_symbol=mapping.provider_symbol,
+                        timeframe=query.timeframe,
+                        adjustment=query.adjustment,
+                        limit=query.limit,
+                    )
+                )
+                transformer = self._transformers.resolve(
+                    query.provider_id,
+                    instrument.asset_class,
+                    "BAR",
+                    page.provider_schema_version,
+                )
+                bars = tuple(transformer.to_canonical(page, instrument, mapping, calendar))
+                if not query.include_forming:
+                    bars = tuple(bar for bar in bars if bar.is_closed)
+                bars = bars[-query.limit :]
+                value = CachedBars(
+                    bars=bars,
+                    fetched_at=page.fetched_at,
+                    observed_at=page.observed_at,
+                    provider_latency_ms=page.provider_latency_ms,
+                    created_at=datetime.now(timezone.utc),
+                )
+                _, hard_ttl = self._ttl_seconds[query.timeframe]
+                await self._cache.set_bars(cache_key, value, hard_ttl)
+                await self._cache.set_raw(self._raw_cache_key(query, mapping.provider_symbol), page.raw_response, min(hard_ttl, 120))
+                await self._limiter.record_success(query.provider_id)
+                return value
+            except Exception:
+                await self._limiter.record_failure(query.provider_id)
+                raise
+
+    async def _refresh_in_background(
+        self,
+        query: BarQuery,
+        cache_key: str,
+        requested_created_at: datetime,
+    ) -> None:
+        try:
+            await self._refresh(query, cache_key, requested_created_at)
+        except Exception:
+            logger.warning(
+                "background market refresh failed",
+                exc_info=True,
+                extra={"provider_id": query.provider_id, "instrument_id": query.instrument_id},
+            )
+
+    @staticmethod
+    def _age_seconds(cached: CachedBars | None) -> float:
+        if cached is None:
+            return float("inf")
+        return max(0.0, (datetime.now(timezone.utc) - cached.created_at).total_seconds())
+
+    @staticmethod
+    def _cache_key(query: BarQuery, mapping_version: str) -> str:
+        return (
+            f"market:bars:v1:{query.provider_id}:{query.instrument_id}:{query.timeframe.value}:"
+            f"{query.adjustment.value}:{query.range_bucket}:eastmoney-kline-v1:{mapping_version}"
+        )
+
+    @staticmethod
+    def _raw_cache_key(query: BarQuery, provider_symbol: str) -> str:
+        return (
+            f"market:raw:v1:{query.provider_id}:{provider_symbol}:{query.timeframe.value}:"
+            f"{query.adjustment.value}:{query.range_bucket}"
+        )
+
+    @staticmethod
+    def _result_from_cached(query: BarQuery, cached: CachedBars, status: CacheStatus) -> BarQueryResult:
+        age_ms = round(max(0.0, (datetime.now(timezone.utc) - cached.created_at).total_seconds()) * 1000)
+        freshness = Freshness.FRESH if status is CacheStatus.FRESH else Freshness.STALE
+        return BarQueryResult(
+            bars=cached.bars[-query.limit :],
+            cache_status=status,
+            freshness=freshness,
+            fetched_at=cached.fetched_at,
+            observed_at=cached.observed_at,
+            stale_age_ms=age_ms,
+            provider_latency_ms=cached.provider_latency_ms,
+        )

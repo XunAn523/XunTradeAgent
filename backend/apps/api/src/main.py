@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from apps.api.src.config import ApiSettings
+from apps.api.src.routers.health import router as health_router
+from apps.api.src.routers.market import router as market_router
+from apps.market_gateway.bootstrap import build_services
+from platforms.shared.kernel.errors import DataHubError
+
+
+def create_app() -> FastAPI:
+    settings = ApiSettings.from_environment()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.market_services = build_services()
+        try:
+            yield
+        finally:
+            await app.state.market_services.close()
+
+    app = FastAPI(title=settings.title, version=settings.version, lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=False,
+        allow_methods=["GET", "OPTIONS"],
+        allow_headers=["Accept", "Content-Type", "X-Request-ID"],
+        max_age=600,
+    )
+
+    @app.exception_handler(DataHubError)
+    async def handle_data_hub_error(_: Request, error: DataHubError) -> JSONResponse:
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"error": {"code": error.code, "message": str(error), "details": error.details}},
+        )
+
+    app.include_router(health_router)
+    app.include_router(market_router)
+    return app
+
+
+app = create_app()

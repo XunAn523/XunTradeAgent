@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from apps.market_gateway.config import MarketGatewaySettings
+from platforms.data_hub.adapters.cache.memory_market_cache import MemoryMarketCache
+from platforms.data_hub.adapters.cache.in_process_singleflight import InProcessSingleFlight
+from platforms.data_hub.adapters.cache.redis_market_cache import RedisMarketCache
+from platforms.data_hub.adapters.cache.redis_singleflight_coordinator import RedisSingleFlightCoordinator
+from platforms.data_hub.adapters.providers.eastmoney_public.client import EastMoneyHttpClient
+from platforms.data_hub.adapters.providers.eastmoney_public.provider import EastMoneyProvider
+from platforms.data_hub.adapters.rate_limit.in_memory_provider_limiter import InMemoryProviderLimiter
+from platforms.data_hub.adapters.rate_limit.redis_provider_limiter import RedisProviderLimiter
+from platforms.data_hub.adapters.repositories.postgres.market_calendar_repository import ChinaEquityCalendarReader
+from platforms.data_hub.adapters.repositories.postgres.instrument_catalog_repository import (
+    PostgresInstrumentCatalogRepository,
+)
+from platforms.data_hub.adapters.repositories.postgres.postgres_market_calendar_reader import (
+    PostgresMarketCalendarReader,
+)
+from platforms.data_hub.adapters.repositories.postgres.seeded_catalog_repository import SeededInstrumentCatalogRepository
+from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
+from platforms.data_hub.factories.data_source_factory import DataSourceFactory
+from platforms.data_hub.factories.format_transformer_factory import FormatTransformerFactory
+from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
+from platforms.data_hub.transformers.eastmoney_kline_v1 import EastMoneyKlineV1Transformer
+from platforms.data_hub.domain.instrument import AssetClass
+
+
+@dataclass(frozen=True, slots=True)
+class MarketGatewayServices:
+    query_bars: MarketQueryService
+    search_instruments: SearchCatalogInstruments
+    providers: DataSourceFactory
+    _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
+
+    async def close(self) -> None:
+        for callback in self._close_callbacks:
+            await callback()
+
+
+def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatewayServices:
+    settings = settings or MarketGatewaySettings.from_environment()
+    timeframe_mapping = TimeframeMappingFactory()
+    provider = EastMoneyProvider(EastMoneyHttpClient(), timeframe_mapping)
+    providers = DataSourceFactory([provider])
+    transformers = FormatTransformerFactory(
+        [(AssetClass.EQUITY, "BAR", EastMoneyKlineV1Transformer())]
+    )
+    close_callbacks: list[Callable[[], Awaitable[None]]] = []
+    if settings.cache_backend == "redis":
+        cache = RedisMarketCache.from_url(settings.redis_url)
+        limiter = RedisProviderLimiter(
+            cache.client,
+            rate_per_second=settings.provider_rate_per_second,
+            burst=settings.provider_burst,
+            max_inflight=settings.provider_max_inflight,
+            failure_threshold=settings.provider_failure_threshold,
+            circuit_break_seconds=settings.provider_circuit_break_seconds,
+        )
+        singleflight = RedisSingleFlightCoordinator(cache.client)
+        close_callbacks.append(cache.close)
+    elif settings.cache_backend == "memory":
+        cache = MemoryMarketCache()
+        limiter = InMemoryProviderLimiter(
+            rate_per_second=settings.provider_rate_per_second,
+            burst=settings.provider_burst,
+            max_inflight=settings.provider_max_inflight,
+            failure_threshold=settings.provider_failure_threshold,
+            circuit_break_seconds=settings.provider_circuit_break_seconds,
+        )
+        singleflight = InProcessSingleFlight()
+    else:
+        raise ValueError("MARKET_CACHE_BACKEND must be 'memory' or 'redis'")
+    if settings.catalog_backend == "postgres":
+        catalog = PostgresInstrumentCatalogRepository(settings.database_url)
+        calendars = PostgresMarketCalendarReader(catalog)
+        close_callbacks.append(catalog.close)
+    elif settings.catalog_backend == "seeded":
+        catalog = SeededInstrumentCatalogRepository()
+        calendars = ChinaEquityCalendarReader()
+    else:
+        raise ValueError("CATALOG_BACKEND must be 'seeded' or 'postgres'")
+    return MarketGatewayServices(
+        query_bars=MarketQueryService(
+            catalog,
+            calendars,
+            providers,
+            transformers,
+            cache,
+            limiter,
+            singleflight,
+        ),
+        search_instruments=SearchCatalogInstruments(catalog, providers),
+        providers=providers,
+        _close_callbacks=tuple(close_callbacks),
+    )
