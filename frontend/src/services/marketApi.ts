@@ -1,0 +1,133 @@
+export type AssetClass = 'EQUITY' | 'FUTURE' | 'CRYPTO' | 'FX_SPOT';
+export type CanonicalTimeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1month';
+
+export type MarketProvider = {
+  provider_id: string;
+  status: 'ENABLED' | 'RESERVED' | 'DISABLED';
+  source_kind: string;
+  quality_tier: string;
+  asset_classes: AssetClass[];
+  native_timeframes: CanonicalTimeframe[];
+  derived_timeframes: CanonicalTimeframe[];
+  supports_instrument_search: boolean;
+};
+
+export type CatalogInstrument = {
+  instrument_id: string;
+  asset_class: AssetClass;
+  venue_id: string;
+  symbol: string;
+  display_name: string;
+  quote_currency: string;
+  volume_unit: string;
+  native_timeframes: CanonicalTimeframe[];
+  derived_timeframes: CanonicalTimeframe[];
+};
+
+export type CanonicalMarketBar = {
+  instrument_id: string;
+  timeframe: CanonicalTimeframe;
+  open_time: string;
+  close_time: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: string | null;
+  turnover: string | null;
+  price_currency: string;
+  price_basis: string;
+  volume_unit: string;
+  is_closed: boolean;
+  revision: number;
+  quality_status: 'AVAILABLE' | 'PRELIMINARY' | 'STALE';
+  derived_from_timeframe: CanonicalTimeframe | null;
+  source: {
+    provider_id: string;
+    provider_schema_version: string;
+    mapping_version: string;
+    transformer_version: string;
+  };
+};
+
+export type MarketBarsResult = {
+  bars: CanonicalMarketBar[];
+  provider_id: string | null;
+  cache_status: 'FRESH' | 'STALE' | 'STALE_REVALIDATING' | 'MISS';
+  freshness: 'FRESH' | 'STALE';
+  fetched_at: string;
+  observed_at: string;
+  stale_age_ms: number;
+  provider_latency_ms: number;
+};
+
+type ApiErrorPayload = { error?: { code?: string; message?: string } };
+
+export class MarketApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'MarketApiError';
+  }
+}
+
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+
+async function request<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
+  const url = new URL(`${apiBaseUrl}${path}`);
+  Object.entries(query).forEach(([key, value]) => {
+    if (value !== undefined) url.searchParams.set(key, String(value));
+  });
+
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { Accept: 'application/json' } });
+  } catch {
+    throw new MarketApiError('无法连接市场 API。请确认后端已在 http://127.0.0.1:8000 启动。', 0);
+  }
+
+  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
+  if (!response.ok) {
+    throw new MarketApiError(
+      payload.error?.message ?? `市场 API 请求失败（HTTP ${response.status}）`,
+      response.status,
+      payload.error?.code,
+    );
+  }
+  return payload;
+}
+
+export function listMarketProviders(): Promise<{ providers: MarketProvider[] }> {
+  return request('/v1/market/providers');
+}
+
+export function searchMarketInstruments(
+  providerId: string,
+  searchQuery: string,
+  assetClass?: AssetClass,
+): Promise<{ instruments: CatalogInstrument[] }> {
+  return request('/v1/market/instruments', {
+    provider_id: providerId,
+    query: searchQuery,
+    asset_class: assetClass,
+  });
+}
+
+export function getMarketBars(
+  providerId: string,
+  instrumentId: string,
+  timeframe: CanonicalTimeframe,
+): Promise<MarketBarsResult> {
+  return request('/v1/market/bars', {
+    provider_id: providerId,
+    instrument_id: instrumentId,
+    timeframe,
+    adjustment: 'NONE',
+    limit: 120,
+    include_forming: 'true',
+    cache_policy: 'CACHE_FIRST',
+  });
+}

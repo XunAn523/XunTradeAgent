@@ -1,26 +1,45 @@
 # XunTradeAgent Frontend
 
-当前目录提供 XunTradeAgent 的纯前端产品原型。所有页面使用本地 fixture，不调用后端、行情、Agent、MCP、SSE、WebSocket 或交易服务。
+此前端工作区提供 XunTradeAgent 的产品界面。除市场行情页外，其余页面仍为纯前端演示；它们不会调用 Agent、MCP、SSE、WebSocket 或交易服务。
+
+`/market` 已接入只读数据中台 API：页面先读取已启用的 Provider，再搜索后端 Catalog 中已审核的标的，最后按 Provider 支持的规范周期读取 K 线。它不会向浏览器暴露或拼接 Provider 私有参数，也不会使用 `REFRESH` 绕过后端缓存策略。
 
 ## 启动
 
+先启动后端：
+
 ```powershell
+cd ..\backend
+python -m pip install -e ".[dev]"
+uvicorn apps.api.src.main:app --app-dir . --reload
+```
+
+在本目录启动前端：
+
+```powershell
+Copy-Item .env.example .env
 pnpm install
 pnpm dev
 ```
 
-打开 Vite 输出的本地地址后，可访问：
+默认 API 地址为 `http://127.0.0.1:8000`，可在 `.env` 中设置：
+
+```text
+VITE_API_BASE_URL=http://127.0.0.1:8000
+```
+
+打开 Vite 输出的地址后，可访问：
 
 - `/workspace`：产品总览与功能导航
-- `/market`：多市场行情与数据来源选择（数据中台投影预览）
-- `/watchlist`：跨市场自选资产
+- `/market`：真实 Provider、Catalog 标的与规范 K 线；当前 MVP 可搜索 `600519`、`000001`
+- `/watchlist`：跨市场自选资产演示
 - `/research`：Agent 研究过程演示
-- `/strategies`：自动化策略登记与 TradeSignal 记录
-- `/factors`：按已登记策略选择的因子与回测报告
-- `/terminal`：MT5 风格的 Paper 交易终端
-- `/paper`：Paper 订单审计阅读器
+- `/strategies`：自动化策略登记与 TradeSignal 演示
+- `/factors`：因子与回测报告演示
+- `/terminal`：MT5 风格的 Paper 交易终端演示
+- `/paper`：Paper 订单审计阅读器演示
 
-`/workspace` 是默认路由。页面上的“播放”“批准”和“提交”相关控件只改变内存中的演示状态，不会产生订单。
+当前东财 Provider 的质量等级为 `DISPLAY_ONLY`：只可用于市场页面展示，不能作为回测、Agent 决策或交易输入。
 
 ## 授权复用
 
