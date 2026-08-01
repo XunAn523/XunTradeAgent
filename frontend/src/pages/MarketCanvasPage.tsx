@@ -1,9 +1,10 @@
-import { ArrowRight, CandlestickChart, Check, Database, Layers3, RefreshCw, ScanSearch, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, CandlestickChart, Check, Database, Layers3, RefreshCw, ScanSearch, Search, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './pages.css';
 
 type AssetMarket = 'A 股' | '期货' | '加密货币' | '美股' | '外汇';
+type MarketFilter = '全部' | AssetMarket;
 type ProviderOption = { id: string; label: string; state: '本地回放' | '适配器预留' };
 type Bar = [number, number, number, number];
 
@@ -40,7 +41,15 @@ const instruments: MarketInstrument[] = [
   { assetMarket: '外汇', instrumentId: 'FX:OTC:USD/CNH', symbol: 'USD/CNH', name: '美元 / 离岸人民币', venue: 'OTC', quoteCurrency: 'CNH', last: 7.1837, change: -0.06, precision: 4, timeframe: '4h', session: '交易中', transformer: 'mt5-bar-v1', sources: [{ id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' }, { id: 'mt5', label: 'MT5 Gateway', state: '适配器预留' }], bars: createBars(7.17, .045) },
 ];
 
-const markets: AssetMarket[] = ['A 股', '期货', '加密货币', '美股', '外汇'];
+const providers: ProviderOption[] = [
+  { id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' },
+  { id: 'mt5', label: 'MT5 Gateway', state: '适配器预留' },
+  { id: 'binance', label: 'Binance Gateway', state: '适配器预留' },
+  { id: 'tushare', label: 'A 股 Provider', state: '适配器预留' },
+  { id: 'us_equity', label: 'US Equity Gateway', state: '适配器预留' },
+];
+
+const markets: MarketFilter[] = ['全部', 'A 股', '期货', '加密货币', '美股', '外汇'];
 const timeframes = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
 
 function formatPrice(value: number, precision: number) {
@@ -74,37 +83,55 @@ function MarketCandleChart({ instrument }: { instrument: MarketInstrument }) {
 }
 
 export default function MarketCanvasPage() {
-  const [market, setMarket] = useState<AssetMarket>('A 股');
-  const initial = instruments.find((instrument) => instrument.assetMarket === market) ?? instruments[0];
-  const [sourceId, setSourceId] = useState(initial.sources[0].id);
-  const [interval, setInterval] = useState('1D');
+  const [sourceId, setSourceId] = useState('parquet_replay');
+  const [marketFilter, setMarketFilter] = useState<MarketFilter>('全部');
+  const [query, setQuery] = useState('');
+  const [resultId, setResultId] = useState<string | null>(null);
+  const [searchMessage, setSearchMessage] = useState('请选择数据来源后，输入标的代码或 instrument_id 进行搜索。');
+  const [interval, setInterval] = useState('1d');
   const navigate = useNavigate();
-  const selected = useMemo(() => instruments.find((instrument) => instrument.assetMarket === market) ?? instruments[0], [market]);
-  const source = selected.sources.find((item) => item.id === sourceId) ?? selected.sources[0];
-  const positive = selected.change >= 0;
+  const source = providers.find((item) => item.id === sourceId) ?? providers[0];
+  const eligibleInstruments = useMemo(() => instruments.filter((instrument) => instrument.sources.some((item) => item.id === source.id) && (marketFilter === '全部' || instrument.assetMarket === marketFilter)), [marketFilter, source.id]);
+  const selected = resultId ? instruments.find((instrument) => instrument.instrumentId === resultId) ?? null : null;
 
-  const changeMarket = (nextMarket: AssetMarket) => {
-    const next = instruments.find((instrument) => instrument.assetMarket === nextMarket) ?? instruments[0];
-    setMarket(nextMarket);
-    setSourceId(next.sources[0].id);
-    setInterval(next.timeframe);
+  const clearResult = (message: string) => {
+    setResultId(null);
+    setSearchMessage(message);
+  };
+
+  const searchInstrument = () => {
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) {
+      clearResult('请输入标的代码或 instrument_id，例如 600519.SH、BTCUSDT 或 AAPL。');
+      return;
+    }
+    const match = eligibleInstruments.find((instrument) => `${instrument.symbol} ${instrument.instrumentId} ${instrument.name}`.toLowerCase().includes(keyword));
+    if (!match) {
+      clearResult(`当前来源与市场范围内未找到“${query.trim()}”。请调整来源或搜索代码。`);
+      return;
+    }
+    setResultId(match.instrumentId);
+    setInterval(match.timeframe);
+    setSearchMessage(`已从 ${source.label} 的本地投影中找到 ${match.symbol}。`);
   };
 
   return <section className="market-page">
     <header className="market-header">
-      <div><span className="eyebrow">DATA HUB · MARKET PROJECTION</span><h2>市场行情</h2><p>从数据中台的统一资产目录、行情快照和 Provider 映射中读取市场视图。</p></div>
-      <div className="market-header__stats"><div><small>MARKET</small><strong>{selected.assetMarket}</strong></div><div className={positive ? 'market-up' : 'market-down'}><small>CHANGE</small><strong>{positive ? '+' : ''}{selected.change.toFixed(2)}%</strong></div><span className="demo-tag">本地 fixture</span></div>
+      <div><span className="eyebrow">DATA HUB · MARKET PROJECTION</span><h2>市场行情</h2><p>先选择 K 线数据来源，再按标的代码搜索统一资产目录；搜索成功后才展示行情快照。</p></div>
+      <div className="market-header__stats"><div><small>SOURCE</small><strong>{source.id}</strong></div><div className={selected && selected.change < 0 ? 'market-down' : 'market-up'}><small>RESULT</small><strong>{selected ? selected.symbol : '等待搜索'}</strong></div><span className="demo-tag">本地 fixture</span></div>
     </header>
 
-    <section className="market-source-bar" aria-label="市场与数据来源选择">
-      <div className="market-scope-switch">{markets.map((item) => <button key={item} type="button" className={market === item ? 'is-active' : ''} onClick={() => changeMarket(item)}>{item}</button>)}</div>
-      <label className="market-source-picker"><span><Database size={15} /> 数据来源</span><select value={source.id} onChange={(event) => setSourceId(event.target.value)} aria-label="选择数据来源">{selected.sources.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.state}</option>)}</select></label>
+    <section className="market-source-bar" aria-label="数据来源与市场范围选择">
+      <label className="market-source-picker"><span><Database size={15} /> K 线数据来源</span><select value={source.id} onChange={(event) => { setSourceId(event.target.value); clearResult('数据来源已切换；请重新搜索标的。'); }} aria-label="选择 K 线数据来源">{providers.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.state}</option>)}</select></label>
+      <div className="market-scope-switch" aria-label="市场范围筛选">{markets.map((item) => <button key={item} type="button" className={marketFilter === item ? 'is-active' : ''} onClick={() => { setMarketFilter(item); clearResult('市场范围已切换；请重新搜索标的。'); }}>{item}</button>)}</div>
     </section>
 
-    <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue}</span><strong>{selected.symbol}</strong><span>{selected.name}</span></div><code>{selected.instrumentId}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{formatPrice(selected.last, selected.precision)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{positive ? '+' : ''}{selected.change.toFixed(2)}%</em></div></section>
+    <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); searchInstrument(); }}><label><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="输入标的代码或 instrument_id，例如 600519.SH / BTCUSDT / AAPL" aria-label="搜索市场标的" /></label><button className="primary-button" type="submit"><Search size={15} /> 搜索标的</button></form>
 
-    <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{timeframes.map((item) => <button key={item} type="button" onClick={() => setInterval(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button is-active" type="button"><Layers3 size={15} /> 快照字段</button><button className="toolbar-button" type="button"><SlidersHorizontal size={15} /> 指标</button><button className="toolbar-button" type="button"><RefreshCw size={15} /> 刷新投影</button></div></div>
-
-    <div className="market-data-layout"><main className="market-chart-card"><div className="market-chart-card__header"><span><CandlestickChart size={17} /> {interval} K 线 · {selected.venue}</span><span>EMA 20 · canonical bar fixture</span></div><MarketCandleChart instrument={selected} /><div className="chart-legend"><span><i className="legend-line" /> EMA 20</span><span><i className="legend-dot" /> {source.label}</span><span>统一报价货币 {selected.quoteCurrency}</span></div></main><aside className="market-aside"><div className="market-aside__card"><div className="panel-title"><span>数据中台投影</span><span className={`status-chip${source.state === '本地回放' ? ' status-chip--success' : ' status-chip--warning'}`}>{source.state}</span></div><dl className="metric-list"><div><dt>provider_id</dt><dd>{source.id}</dd></div><div><dt>transformer</dt><dd>{selected.transformer}</dd></div><div><dt>canonical topic</dt><dd>market.snapshot.v1</dd></div><div><dt>snapshot_id</dt><dd>9f82…d71a</dd></div><div><dt>quality</dt><dd><span className="market-quality"><Check size={12} /> valid</span></dd></div></dl></div><div className="market-aside__card market-aside__card--accent"><ScanSearch size={19} /><h3>统一资产与来源映射</h3><p>前端按 <code>instrument_id</code> 和 Provider 映射选择行情投影；后续由数据中台 API 替换本地 fixture。</p><button className="secondary-button" type="button" onClick={() => navigate('/watchlist')}>查看自选资产 <ArrowRight size={15} /></button></div><div className="market-aside__card"><div className="panel-title"><span>快照规格</span><span>{selected.session}</span></div><dl className="metric-list"><div><dt>timeframe</dt><dd>{interval}</dd></div><div><dt>venue</dt><dd>{selected.venue}</dd></div><div><dt>quote_currency</dt><dd>{selected.quoteCurrency}</dd></div><div><dt>schema</dt><dd>CanonicalMarketBar</dd></div></dl></div></aside></div>
+    {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p><div><span>当前范围可搜索：</span>{eligibleInstruments.map((instrument) => <button type="button" key={instrument.instrumentId} onClick={() => setQuery(instrument.symbol)}>{instrument.symbol}</button>)}</div></section> : <>
+      <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue}</span><strong>{selected.symbol}</strong><span>{selected.name}</span></div><code>{selected.instrumentId}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{formatPrice(selected.last, selected.precision)}</strong><em className={selected.change >= 0 ? 'is-positive' : 'is-negative'}>{selected.change >= 0 ? '+' : ''}{selected.change.toFixed(2)}%</em></div></section>
+      <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{timeframes.map((item) => <button key={item} type="button" onClick={() => setInterval(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button is-active" type="button"><Layers3 size={15} /> 快照字段</button><button className="toolbar-button" type="button"><SlidersHorizontal size={15} /> 指标</button><button className="toolbar-button" type="button"><RefreshCw size={15} /> 刷新投影</button></div></div>
+      <div className="market-data-layout"><main className="market-chart-card"><div className="market-chart-card__header"><span><CandlestickChart size={17} /> {interval} K 线 · {selected.venue}</span><span>EMA 20 · canonical bar fixture</span></div><MarketCandleChart instrument={selected} /><div className="chart-legend"><span><i className="legend-line" /> EMA 20</span><span><i className="legend-dot" /> {source.label}</span><span>统一报价货币 {selected.quoteCurrency}</span></div></main><aside className="market-aside"><div className="market-aside__card"><div className="panel-title"><span>数据中台投影</span><span className={`status-chip${source.state === '本地回放' ? ' status-chip--success' : ' status-chip--warning'}`}>{source.state}</span></div><dl className="metric-list"><div><dt>provider_id</dt><dd>{source.id}</dd></div><div><dt>transformer</dt><dd>{selected.transformer}</dd></div><div><dt>canonical topic</dt><dd>market.snapshot.v1</dd></div><div><dt>snapshot_id</dt><dd>9f82…d71a</dd></div><div><dt>quality</dt><dd><span className="market-quality"><Check size={12} /> valid</span></dd></div></dl></div><div className="market-aside__card market-aside__card--accent"><ScanSearch size={19} /><h3>统一资产与来源映射</h3><p>前端按 <code>instrument_id</code> 和 Provider 映射查询行情投影；后续由数据中台 API 替换本地 fixture。</p><button className="secondary-button" type="button" onClick={() => navigate('/watchlist')}>查看自选资产 <ArrowRight size={15} /></button></div><div className="market-aside__card"><div className="panel-title"><span>快照规格</span><span>{selected.session}</span></div><dl className="metric-list"><div><dt>timeframe</dt><dd>{interval}</dd></div><div><dt>venue</dt><dd>{selected.venue}</dd></div><div><dt>quote_currency</dt><dd>{selected.quoteCurrency}</dd></div><div><dt>schema</dt><dd>CanonicalMarketBar</dd></div></dl></div></aside></div>
+    </>}
   </section>;
 }
