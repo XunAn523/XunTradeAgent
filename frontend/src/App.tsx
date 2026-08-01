@@ -19,7 +19,7 @@ export default function App() {
         <Route path="/factors" element={<FactorBacktestPage />} />
         <Route path="/terminal" element={<TradingTerminalPage />} />
         <Route path="/paper" element={<PaperTradingPage />} />
-        <Route path="*" element={<Navigate to="/research" replace />} />
+        <Route path="*" element={<Navigate to="/workspace" replace />} />
       </Routes>
     </AppShell>
   );

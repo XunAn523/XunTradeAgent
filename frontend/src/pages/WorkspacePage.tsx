@@ -1,22 +1,42 @@
-import { ArrowUpRight, Clock3, FolderKanban, MessageSquareText, Plus, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Bot, CandlestickChart, FlaskConical, ListChecks, ShieldCheck, Star, TrendingUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { demoThreads, demoWorkspaces } from '../demo/data';
 import './pages.css';
+
+const modules = [
+  { to: '/watchlist', title: '自选资产', eyebrow: 'UNIVERSAL WATCHLIST', description: '统一查看 A 股、外汇、期货与美股的自选标的。', icon: Star },
+  { to: '/research', title: 'Agent 研究', eyebrow: 'AGENT RESEARCH', description: '进入带工作区、线程与决策过程的研究回合。', icon: Bot },
+  { to: '/terminal', title: '交易终端', eyebrow: 'PAPER TERMINAL', description: '查看 MT5 风格的 Paper 交易终端与订单意图。', icon: TrendingUp },
+  { to: '/market', title: '市场画布', eyebrow: 'MARKET DATA', description: '分析统一行情快照、K 线、指标与风险边界。', icon: CandlestickChart },
+  { to: '/factors', title: '因子与回测', eyebrow: 'FACTOR LAB', description: '浏览因子公式、策略信号与回测结果。', icon: FlaskConical },
+  { to: '/paper', title: 'Paper 审计', eyebrow: 'EXECUTION AUDIT', description: '追踪订单意图、风险预检与模拟成交链路。', icon: ListChecks },
+];
 
 export default function WorkspacePage() {
   const navigate = useNavigate();
-  return (
-    <section className="page page--scroll">
-      <header className="page-header">
-        <div><span className="eyebrow">WORKSPACE GALLERY</span><h2>持续研究，而不是一次性问答</h2><p>将市场、任务与研究记忆组织在同一个工作区；内容为本地演示数据。</p></div>
-        <button className="primary-button" type="button" onClick={() => navigate('/research')}><Plus size={16} /> 新建研究（演示）</button>
-      </header>
-      <div className="workspace-hero"><div><span className="demo-tag">LOCAL DATA · DEMO</span><h3>将市场、任务和研究记忆放在同一个工作区</h3><p>从卡片进入线程，再进入具备过程可见性的研究回合。</p></div><Sparkles size={34} /></div>
-      <div className="workspace-grid">
-        {demoWorkspaces.map((workspace) => <article className="workspace-card" key={workspace.id}><div className="workspace-card__title"><span className="workspace-item__mark">{workspace.name.slice(0, 1)}</span><span><h3>{workspace.name}</h3><p>{workspace.subtitle}</p></span><button type="button" className="icon-button" aria-label={`打开 ${workspace.name}`} onClick={() => navigate('/research')}><ArrowUpRight size={17} /></button></div><div className="workspace-card__meta"><span><MessageSquareText size={14} /> {workspace.threads} 条线程</span><span><Clock3 size={14} /> {workspace.updatedAt}</span></div></article>)}
-        <button className="workspace-card workspace-card--create" type="button" onClick={() => navigate('/research')}><Plus size={20} /><span>创建一个演示工作区</span><small>不保存任何数据</small></button>
-      </div>
-      <section className="thread-gallery"><div className="section-heading"><span><FolderKanban size={17} /> 最近线程</span><button type="button" className="text-button" onClick={() => navigate('/research')}>查看全部</button></div><div className="thread-gallery__list">{demoThreads.map((thread) => <button key={thread.id} type="button" className="thread-gallery__row" onClick={() => navigate('/research')}><span className="thread-item__dot" /><span><strong>{thread.title}</strong><small>{thread.preview}</small></span><time>{thread.time}</time><ArrowUpRight size={16} /></button>)}</div></section>
+
+  return <section className="page page--scroll overview-page">
+    <header className="page-header">
+      <div><span className="eyebrow">XUNTRADE AGENT · PRODUCT OVERVIEW</span><h2>交易研究总览</h2><p>从多市场观察、Agent 研究到 Paper 审计的统一导航入口。</p></div>
+      <span className="demo-tag">LOCAL DEMO</span>
+    </header>
+
+    <section className="overview-hero">
+      <div><span className="eyebrow">START HERE</span><h3>建立一条可观察、可审计的交易研究路径</h3><p>总览页面只提供产品导航和运行概况；工作区与研究线程仅在 Agent 研究页面中出现。</p></div>
+      <button className="primary-button" type="button" onClick={() => navigate('/research')}><Bot size={16} /> 进入 Agent 研究</button>
     </section>
-  );
+
+    <section className="overview-section">
+      <div className="section-heading"><span>功能导航</span><small>选择一个功能模块继续</small></div>
+      <div className="overview-module-grid">{modules.map(({ to, title, eyebrow, description, icon: Icon }) => <button className="overview-module-card" key={to} type="button" onClick={() => navigate(to)}><span className="overview-module-card__icon"><Icon size={19} /></span><span className="overview-module-card__content"><small>{eyebrow}</small><strong>{title}</strong><span>{description}</span></span><ArrowUpRight className="overview-module-card__arrow" size={17} /></button>)}</div>
+    </section>
+
+    <section className="overview-section">
+      <div className="section-heading"><span>演示运行概况</span><small>本地 fixture · 未连接后端服务</small></div>
+      <div className="overview-status-grid">
+        <article><span className="overview-status-grid__icon"><CandlestickChart size={17} /></span><div><small>市场数据</small><strong>6 个跨市场标的</strong><p>统一资产标识与静态快照已加载。</p></div><span className="status-chip status-chip--success">fixture</span></article>
+        <article><span className="overview-status-grid__icon"><Bot size={17} /></span><div><small>研究链路</small><strong>Agent 回合可演示</strong><p>Skill/MCP 轨迹使用本地可视化数据。</p></div><span className="status-chip status-chip--success">ready</span></article>
+        <article><span className="overview-status-grid__icon"><ShieldCheck size={17} /></span><div><small>交易执行</small><strong>仅 Paper 模拟</strong><p>不创建、不发送真实订单或交易指令。</p></div><span className="status-chip status-chip--warning">paper</span></article>
+      </div>
+    </section>
+  </section>;
 }

@@ -7,7 +7,7 @@ import './AppShell.css';
 type AppShellProps = { children: ReactNode };
 
 const navigation = [
-  { to: '/workspace', label: '工作区', icon: LayoutGrid },
+  { to: '/workspace', label: '总览', icon: LayoutGrid },
   { to: '/watchlist', label: '自选资产', icon: Star },
   { to: '/research', label: 'Agent 研究', icon: Bot },
   { to: '/terminal', label: '交易终端', icon: TrendingUp },
@@ -20,7 +20,7 @@ export default function AppShell({ children }: AppShellProps) {
   const [workspaceOpen, setWorkspaceOpen] = useState(true);
   const [contextOpen, setContextOpen] = useState(true);
   const location = useLocation();
-  const usesResearchPanels = location.pathname.startsWith('/workspace') || location.pathname.startsWith('/research');
+  const usesResearchPanels = location.pathname.startsWith('/research');
   const shellClassName = `app-shell ${usesResearchPanels && workspaceOpen ? '' : 'app-shell--workspace-collapsed'} ${usesResearchPanels && contextOpen ? '' : 'app-shell--context-collapsed'}`;
 
   return (
@@ -40,8 +40,8 @@ export default function AppShell({ children }: AppShellProps) {
       {usesResearchPanels && <aside className="workspace-panel" aria-label="工作区">
         <div className="workspace-panel__header">
           <div>
-            <span className="eyebrow">XUNTRADE AGENT</span>
-            <h1>研究工作区</h1>
+            <span className="eyebrow">AGENT RESEARCH</span>
+            <h1>Agent 工作区</h1>
           </div>
           <button type="button" className="icon-button" aria-label="更多工作区操作"><MoreHorizontal size={18} /></button>
         </div>
