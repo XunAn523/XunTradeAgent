@@ -6,12 +6,14 @@ import MarketCanvasPage from './pages/MarketCanvasPage';
 import FactorBacktestPage from './pages/FactorBacktestPage';
 import PaperTradingPage from './pages/PaperTradingPage';
 import TradingTerminalPage from './pages/TradingTerminalPage';
+import WatchlistPage from './pages/WatchlistPage';
 
 export default function App() {
   return (
     <AppShell>
       <Routes>
         <Route path="/workspace" element={<WorkspacePage />} />
+        <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/research" element={<ResearchRunPage />} />
         <Route path="/market" element={<MarketCanvasPage />} />
         <Route path="/factors" element={<FactorBacktestPage />} />
