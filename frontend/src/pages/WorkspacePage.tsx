@@ -7,7 +7,7 @@ const modules = [
   { to: '/research', title: 'Agent 研究', eyebrow: 'AGENT RESEARCH', description: '进入带工作区、线程与决策过程的研究回合。', icon: Bot },
   { to: '/strategies', title: '自动化策略', eyebrow: 'STRATEGY REGISTRY', description: '记录版本化策略与符合交易中台格式的 TradeSignal。', icon: Workflow },
   { to: '/terminal', title: '交易终端', eyebrow: 'PAPER TERMINAL', description: '查看 MT5 风格的 Paper 交易终端与订单意图。', icon: TrendingUp },
-  { to: '/market', title: '市场画布', eyebrow: 'MARKET DATA', description: '分析统一行情快照、K 线、指标与风险边界。', icon: CandlestickChart },
+  { to: '/market', title: '市场行情', eyebrow: 'MARKET DATA', description: '按市场和数据来源分析统一行情快照、K 线与指标。', icon: CandlestickChart },
   { to: '/factors', title: '因子与回测', eyebrow: 'FACTOR LAB', description: '浏览因子公式、策略信号与回测结果。', icon: FlaskConical },
   { to: '/paper', title: 'Paper 审计', eyebrow: 'EXECUTION AUDIT', description: '追踪订单意图、风险预检与模拟成交链路。', icon: ListChecks },
 ];

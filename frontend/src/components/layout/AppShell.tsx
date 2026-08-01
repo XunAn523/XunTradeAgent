@@ -8,7 +8,7 @@ type AppShellProps = { children: ReactNode };
 
 const navigation = [
   { to: '/workspace', label: '总览', icon: LayoutGrid },
-  { to: '/market', label: '市场画布', icon: ChartNoAxesCombined },
+  { to: '/market', label: '市场行情', icon: ChartNoAxesCombined },
   { to: '/watchlist', label: '自选资产', icon: Star },
   { to: '/research', label: 'Agent 研究', icon: Bot },
   { to: '/strategies', label: '自动化策略', icon: Workflow },

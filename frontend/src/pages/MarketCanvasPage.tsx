@@ -1,35 +1,109 @@
+import { ArrowRight, CandlestickChart, Check, Database, Layers3, RefreshCw, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ArrowRight, CandlestickChart, Check, Crosshair, Eye, Layers3, ScanSearch, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { demoBars } from '../demo/data';
 import './pages.css';
 
-const intervals = ['1D', '4H', '1H'];
+type AssetMarket = 'A 股' | '期货' | '加密货币' | '美股' | '外汇';
+type ProviderOption = { id: string; label: string; state: '本地回放' | '适配器预留' };
+type Bar = [number, number, number, number];
 
-function CandleChart({ overlays }: { overlays: boolean }) {
-  const dimensions = { width: 760, height: 390, top: 22, bottom: 44, left: 18, right: 18 };
-  const highs = demoBars.map((bar) => bar[1]);
-  const lows = demoBars.map((bar) => bar[2]);
-  const min = Math.min(...lows) - 4;
-  const max = Math.max(...highs) + 4;
-  const usableHeight = dimensions.height - dimensions.top - dimensions.bottom;
-  const xStep = (dimensions.width - dimensions.left - dimensions.right) / demoBars.length;
-  const y = (value: number) => dimensions.top + (max - value) / (max - min) * usableHeight;
-  const average = demoBars.map((_, index) => demoBars.slice(Math.max(0, index - 5), index + 1).reduce((sum, bar) => sum + bar[3], 0) / Math.min(index + 1, 6));
-  const movingAverage = average.map((value, index) => `${dimensions.left + xStep * index + xStep / 2},${y(value)}`).join(' ');
-  return <svg className="candle-chart" viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} role="img" aria-label="固定的贵州茅台日线演示 K 线图">
-    {[0, .25, .5, .75, 1].map((point) => <line key={point} x1={dimensions.left} x2={dimensions.width - dimensions.right} y1={dimensions.top + usableHeight * point} y2={dimensions.top + usableHeight * point} className="chart-grid" />)}
-    {demoBars.map((bar, index) => { const [open, high, low, close] = bar; const x = dimensions.left + xStep * index + xStep / 2; const up = close >= open; const color = up ? 'var(--color-profit)' : 'var(--color-loss)'; const top = y(Math.max(open, close)); const bottom = y(Math.min(open, close)); return <g key={`${open}-${index}`}><line x1={x} x2={x} y1={y(high)} y2={y(low)} stroke={color} strokeWidth="1.5"/><rect x={x - Math.max(3, xStep * .25)} y={top} width={Math.max(6, xStep * .5)} height={Math.max(2, bottom - top)} fill={color} rx="1" /></g>; })}
-    <polyline points={movingAverage} fill="none" stroke="#7f9bca" strokeWidth="2" strokeLinejoin="round" />
-    {overlays && <g className="chart-overlay"><line x1={dimensions.left} x2={dimensions.width - dimensions.right} y1={y(748)} y2={y(748)} stroke="#eab308" strokeDasharray="5 5"/><text x={dimensions.width - dimensions.right - 4} y={y(748) - 7} textAnchor="end">Risk boundary 748.00</text><circle cx={dimensions.left + xStep * 23} cy={y(765)} r="7" fill="#4161a4"/><text x={dimensions.left + xStep * 23 + 12} y={y(765) + 4}>Agent note</text></g>}
-    <text x={dimensions.left} y={dimensions.height - 16} className="chart-axis">Jun</text><text x={dimensions.width * .48} y={dimensions.height - 16} className="chart-axis">Jul</text><text x={dimensions.width - dimensions.right - 18} y={dimensions.height - 16} className="chart-axis">Now</text>
+type MarketInstrument = {
+  assetMarket: AssetMarket;
+  instrumentId: string;
+  symbol: string;
+  name: string;
+  venue: string;
+  quoteCurrency: string;
+  last: number;
+  change: number;
+  precision: number;
+  timeframe: string;
+  session: string;
+  transformer: string;
+  sources: ProviderOption[];
+  bars: Bar[];
+};
+
+function createBars(base: number, swing: number): Bar[] {
+  return Array.from({ length: 32 }, (_, index) => {
+    const close = base + Math.sin(index * .72) * swing + (index - 16) * swing * .1;
+    const open = index === 0 ? close - swing * .18 : base + Math.sin((index - 1) * .72) * swing + (index - 17) * swing * .1;
+    return [open, Math.max(open, close) + swing * .28, Math.min(open, close) - swing * .24, close];
+  });
+}
+
+const instruments: MarketInstrument[] = [
+  { assetMarket: 'A 股', instrumentId: 'EQUITY:CN.SSE:600519', symbol: '600519.SH', name: '贵州茅台', venue: 'SSE', quoteCurrency: 'CNY', last: 778.03, change: 0.78, precision: 2, timeframe: '1D', session: '已收盘', transformer: 'parquet-bar-v1', sources: [{ id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' }, { id: 'tushare', label: 'A 股 Provider', state: '适配器预留' }], bars: createBars(758, 18) },
+  { assetMarket: '期货', instrumentId: 'FUTURE:CN.CFFEX:IF2608', symbol: 'IF2608', name: '沪深 300 股指期货', venue: 'CFFEX', quoteCurrency: 'CNY', last: 4062.6, change: -0.18, precision: 1, timeframe: '15m', session: '已收盘', transformer: 'mt5-bar-v1', sources: [{ id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' }, { id: 'mt5', label: 'MT5 Gateway', state: '适配器预留' }], bars: createBars(4066, 38) },
+  { assetMarket: '加密货币', instrumentId: 'CRYPTO:BINANCE:BTCUSDT', symbol: 'BTCUSDT', name: 'Bitcoin / Tether', venue: 'BINANCE', quoteCurrency: 'USDT', last: 104382.16, change: 1.26, precision: 2, timeframe: '1H', session: '连续交易', transformer: 'binance-kline-v1', sources: [{ id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' }, { id: 'binance', label: 'Binance Gateway', state: '适配器预留' }], bars: createBars(101200, 2100) },
+  { assetMarket: '美股', instrumentId: 'EQUITY:US.NASDAQ:AAPL', symbol: 'AAPL', name: 'Apple Inc.', venue: 'NASDAQ', quoteCurrency: 'USD', last: 213.15, change: 0.51, precision: 2, timeframe: '1D', session: '盘后', transformer: 'us-equity-bar-v1', sources: [{ id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' }, { id: 'us_equity', label: 'US Equity Gateway', state: '适配器预留' }], bars: createBars(208, 5.5) },
+  { assetMarket: '外汇', instrumentId: 'FX:OTC:USD/CNH', symbol: 'USD/CNH', name: '美元 / 离岸人民币', venue: 'OTC', quoteCurrency: 'CNH', last: 7.1837, change: -0.06, precision: 4, timeframe: '4H', session: '交易中', transformer: 'mt5-bar-v1', sources: [{ id: 'parquet_replay', label: 'Parquet Replay', state: '本地回放' }, { id: 'mt5', label: 'MT5 Gateway', state: '适配器预留' }], bars: createBars(7.17, .045) },
+];
+
+const markets: AssetMarket[] = ['A 股', '期货', '加密货币', '美股', '外汇'];
+
+function formatPrice(value: number, precision: number) {
+  return value.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision });
+}
+
+function MarketCandleChart({ instrument }: { instrument: MarketInstrument }) {
+  const width = 860;
+  const height = 390;
+  const pad = { top: 24, right: 76, bottom: 34, left: 16 };
+  const highs = instrument.bars.map((bar) => bar[1]);
+  const lows = instrument.bars.map((bar) => bar[2]);
+  const min = Math.min(...lows) - (Math.max(...highs) - Math.min(...lows)) * .08;
+  const max = Math.max(...highs) + (Math.max(...highs) - Math.min(...lows)) * .08;
+  const usableWidth = width - pad.left - pad.right;
+  const usableHeight = height - pad.top - pad.bottom;
+  const step = usableWidth / instrument.bars.length;
+  const y = (value: number) => pad.top + (max - value) / (max - min) * usableHeight;
+  const average = instrument.bars.map((_, index) => instrument.bars.slice(Math.max(0, index - 5), index + 1).reduce((sum, bar) => sum + bar[3], 0) / Math.min(index + 1, 6));
+  const movingAverage = average.map((value, index) => `${pad.left + step * index + step / 2},${y(value)}`).join(' ');
+  const latest = instrument.bars.at(-1)?.[3] ?? instrument.last;
+
+  return <svg className="candle-chart market-data-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${instrument.name} ${instrument.timeframe} 静态 K 线图`}>
+    {[0, .2, .4, .6, .8, 1].map((fraction) => <line key={fraction} x1={pad.left} x2={width - pad.right} y1={pad.top + usableHeight * fraction} y2={pad.top + usableHeight * fraction} className="chart-grid" />)}
+    {[0, .25, .5, .75, 1].map((fraction) => <text key={fraction} x={width - pad.right + 10} y={pad.top + usableHeight * fraction + 4} className="chart-axis">{formatPrice(max - (max - min) * fraction, instrument.precision)}</text>)}
+    {instrument.bars.map(([open, high, low, close], index) => { const x = pad.left + step * index + step / 2; const up = close >= open; const color = up ? 'var(--color-profit)' : 'var(--color-loss)'; const top = y(Math.max(open, close)); const bottom = y(Math.min(open, close)); return <g key={`${instrument.symbol}-${index}`}><line x1={x} x2={x} y1={y(high)} y2={y(low)} stroke={color} strokeWidth="1.5"/><rect x={x - Math.max(3, step * .25)} y={top} width={Math.max(6, step * .5)} height={Math.max(2, bottom - top)} fill={color} rx="1"/></g>; })}
+    <polyline points={movingAverage} fill="none" stroke="#7f9bca" strokeWidth="2" strokeLinejoin="round"/>
+    <line x1={pad.left} x2={width - pad.right} y1={y(latest)} y2={y(latest)} className="market-data-chart__quote-line"/><rect x={width - pad.right + 4} y={y(latest) - 11} width="64" height="21" rx="3" className="market-data-chart__quote-box"/><text x={width - pad.right + 36} y={y(latest) + 4} textAnchor="middle" className="market-data-chart__quote-text">{formatPrice(latest, instrument.precision)}</text>
+    <text x={pad.left} y={height - 12} className="chart-axis">历史</text><text x={width * .47} y={height - 12} className="chart-axis">回放</text><text x={width - pad.right - 20} y={height - 12} className="chart-axis">当前</text>
   </svg>;
 }
 
 export default function MarketCanvasPage() {
+  const [market, setMarket] = useState<AssetMarket>('A 股');
+  const initial = instruments.find((instrument) => instrument.assetMarket === market) ?? instruments[0];
+  const [sourceId, setSourceId] = useState(initial.sources[0].id);
   const [interval, setInterval] = useState('1D');
-  const [overlays, setOverlays] = useState(true);
   const navigate = useNavigate();
-  const latest = useMemo(() => demoBars.at(-1)!, []);
-  return <section className="market-page"><header className="market-header"><div><span className="eyebrow">MARKET DATA · STATIC SNAPSHOT</span><h2>贵州茅台 <span>600519.SH</span></h2><p>上海证券交易所 · 静态 OHLC fixture</p></div><div className="market-header__stats"><div><small>LAST</small><strong>{latest[3].toFixed(2)}</strong></div><div className="market-up"><small>CHANGE</small><strong>+0.78%</strong></div><span className="demo-tag">演示数据</span></div></header><div className="market-toolbar"><div className="segmented-control">{intervals.map((item) => <button key={item} type="button" onClick={() => setInterval(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className={`toolbar-button${overlays ? ' is-active' : ''}`} type="button" onClick={() => setOverlays((value) => !value)}><Layers3 size={15} /> 标注</button><button className="toolbar-button" type="button"><Crosshair size={15} /> 十字光标</button><button className="toolbar-button" type="button"><SlidersHorizontal size={15} /> 指标</button></div></div><div className="market-layout"><main className="market-chart-card"><div className="market-chart-card__header"><span><CandlestickChart size={17} /> {interval} Candles</span><span>EMA 20 · ATR 14</span></div><CandleChart overlays={overlays} /><div className="chart-legend"><span><i className="legend-line" /> EMA 20</span><span><i className="legend-line legend-line--risk" /> Risk boundary</span><span><i className="legend-dot" /> Agent event</span></div></main><aside className="market-aside"><div className="market-aside__card"><div className="panel-title"><span>Snapshot quality</span><span className="status-chip status-chip--success"><Check size={12} /> 已收盘</span></div><dl className="metric-list"><div><dt>snapshot_id</dt><dd>9f82…d71a</dd></div><div><dt>source</dt><dd>parquet_replay</dd></div><div><dt>revision</dt><dd>1 · active</dd></div><div><dt>EMA20</dt><dd>761.36</dd></div><div><dt>ATR14</dt><dd>18.52</dd></div></dl></div><div className="market-aside__card market-aside__card--accent"><ScanSearch size={19} /><h3>研究这张图</h3><p>将当前标的和静态快照作为本地上下文带入 Agent 演示。</p><button className="secondary-button" type="button" onClick={() => navigate('/research')}>进入研究回合 <ArrowRight size={15} /></button></div><div className="market-aside__card"><div className="panel-title"><span>Agent annotations</span><Eye size={15} /></div><button className="annotation-row" type="button"><span>01</span> EMA 趋势保持 <ArrowRight size={14} /></button><button className="annotation-row" type="button"><span>02</span> 748.00 风险边界 <ArrowRight size={14} /></button></div></aside></div></section>;
+  const selected = useMemo(() => instruments.find((instrument) => instrument.assetMarket === market) ?? instruments[0], [market]);
+  const source = selected.sources.find((item) => item.id === sourceId) ?? selected.sources[0];
+  const positive = selected.change >= 0;
+
+  const changeMarket = (nextMarket: AssetMarket) => {
+    const next = instruments.find((instrument) => instrument.assetMarket === nextMarket) ?? instruments[0];
+    setMarket(nextMarket);
+    setSourceId(next.sources[0].id);
+    setInterval(next.timeframe);
+  };
+
+  return <section className="market-page">
+    <header className="market-header">
+      <div><span className="eyebrow">DATA HUB · MARKET PROJECTION</span><h2>市场行情</h2><p>从数据中台的统一资产目录、行情快照和 Provider 映射中读取市场视图。</p></div>
+      <div className="market-header__stats"><div><small>MARKET</small><strong>{selected.assetMarket}</strong></div><div className={positive ? 'market-up' : 'market-down'}><small>CHANGE</small><strong>{positive ? '+' : ''}{selected.change.toFixed(2)}%</strong></div><span className="demo-tag">本地 fixture</span></div>
+    </header>
+
+    <section className="market-source-bar" aria-label="市场与数据来源选择">
+      <div className="market-scope-switch">{markets.map((item) => <button key={item} type="button" className={market === item ? 'is-active' : ''} onClick={() => changeMarket(item)}>{item}</button>)}</div>
+      <label className="market-source-picker"><span><Database size={15} /> 数据来源</span><select value={source.id} onChange={(event) => setSourceId(event.target.value)} aria-label="选择数据来源">{selected.sources.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.state}</option>)}</select></label>
+    </section>
+
+    <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue}</span><strong>{selected.symbol}</strong><span>{selected.name}</span></div><code>{selected.instrumentId}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{formatPrice(selected.last, selected.precision)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{positive ? '+' : ''}{selected.change.toFixed(2)}%</em></div></section>
+
+    <div className="market-toolbar"><div className="segmented-control">{[selected.timeframe, '4H', '1H'].filter((item, index, values) => values.indexOf(item) === index).map((item) => <button key={item} type="button" onClick={() => setInterval(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button is-active" type="button"><Layers3 size={15} /> 快照字段</button><button className="toolbar-button" type="button"><SlidersHorizontal size={15} /> 指标</button><button className="toolbar-button" type="button"><RefreshCw size={15} /> 刷新投影</button></div></div>
+
+    <div className="market-data-layout"><main className="market-chart-card"><div className="market-chart-card__header"><span><CandlestickChart size={17} /> {interval} K 线 · {selected.venue}</span><span>EMA 20 · canonical bar fixture</span></div><MarketCandleChart instrument={selected} /><div className="chart-legend"><span><i className="legend-line" /> EMA 20</span><span><i className="legend-dot" /> {source.label}</span><span>统一报价货币 {selected.quoteCurrency}</span></div></main><aside className="market-aside"><div className="market-aside__card"><div className="panel-title"><span>数据中台投影</span><span className={`status-chip${source.state === '本地回放' ? ' status-chip--success' : ' status-chip--warning'}`}>{source.state}</span></div><dl className="metric-list"><div><dt>provider_id</dt><dd>{source.id}</dd></div><div><dt>transformer</dt><dd>{selected.transformer}</dd></div><div><dt>canonical topic</dt><dd>market.snapshot.v1</dd></div><div><dt>snapshot_id</dt><dd>9f82…d71a</dd></div><div><dt>quality</dt><dd><span className="market-quality"><Check size={12} /> valid</span></dd></div></dl></div><div className="market-aside__card market-aside__card--accent"><ScanSearch size={19} /><h3>统一资产与来源映射</h3><p>前端按 <code>instrument_id</code> 和 Provider 映射选择行情投影；后续由数据中台 API 替换本地 fixture。</p><button className="secondary-button" type="button" onClick={() => navigate('/watchlist')}>查看自选资产 <ArrowRight size={15} /></button></div><div className="market-aside__card"><div className="panel-title"><span>快照规格</span><span>{selected.session}</span></div><dl className="metric-list"><div><dt>timeframe</dt><dd>{interval}</dd></div><div><dt>venue</dt><dd>{selected.venue}</dd></div><div><dt>quote_currency</dt><dd>{selected.quoteCurrency}</dd></div><div><dt>schema</dt><dd>CanonicalMarketBar</dd></div></dl></div></aside></div>
+  </section>;
 }
