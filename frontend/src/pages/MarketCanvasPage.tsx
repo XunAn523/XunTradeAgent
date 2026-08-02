@@ -169,15 +169,14 @@ export default function MarketCanvasPage() {
   return <section className="market-page">
     <header className="market-header">
       <div><span className="eyebrow">DATA HUB · MARKET</span><h2>市场行情</h2></div>
-      <div className="market-header__stats"><div><small>SOURCE</small><strong>{source?.provider_id ?? '连接中'}</strong></div><span className={`status-chip${barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ' status-chip--success'}`}>{loadingProviders ? '连接中' : barsResult?.cache_status ?? 'API 已连接'}</span></div>
+      <div className="market-header__stats"><span className={`status-chip${barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ' status-chip--success'}`}>{loadingProviders ? '连接中' : barsResult?.cache_status ?? 'API 已连接'}</span></div>
     </header>
 
-    <section className="market-source-bar" aria-label="数据来源与市场范围选择">
+    <section className="market-query-panel" aria-label="市场行情查询">
       <label className="market-source-picker"><span><Database size={15} /> K 线数据来源</span><select value={sourceId} disabled={loadingProviders || !source} onChange={(event) => { const next = providers.find((provider) => provider.provider_id === event.target.value); setSourceId(event.target.value); setInterval(next?.native_timeframes.includes('1d') ? '1d' : next?.native_timeframes[0] ?? '1m'); clearSelection('数据来源已切换；请重新搜索标的。'); }} aria-label="选择 K 线数据来源">{providers.map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{displayProvider(provider)} · {provider.quality_tier}</option>)}</select></label>
       <div className="market-scope-switch" aria-label="市场范围筛选">{marketFilters.map((item) => <button key={item} type="button" className={marketFilter === item ? 'is-active' : ''} onClick={() => { setMarketFilter(item); clearSelection('市场范围已切换；请重新搜索标的。'); }}>{item}</button>)}</div>
+      <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><label><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="输入代码、名称或 instrument_id，例如 600519 / 贵州茅台" aria-label="搜索市场标的" /></label><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索</button></form>
     </section>
-
-    <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><label><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="输入代码、名称或 instrument_id，例如 600519 / 贵州茅台" aria-label="搜索市场标的" /></label><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索标的</button></form>
 
     {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>已登记的 A 股标的：</span>{['600519', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
       <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div></section>
