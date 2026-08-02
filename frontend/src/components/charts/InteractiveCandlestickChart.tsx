@@ -1,6 +1,6 @@
 import { Hand, Minus, RotateCcw, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/marketApi';
 
 const CHART = {
@@ -106,6 +106,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const [hover, setHover] = useState<HoverState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setViewport(defaultViewport(series.length));
@@ -151,7 +152,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const xForIndex = (index: number) => CHART.left + (index - start + 0.5) * candleStep;
   const yForPrice = (value: number) => CHART.priceTop + (priceMax - value) / priceRange * CHART.priceHeight;
   const yForVolume = (value: number) => CHART.volumeTop + CHART.volumeHeight - value / volumeMax * CHART.volumeHeight;
-  const pointFromEvent = (event: ReactPointerEvent<SVGSVGElement> | ReactWheelEvent<SVGSVGElement>) => {
+  const pointFromEvent = (event: ReactPointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
       x: (event.clientX - rect.left) / rect.width * CHART.width,
@@ -174,7 +175,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     if (bar) setHover({ bar, x: xForIndex(bar.index), y: clamp(point.y, CHART.priceTop, priceBottom) });
   };
 
-  const zoomAt = (factor: number, anchorX: number) => {
+  const zoomAt = useCallback((factor: number, anchorX: number) => {
     setViewport((current) => {
       const currentSpan = clamp(Math.round(current.span), minimumSpan, count);
       const nextSpan = clamp(Math.round(currentSpan * factor), minimumSpan, count);
@@ -186,13 +187,24 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       const nextStart = clamp(Math.round(anchorIndex - ratio * nextSpan), 0, count - nextSpan);
       return { span: nextSpan, offset: count - nextSpan - nextStart };
     });
-  };
+  }, [count, minimumSpan, plotWidth]);
 
-  const handleWheel = (event: ReactWheelEvent<SVGSVGElement>) => {
-    event.preventDefault();
-    const point = pointFromEvent(event);
-    zoomAt(event.deltaY < 0 ? 0.82 : 1.22, point.x);
-  };
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return undefined;
+
+    const handleNativeWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = surface.getBoundingClientRect();
+      if (!rect.width) return;
+      const anchorX = (event.clientX - rect.left) / rect.width * CHART.width;
+      zoomAt(event.deltaY < 0 ? 0.82 : 1.22, anchorX);
+    };
+
+    surface.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => surface.removeEventListener('wheel', handleNativeWheel);
+  }, [zoomAt]);
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || count === 0) return;
@@ -276,14 +288,13 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <button type="button" onClick={() => setAnnotations([])} disabled={!annotations.length} title="清除本地标注"><Trash2 size={14} /> 清除</button>
       </div>
     </div>
-    <div className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
+    <div ref={surfaceRef} className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
       <svg
         viewBox={`0 0 ${CHART.width} ${CHART.height}`}
         preserveAspectRatio="none"
         className="interactive-candle-chart__svg"
         role="img"
         aria-label={`${name} ${symbol} ${timeframe} K线图，含成交量、缩放、平移和画线工具`}
-        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
