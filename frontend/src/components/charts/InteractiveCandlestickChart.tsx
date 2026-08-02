@@ -279,6 +279,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     <div className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
       <svg
         viewBox={`0 0 ${CHART.width} ${CHART.height}`}
+        preserveAspectRatio="none"
         className="interactive-candle-chart__svg"
         role="img"
         aria-label={`${name} ${symbol} ${timeframe} K线图，含成交量、缩放、平移和画线工具`}
