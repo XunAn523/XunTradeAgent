@@ -150,7 +150,7 @@ export default function MarketCanvasPage() {
       setLoadingSuggestions(true);
       void searchMarketInstruments(source.provider_id, keyword, 'EQUITY').then((result) => {
         if (!active) return;
-        setSuggestions(result.instruments.filter((instrument) => instrument.venue_id.startsWith('CN.')).slice(0, 8));
+        setSuggestions(result.instruments.filter((instrument) => instrument.venue_id.startsWith('CN.')));
       }).catch(() => {
         if (active) setSuggestions([]);
       }).finally(() => {
