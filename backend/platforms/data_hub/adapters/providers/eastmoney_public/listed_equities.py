@@ -72,9 +72,7 @@ class EastMoneyListedEquitiesClient:
         expected_total: int | None = None
         results: list[ListedEquity] = []
         while True:
-            payload = await asyncio.to_thread(
-                self._fetch_page_sync, market.filter_expression, page
-            )
+            payload = await self._fetch_page(market.filter_expression, page)
             rows, total = self._parse_page(payload)
             if expected_total is None:
                 expected_total = total
@@ -96,6 +94,13 @@ class EastMoneyListedEquitiesClient:
             )
         return results
 
+    async def _fetch_page(self, filter_expression: str, page: int) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(self._fetch_page_sync, filter_expression, page)
+        except ProviderUnavailableError:
+            await asyncio.sleep(0.5)
+            return await asyncio.to_thread(self._fetch_page_sync, filter_expression, page)
+
     def _fetch_page_sync(self, filter_expression: str, page: int) -> dict[str, Any]:
         params = {
             "pn": str(page),
@@ -111,8 +116,12 @@ class EastMoneyListedEquitiesClient:
         request = Request(
             f"{self.endpoint}?{urlencode(params)}",
             headers={
-                "Accept": "application/json",
-                "User-Agent": "XunTradeAgent/0.1",
+                "Accept": "application/json, text/plain, */*",
+                "Referer": "https://quote.eastmoney.com/",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+                ),
             },
             method="GET",
         )

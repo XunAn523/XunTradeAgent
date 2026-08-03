@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from unittest.mock import patch
+
 from platforms.data_hub.adapters.providers.eastmoney_public.listed_equities import (
     EastMoneyListedEquitiesClient,
     _MarketList,
 )
+from platforms.shared.kernel.errors import ProviderUnavailableError
 
 
 def test_listing_rows_are_normalized_to_canonical_venues() -> None:
@@ -40,3 +44,24 @@ def test_listing_page_accepts_object_shaped_diff() -> None:
 
     assert total == 1
     assert rows == [{"f12": "600519", "f14": "贵州茅台"}]
+
+
+def test_listing_request_retries_one_transient_failure() -> None:
+    client = EastMoneyListedEquitiesClient()
+    calls = 0
+
+    def fetch_once(_: str, __: int):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProviderUnavailableError("temporary")
+        return {"data": {"total": 1, "diff": [{"f12": "600519", "f14": "贵州茅台"}]}}
+
+    client._fetch_page_sync = fetch_once  # type: ignore[method-assign]
+    with patch(
+        "platforms.data_hub.adapters.providers.eastmoney_public.listed_equities.asyncio.sleep"
+    ):
+        payload = asyncio.run(client._fetch_page("m:1+t:2", 1))
+
+    assert calls == 2
+    assert payload["data"]["total"] == 1
