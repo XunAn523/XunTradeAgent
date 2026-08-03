@@ -5,6 +5,7 @@ import {
   type CanonicalMarketBar,
   type CanonicalTimeframe,
   type CatalogInstrument,
+  type WatchlistItem,
   addWatchlistItem,
   getMarketBars,
   listMarketProviders,
@@ -54,6 +55,13 @@ function formatPrice(value: number, precision: number) {
   return value.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision });
 }
 
+function formatWatchlistPrice(value: string | null, quoteCurrency: string) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return '—';
+  const precision = quoteCurrency === 'CNY' ? 2 : 4;
+  return numeric.toLocaleString('zh-CN', { minimumFractionDigits: precision, maximumFractionDigits: precision });
+}
+
 function precisionFor(bars: CanonicalMarketBar[]) {
   return Math.min(8, Math.max(2, ...bars.map((bar) => (bar.close.split('.')[1]?.length ?? 0))));
 }
@@ -78,7 +86,8 @@ export default function MarketCanvasPage() {
   const [suggestions, setSuggestions] = useState<CatalogInstrument[]>([]);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [watchlistItems, setWatchlistItems] = useState<Array<{ instrument_id: string }>>([]);
+  const [watchlistItems, setWatchlistItems] = useState<WatchlistItem[]>([]);
+  const [loadingWatchlist, setLoadingWatchlist] = useState(false);
   const [selected, setSelected] = useState<CatalogInstrument | null>(null);
   const [barsResult, setBarsResult] = useState<MarketBarsResult | null>(null);
   const [interval, setInterval] = useState<CanonicalTimeframe>('1d');
@@ -128,11 +137,14 @@ export default function MarketCanvasPage() {
   };
 
   const reloadWatchlist = useCallback(async () => {
+    setLoadingWatchlist(true);
     try {
       const result = await listWatchlistItems();
       setWatchlistItems(result.items);
     } catch {
       setWatchlistItems([]);
+    } finally {
+      setLoadingWatchlist(false);
     }
   }, []);
 
@@ -270,6 +282,34 @@ export default function MarketCanvasPage() {
     }
   };
 
+  const openWatchlistItem = async (item: WatchlistItem) => {
+    const provider = providers.find((candidate) => candidate.provider_id === item.provider_id && candidate.status === 'ENABLED');
+    if (!provider) {
+      setSearchMessage(`自选标的“${item.symbol}”的数据来源当前不可用。`);
+      return;
+    }
+    const instrument: CatalogInstrument = {
+      instrument_id: item.instrument_id,
+      asset_class: item.asset_class,
+      venue_id: item.venue_id,
+      symbol: item.symbol,
+      display_name: item.display_name,
+      quote_currency: item.quote_currency,
+      volume_unit: item.volume_unit,
+      native_timeframes: provider.native_timeframes,
+      derived_timeframes: provider.derived_timeframes,
+    };
+    const providerTimeframes = new Set([...instrument.native_timeframes, ...instrument.derived_timeframes]);
+    const nextTimeframe = providerTimeframes.has('1d') ? '1d' : instrument.native_timeframes[0] ?? '1m';
+    setSourceId(provider.provider_id);
+    setMarketFilter(marketForInstrument(instrument));
+    setQuery(item.symbol);
+    setSuggestionsOpen(false);
+    setSelected(instrument);
+    setInterval(nextTimeframe);
+    await loadBars(provider.provider_id, instrument, nextTimeframe);
+  };
+
   const selectTimeframe = (timeframe: CanonicalTimeframe) => {
     if (!source || !selected || timeframe === interval) return;
     setInterval(timeframe);
@@ -292,10 +332,24 @@ export default function MarketCanvasPage() {
       <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><div className="market-search-field"><label><Search size={17} /><input value={query} onFocus={() => setSuggestionsOpen(true)} onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 120)} onChange={(event) => { setQuery(event.target.value); setSuggestionsOpen(true); }} placeholder="输入 A 股代码或名称，例如 600519.SH / 贵州茅台" aria-label="搜索市场标的" aria-autocomplete="list" aria-expanded={suggestionsOpen && aShareAutocompleteEnabled} /></label>{suggestionsOpen && aShareAutocompleteEnabled && query.trim() && <div className="market-search-suggestions" role="listbox" aria-label="A 股模糊查询结果">{loadingSuggestions ? <p>正在查询 A 股目录与东财公开搜索…</p> : suggestions.length ? suggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(instrument.symbol); setSuggestionsOpen(false); void openInstrument(instrument); }}><strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small></button>) : <p>未找到匹配的 A 股标的</p>}</div>}</div><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索</button></form>
     </section>
 
-    {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>可直接搜索 A 股，例如：</span>{['600519', '688449', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
-      <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
-      <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
-      {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={formatInstrumentSymbol(selected.symbol, selected.venue_id)} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><footer className="market-chart-meta"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
-    </>}
+    <div className="market-workspace">
+      <section className="market-workspace__main">
+        {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>可直接搜索 A 股，例如：</span>{['600519', '688449', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
+          <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
+          <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
+          {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={formatInstrumentSymbol(selected.symbol, selected.venue_id)} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><footer className="market-chart-meta"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
+        </>}
+      </section>
+      <aside className="market-quick-jump" aria-label="自选快捷跳转">
+        <header><div><span className="eyebrow">WATCHLIST</span><h3>自选快捷跳转</h3></div><span>{watchlistItems.length}</span></header>
+        <p>点击自选标的，直接切换对应数据源、行情与 K 线。</p>
+        <div className="market-quick-jump__list">{loadingWatchlist ? <p>正在读取自选…</p> : watchlistItems.length ? watchlistItems.map((item) => {
+          const changePercent = Number(item.quote?.change_percent);
+          const positive = Number.isFinite(changePercent) && changePercent >= 0;
+          const providerAvailable = providers.some((provider) => provider.provider_id === item.provider_id && provider.status === 'ENABLED');
+          return <button key={item.instrument_id} type="button" className={`market-quick-jump__item${selected?.instrument_id === item.instrument_id ? ' is-active' : ''}`} onClick={() => void openWatchlistItem(item)} disabled={!providerAvailable} title={providerAvailable ? `查看 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 行情` : `${item.provider_id} 当前不可用`}><span><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></span><span className="market-quick-jump__quote"><strong>{formatWatchlistPrice(item.quote?.last ?? null, item.quote_currency)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(changePercent) ? `${positive ? '+' : ''}${changePercent.toFixed(2)}%` : '—'}</em></span></button>;
+        }) : <p>暂无自选标的。可在行情页打开标的后点击“加入自选”。</p>}</div>
+      </aside>
+    </div>
   </section>;
 }
