@@ -28,6 +28,7 @@ import {
   renameWatchlistGroup,
   setWatchlistItemGroup,
 } from '../services/marketApi';
+import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import './pages.css';
 
 type WatchlistCategory = '全部' | AssetClass;
@@ -266,7 +267,7 @@ export default function WatchlistPage() {
           const positive = Number.isFinite(change) && change >= 0;
           const priceDigits = item.quote_currency === 'CNY' ? 2 : 4;
           return <tr key={item.instrument_id} className={selected?.instrument_id === item.instrument_id ? 'is-selected' : ''} onClick={() => setSelectedId(item.instrument_id)}>
-            <td><strong>{item.symbol}</strong><small>{item.display_name}</small></td>
+            <td><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></td>
             <td><span className="watchlist-group-tag">{item.group_id ? groupNames.get(item.group_id) ?? '已删除板块' : '未分类'}</span></td>
             <td><span className="watchlist-market-tag">{item.venue_id}</span><small>{assetLabels[item.asset_class]}</small></td>
             <td>{formatNumber(item.quote?.last, priceDigits)} <small>{item.quote_currency}</small></td>
@@ -274,14 +275,14 @@ export default function WatchlistPage() {
             <td>{formatCompact(item.quote?.volume)}</td>
             <td>{formatCompact(item.quote?.turnover)}</td>
             <td><span className={`watchlist-session${item.quote ? ' is-live' : ''}`}><i />{item.quote ? '已刷新' : '待获取'}</span></td>
-            <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${item.symbol} 自选`} disabled={removingId === item.instrument_id} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
+            <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 自选`} disabled={removingId === item.instrument_id} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
           </tr>;
         })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>当前板块没有匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
       </section>
 
       {selected ? <aside className="watchlist-detail">
         <div className="watchlist-detail__title"><span>标的详情</span><span className="demo-tag">{selected.provider_id}</span></div>
-        <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div></div>
+        <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div></div>
         <label className="watchlist-group-select"><span>所属板块</span><select value={selected.group_id ?? ''} disabled={movingId === selected.instrument_id} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未分类</option>{groups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
         <dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
         <div className="watchlist-detail__note"><Clock3 size={15} /><p>板块仅用于组织你的自选，不影响统一标的、Provider 映射、行情查询或后续交易信号。</p></div>
