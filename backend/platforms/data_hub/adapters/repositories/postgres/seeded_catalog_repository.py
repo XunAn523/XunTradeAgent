@@ -2,15 +2,23 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from platforms.data_hub.adapters.providers.eastmoney_public.instrument_search import (
+    EastMoneyInstrumentSearchClient,
+)
 from platforms.data_hub.domain.instrument import AssetClass, Instrument
 from platforms.data_hub.domain.symbol_mapping import SymbolMapping
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
 
 
 class SeededInstrumentCatalogRepository(InstrumentCatalogRepository):
-    """Local development catalog; production wiring is replaced by the PostgreSQL adapter."""
+    """Local catalog with volatile direct A-share lookup fallback.
 
-    def __init__(self) -> None:
+    The two fixtures keep offline development deterministic. A symbol not in
+    those fixtures is resolved from EastMoney's public suggestion endpoint and
+    retained in-process, so it can immediately be used for a K-line request.
+    """
+
+    def __init__(self, live_search_client: EastMoneyInstrumentSearchClient | None = None) -> None:
         self._instruments = {
             "EQUITY:CN.SSE:600519": Instrument(
                 instrument_id="EQUITY:CN.SSE:600519",
@@ -48,13 +56,17 @@ class SeededInstrumentCatalogRepository(InstrumentCatalogRepository):
                 effective_from=effective_from,
             ),
         )
+        self._live_search_client = live_search_client or EastMoneyInstrumentSearchClient()
+        self._live_instruments: dict[str, Instrument] = {}
+        self._live_mappings: dict[tuple[str, str], SymbolMapping] = {}
+        self._live_effective_from = effective_from
 
     async def search(self, query: str, provider_id: str, asset_class: AssetClass | None = None) -> list[Instrument]:
         needle = query.strip().casefold()
         if not needle:
             return []
         mapped_ids = {mapping.instrument_id for mapping in self._mappings if mapping.provider_id == provider_id}
-        return [
+        known = [
             instrument
             for instrument in self._instruments.values()
             if instrument.instrument_id in mapped_ids
@@ -65,9 +77,14 @@ class SeededInstrumentCatalogRepository(InstrumentCatalogRepository):
                 or needle in instrument.instrument_id.casefold()
             )
         ]
+        if known or provider_id != "eastmoney_public" or asset_class not in (None, AssetClass.EQUITY):
+            return known
+        live = await self._live_search_client.search(query)
+        self._remember_live_instruments(live, provider_id)
+        return live
 
     async def get(self, instrument_id: str) -> Instrument | None:
-        return self._instruments.get(instrument_id)
+        return self._live_instruments.get(instrument_id) or self._instruments.get(instrument_id)
 
     async def get_mapping(self, instrument_id: str, provider_id: str, as_of: datetime) -> SymbolMapping | None:
         for mapping in self._mappings:
@@ -77,4 +94,23 @@ class SeededInstrumentCatalogRepository(InstrumentCatalogRepository):
                 and mapping.is_effective_at(as_of)
             ):
                 return mapping
-        return None
+        live = self._live_mappings.get((provider_id, instrument_id))
+        return live if live is not None and live.is_effective_at(as_of) else None
+
+    def _remember_live_instruments(
+        self, instruments: list[Instrument], provider_id: str
+    ) -> None:
+        for instrument in instruments:
+            self._live_instruments[instrument.instrument_id] = instrument
+            provider_symbol = (
+                f"1.{instrument.symbol}"
+                if instrument.venue_id == "CN.SSE"
+                else f"0.{instrument.symbol}"
+            )
+            self._live_mappings[(provider_id, instrument.instrument_id)] = SymbolMapping(
+                provider_id=provider_id,
+                provider_symbol=provider_symbol,
+                instrument_id=instrument.instrument_id,
+                mapping_version="eastmoney-live-search-v1",
+                effective_from=self._live_effective_from,
+            )

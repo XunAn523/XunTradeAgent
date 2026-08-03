@@ -30,5 +30,5 @@ def eastmoney_capabilities() -> ProviderCapabilities:
         ),
         derived_timeframes=frozenset({CanonicalTimeframe.H4}),
         provider_schema_version="eastmoney-kline-v1",
-        supports_instrument_search=False,
+        supports_instrument_search=True,
     )
