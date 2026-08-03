@@ -26,6 +26,9 @@ async def providers(services: MarketGatewayServices = Depends(get_market_service
                 "asset_classes": sorted(value.value for value in capability.asset_classes),
                 "native_timeframes": sorted(value.value for value in capability.native_timeframes),
                 "derived_timeframes": sorted(value.value for value in capability.derived_timeframes),
+                "supported_data_kinds": sorted(
+                    value.value for value in capability.supported_data_kinds
+                ),
                 "supports_instrument_search": capability.supports_instrument_search,
             }
         )

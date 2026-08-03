@@ -6,9 +6,16 @@ from enum import StrEnum
 
 class AssetClass(StrEnum):
     EQUITY = "EQUITY"
+    FUND = "FUND"
+    INDEX = "INDEX"
+    BOND = "BOND"
     FUTURE = "FUTURE"
+    OPTION = "OPTION"
     CRYPTO = "CRYPTO"
     FX_SPOT = "FX_SPOT"
+    FX_FORWARD = "FX_FORWARD"
+    CFD = "CFD"
+    COMMODITY = "COMMODITY"
 
 
 @dataclass(frozen=True, slots=True)

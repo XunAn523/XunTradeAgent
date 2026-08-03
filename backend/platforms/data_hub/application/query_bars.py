@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from platforms.data_hub.application.derive_4h_bars import derive_4h_bars
 from platforms.data_hub.domain.canonical_market_bar import BarQueryResult
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.quality import CacheStatus, Freshness
 from platforms.data_hub.domain.provider_capability import ProviderStatus
@@ -15,11 +16,12 @@ from platforms.data_hub.factories.format_transformer_factory import FormatTransf
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
 from platforms.data_hub.ports.market_cache import CachedBars, MarketCache
 from platforms.data_hub.ports.market_calendar_reader import MarketCalendarReader
-from platforms.data_hub.ports.market_data_provider import ProviderBarRequest
+from platforms.data_hub.ports.market_data_provider import BarMarketDataProvider, ProviderBarRequest
 from platforms.data_hub.ports.provider_rate_limiter import ProviderRateLimiter
 from platforms.data_hub.ports.singleflight import SingleFlightCoordinator
 from platforms.shared.kernel.errors import (
     CacheMissError,
+    MarketDataKindNotSupportedError,
     ProviderNotEnabledError,
     RefreshNotAllowedError,
     TimeframeNotSupportedError,
@@ -69,11 +71,22 @@ class MarketQueryService:
         capabilities = provider.capabilities()
         if capabilities.status is not ProviderStatus.ENABLED:
             raise ProviderNotEnabledError(f"Provider '{query.provider_id}' is not enabled")
+        if not capabilities.supports_data_kind(MarketDataKind.BAR):
+            raise MarketDataKindNotSupportedError(
+                f"Provider '{query.provider_id}' does not support canonical BAR data"
+            )
+        if not isinstance(provider, BarMarketDataProvider):
+            raise MarketDataKindNotSupportedError(
+                f"Provider '{query.provider_id}' does not implement BAR retrieval"
+            )
         if not capabilities.supports_timeframe(query.timeframe):
             raise TimeframeNotSupportedError(
                 f"Provider '{query.provider_id}' does not support '{query.timeframe.value}'"
             )
-        if query.timeframe is CanonicalTimeframe.H4:
+        if (
+            query.timeframe is CanonicalTimeframe.H4
+            and query.timeframe in capabilities.derived_timeframes
+        ):
             return await self._execute_derived_4h(query)
         return await self._execute_native(query)
 
@@ -83,7 +96,21 @@ class MarketQueryService:
         )
         if mapping is None:
             raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
-        cache_key = self._cache_key(query, mapping.mapping_version)
+        instrument = await self._catalog.get(query.instrument_id)
+        if instrument is None:
+            raise UnknownInstrumentMappingError(f"Unknown instrument '{query.instrument_id}'")
+        provider = self._providers.create(query.provider_id)
+        transformer = self._transformers.resolve_bar(
+            query.provider_id,
+            instrument.asset_class,
+            provider.capabilities().provider_schema_version,
+        )
+        cache_key = self._cache_key(
+            query,
+            mapping.mapping_version,
+            provider.capabilities().provider_schema_version,
+            transformer.transformer_version,
+        )
         cached = await self._cache.get_bars(cache_key)
         age_seconds = self._age_seconds(cached)
         soft_ttl, hard_ttl = self._ttl_seconds[query.timeframe]
@@ -158,10 +185,9 @@ class MarketQueryService:
                         limit=query.limit,
                     )
                 )
-                transformer = self._transformers.resolve(
+                transformer = self._transformers.resolve_bar(
                     query.provider_id,
                     instrument.asset_class,
-                    "BAR",
                     page.provider_schema_version,
                 )
                 bars = tuple(transformer.to_canonical(page, instrument, mapping, calendar))
@@ -177,7 +203,15 @@ class MarketQueryService:
                 )
                 _, hard_ttl = self._ttl_seconds[query.timeframe]
                 await self._cache.set_bars(cache_key, value, hard_ttl)
-                await self._cache.set_raw(self._raw_cache_key(query, mapping.provider_symbol), page.raw_response, min(hard_ttl, 120))
+                await self._cache.set_raw(
+                    self._raw_cache_key(
+                        query,
+                        mapping.provider_symbol,
+                        page.provider_schema_version,
+                    ),
+                    page.raw_response,
+                    min(hard_ttl, 120),
+                )
                 await self._limiter.record_success(query.provider_id)
                 return value
             except Exception:
@@ -206,17 +240,27 @@ class MarketQueryService:
         return max(0.0, (datetime.now(timezone.utc) - cached.created_at).total_seconds())
 
     @staticmethod
-    def _cache_key(query: BarQuery, mapping_version: str) -> str:
+    def _cache_key(
+        query: BarQuery,
+        mapping_version: str,
+        provider_schema_version: str,
+        transformer_version: str,
+    ) -> str:
         return (
             f"market:bars:v1:{query.provider_id}:{query.instrument_id}:{query.timeframe.value}:"
-            f"{query.adjustment.value}:{query.range_bucket}:eastmoney-kline-v1:{mapping_version}"
+            f"{query.adjustment.value}:{query.range_bucket}:{provider_schema_version}:"
+            f"{transformer_version}:{mapping_version}"
         )
 
     @staticmethod
-    def _raw_cache_key(query: BarQuery, provider_symbol: str) -> str:
+    def _raw_cache_key(
+        query: BarQuery,
+        provider_symbol: str,
+        provider_schema_version: str,
+    ) -> str:
         return (
             f"market:raw:v1:{query.provider_id}:{provider_symbol}:{query.timeframe.value}:"
-            f"{query.adjustment.value}:{query.range_bucket}"
+            f"{query.adjustment.value}:{query.range_bucket}:{provider_schema_version}"
         )
 
     @staticmethod

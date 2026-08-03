@@ -29,6 +29,11 @@ class TimeframeNotSupportedError(DataHubError):
     status_code = 422
 
 
+class MarketDataKindNotSupportedError(DataHubError):
+    code = "MARKET_DATA_KIND_NOT_SUPPORTED"
+    status_code = 422
+
+
 class HistoryRangeNotAvailableError(DataHubError):
     code = "HISTORY_RANGE_NOT_AVAILABLE"
     status_code = 422

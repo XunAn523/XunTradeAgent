@@ -14,10 +14,14 @@ from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.domain.market_query import BarQuery
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
-from platforms.data_hub.factories.format_transformer_factory import FormatTransformerFactory
+from platforms.data_hub.factories.format_transformer_factory import (
+    FormatTransformerFactory,
+    TransformerRegistration,
+)
 from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
 from platforms.data_hub.transformers.eastmoney_kline_v1 import EastMoneyKlineV1Transformer
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 
 
 class FakeEastMoneyProvider:
@@ -55,7 +59,15 @@ def build_service(provider: FakeEastMoneyProvider) -> MarketQueryService:
         SeededInstrumentCatalogRepository(),
         ChinaEquityCalendarReader(),
         DataSourceFactory([provider]),
-        FormatTransformerFactory([(AssetClass.EQUITY, "BAR", EastMoneyKlineV1Transformer())]),
+        FormatTransformerFactory(
+            [
+                TransformerRegistration(
+                    asset_class=AssetClass.EQUITY,
+                    data_kind=MarketDataKind.BAR,
+                    transformer=EastMoneyKlineV1Transformer(),
+                )
+            ]
+        ),
         MemoryMarketCache(),
         InMemoryProviderLimiter(rate_per_second=1000, burst=1000, max_inflight=20),
         InProcessSingleFlight(),

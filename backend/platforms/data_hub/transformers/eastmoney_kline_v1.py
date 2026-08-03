@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
 from platforms.data_hub.domain.instrument import Instrument
 from platforms.data_hub.domain.market_calendar import MarketCalendar
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.quality import QualityStatus
 from platforms.data_hub.domain.symbol_mapping import SymbolMapping
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe, INTRADAY_TIMEFRAMES
@@ -17,6 +18,7 @@ from platforms.shared.kernel.errors import UpstreamSchemaInvalidError
 class EastMoneyKlineV1Transformer:
     provider_id = "eastmoney_public"
     transformer_version = "eastmoney-kline-v1"
+    data_kind = MarketDataKind.BAR
 
     def to_canonical(
         self,

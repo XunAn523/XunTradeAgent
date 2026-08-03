@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from platforms.data_hub.domain.market_query import Adjustment
 from platforms.data_hub.domain.provider_capability import ProviderCapabilities
@@ -38,10 +38,21 @@ class ProviderHealth:
 
 
 class MarketDataProvider(Protocol):
+    """Base contract shared by every source, regardless of payload kinds."""
+
     provider_id: str
 
     async def health(self) -> ProviderHealth: ...
 
     def capabilities(self) -> ProviderCapabilities: ...
+
+
+@runtime_checkable
+class BarMarketDataProvider(MarketDataProvider, Protocol):
+    """Optional BAR capability used by the A-share market-query service.
+
+    A quote-only, tick-only, or order-book-only Provider implements the base
+    contract plus its own narrow port; it never needs a fake ``fetch_bars``.
+    """
 
     async def fetch_bars(self, request: ProviderBarRequest) -> ProviderBarPage: ...

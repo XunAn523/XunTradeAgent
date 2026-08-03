@@ -1,5 +1,17 @@
-export type AssetClass = 'EQUITY' | 'FUTURE' | 'CRYPTO' | 'FX_SPOT';
+export type AssetClass =
+  | 'EQUITY'
+  | 'FUND'
+  | 'INDEX'
+  | 'BOND'
+  | 'FUTURE'
+  | 'OPTION'
+  | 'CRYPTO'
+  | 'FX_SPOT'
+  | 'FX_FORWARD'
+  | 'CFD'
+  | 'COMMODITY';
 export type CanonicalTimeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1month';
+export type MarketDataKind = 'BAR' | 'QUOTE' | 'TICK' | 'ORDER_BOOK' | 'CORPORATE_ACTION' | 'FUNDAMENTAL' | 'TRADING_SPEC';
 
 export type MarketProvider = {
   provider_id: string;
@@ -9,6 +21,7 @@ export type MarketProvider = {
   asset_classes: AssetClass[];
   native_timeframes: CanonicalTimeframe[];
   derived_timeframes: CanonicalTimeframe[];
+  supported_data_kinds: MarketDataKind[];
   supports_instrument_search: boolean;
 };
 

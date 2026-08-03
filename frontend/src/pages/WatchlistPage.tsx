@@ -31,9 +31,16 @@ const categories: { id: WatchlistCategory; label: string }[] = [
 
 const assetLabels: Record<AssetClass, string> = {
   EQUITY: '股票',
+  FUND: '基金',
+  INDEX: '指数',
+  BOND: '债券',
   FX_SPOT: '外汇',
+  FX_FORWARD: '外汇远期',
   FUTURE: '期货',
+  OPTION: '期权',
   CRYPTO: '加密资产',
+  CFD: '差价合约',
+  COMMODITY: '现货商品',
 };
 
 function formatNumber(value: string | null | undefined, digits = 2) {

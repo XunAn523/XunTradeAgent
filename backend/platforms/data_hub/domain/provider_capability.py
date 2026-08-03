@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 
 
@@ -38,6 +39,12 @@ class ProviderCapabilities:
     provider_schema_version: str
     supports_instrument_search: bool = False
     supports_forming_bar: bool = True
+    supported_data_kinds: frozenset[MarketDataKind] = field(
+        default_factory=lambda: frozenset({MarketDataKind.BAR})
+    )
 
     def supports_timeframe(self, timeframe: CanonicalTimeframe) -> bool:
         return timeframe in self.native_timeframes or timeframe in self.derived_timeframes
+
+    def supports_data_kind(self, data_kind: MarketDataKind) -> bool:
+        return data_kind in self.supported_data_kinds

@@ -30,10 +30,14 @@ from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
-from platforms.data_hub.factories.format_transformer_factory import FormatTransformerFactory
+from platforms.data_hub.factories.format_transformer_factory import (
+    FormatTransformerFactory,
+    TransformerRegistration,
+)
 from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
 from platforms.data_hub.transformers.eastmoney_kline_v1 import EastMoneyKlineV1Transformer
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +59,13 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
     provider = EastMoneyProvider(EastMoneyHttpClient(), timeframe_mapping)
     providers = DataSourceFactory([provider])
     transformers = FormatTransformerFactory(
-        [(AssetClass.EQUITY, "BAR", EastMoneyKlineV1Transformer())]
+        [
+            TransformerRegistration(
+                asset_class=AssetClass.EQUITY,
+                data_kind=MarketDataKind.BAR,
+                transformer=EastMoneyKlineV1Transformer(),
+            )
+        ]
     )
     close_callbacks: list[Callable[[], Awaitable[None]]] = []
     if settings.cache_backend == "redis":
