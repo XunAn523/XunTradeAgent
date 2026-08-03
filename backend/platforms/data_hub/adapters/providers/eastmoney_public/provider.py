@@ -4,6 +4,10 @@ from datetime import datetime, timezone
 
 from platforms.data_hub.adapters.providers.eastmoney_public.capabilities import eastmoney_capabilities
 from platforms.data_hub.adapters.providers.eastmoney_public.client import EastMoneyHttpClient
+from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import (
+    AshareWatchlistQuote,
+    EastMoneyWatchlistClient,
+)
 from platforms.data_hub.domain.market_query import Adjustment
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
@@ -14,8 +18,14 @@ from platforms.shared.kernel.errors import HistoryRangeNotAvailableError, Upstre
 class EastMoneyProvider:
     provider_id = "eastmoney_public"
 
-    def __init__(self, client: EastMoneyHttpClient, timeframe_mapping: TimeframeMappingFactory) -> None:
+    def __init__(
+        self,
+        client: EastMoneyHttpClient,
+        timeframe_mapping: TimeframeMappingFactory,
+        watchlist_client: EastMoneyWatchlistClient | None = None,
+    ) -> None:
         self._client = client
+        self._watchlist_client = watchlist_client or EastMoneyWatchlistClient()
         self._timeframe_mapping = timeframe_mapping
         self._capabilities = eastmoney_capabilities()
 
@@ -61,6 +71,11 @@ class EastMoneyProvider:
             raw_response=response.raw_response,
         )
         return page
+
+    async def fetch_watchlist_quotes(
+        self, provider_symbols: tuple[str, ...]
+    ) -> tuple[AshareWatchlistQuote, ...]:
+        return await self._watchlist_client.fetch(provider_symbols)
 
     @staticmethod
     def _adjustment_value(adjustment: Adjustment) -> str:

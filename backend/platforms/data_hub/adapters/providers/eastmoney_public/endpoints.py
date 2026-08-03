@@ -37,6 +37,11 @@ KLINE_ENDPOINTS = (
     EastMoneyEndpoint("https://33.push2his.eastmoney.com/api/qt/stock/kline/get"),
 )
 
+WATCHLIST_QUOTE_ENDPOINTS = (
+    EastMoneyEndpoint("https://push2delay.eastmoney.com/api/qt/ulist.np/get"),
+    EastMoneyEndpoint("https://push2.eastmoney.com/api/qt/ulist.np/get"),
+)
+
 
 def eastmoney_headers(*, referer: str, logical_host: str | None = None) -> dict[str, str]:
     """Return bounded browser-compatible headers for public quote endpoints.

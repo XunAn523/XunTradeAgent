@@ -61,6 +61,23 @@ export type MarketBarsResult = {
   provider_latency_ms: number;
 };
 
+export type AshareWatchlistQuote = {
+  instrument_id: string;
+  provider_id: string;
+  provider_symbol: string;
+  venue_id: string;
+  symbol: string;
+  display_name: string;
+  last: string | null;
+  change: string | null;
+  change_percent: string | null;
+  volume: string | null;
+  turnover: string | null;
+  turnover_rate: string | null;
+  previous_close: string | null;
+  observed_at: string;
+};
+
 type ApiErrorPayload = { error?: { code?: string; message?: string } };
 
 export class MarketApiError extends Error {
@@ -114,6 +131,10 @@ export function searchMarketInstruments(
     query: searchQuery,
     asset_class: assetClass,
   });
+}
+
+export function getAShareWatchlist(providerId: string): Promise<{ quotes: AshareWatchlistQuote[] }> {
+  return request('/v1/market/a-share/watchlist', { provider_id: providerId });
 }
 
 export function getMarketBars(

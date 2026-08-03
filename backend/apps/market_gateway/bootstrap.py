@@ -21,6 +21,7 @@ from platforms.data_hub.adapters.repositories.postgres.postgres_market_calendar_
 )
 from platforms.data_hub.adapters.repositories.postgres.seeded_catalog_repository import SeededInstrumentCatalogRepository
 from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.application.query_a_share_watchlist import QueryAShareWatchlist
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.factories.format_transformer_factory import FormatTransformerFactory
@@ -32,6 +33,7 @@ from platforms.data_hub.domain.instrument import AssetClass
 @dataclass(frozen=True, slots=True)
 class MarketGatewayServices:
     query_bars: MarketQueryService
+    a_share_watchlist: QueryAShareWatchlist
     search_instruments: SearchCatalogInstruments
     providers: DataSourceFactory
     _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
@@ -93,6 +95,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
             limiter,
             singleflight,
         ),
+        a_share_watchlist=QueryAShareWatchlist(providers),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,
         _close_callbacks=tuple(close_callbacks),
