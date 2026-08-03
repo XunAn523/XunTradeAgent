@@ -1,5 +1,5 @@
 import { CandlestickChart, Check, Database, RefreshCw, Search, Star } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AssetClass,
   type CanonicalMarketBar,
@@ -15,7 +15,7 @@ import {
   removeWatchlistItem,
   searchMarketInstruments,
 } from '../services/marketApi';
-import { useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import './pages.css';
 
@@ -65,7 +65,11 @@ function apiErrorMessage(error: unknown) {
 }
 
 export default function MarketCanvasPage() {
-  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedInstrumentId = searchParams.get('instrument_id')?.trim() ?? '';
+  const requestedProviderId = searchParams.get('provider_id')?.trim() ?? '';
+  const requestedSymbol = searchParams.get('symbol')?.trim() ?? '';
+  const autoOpenRequestRef = useRef<string | null>(null);
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [sourceId, setSourceId] = useState('');
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('全部');
@@ -137,7 +141,9 @@ export default function MarketCanvasPage() {
       if (!active) return;
       const enabled = result.providers.filter((provider) => provider.status === 'ENABLED');
       setProviders(enabled);
-      const initial = enabled.find((provider) => provider.provider_id === 'eastmoney_public') ?? enabled[0];
+      const initial = enabled.find((provider) => provider.provider_id === requestedProviderId)
+        ?? enabled.find((provider) => provider.provider_id === 'eastmoney_public')
+        ?? enabled[0];
       if (initial) {
         setSourceId(initial.provider_id);
         setInterval(initial.native_timeframes.includes('1d') ? '1d' : initial.native_timeframes[0] ?? '1m');
@@ -151,7 +157,7 @@ export default function MarketCanvasPage() {
       if (active) setLoadingProviders(false);
     });
     return () => { active = false; };
-  }, []);
+  }, [requestedProviderId]);
 
   useEffect(() => {
     void reloadWatchlist();
@@ -178,6 +184,48 @@ export default function MarketCanvasPage() {
     }, 220);
     return () => { active = false; window.clearTimeout(timer); };
   }, [aShareAutocompleteEnabled, query, source]);
+
+  useEffect(() => {
+    const requestKey = requestedInstrumentId ? `${requestedProviderId}:${requestedInstrumentId}` : '';
+    if (!requestKey) {
+      autoOpenRequestRef.current = null;
+      return;
+    }
+    if (!source || autoOpenRequestRef.current === requestKey) return;
+
+    autoOpenRequestRef.current = requestKey;
+    let active = true;
+    const candidates = [requestedInstrumentId, requestedSymbol].filter((candidate, index, values) => candidate && values.indexOf(candidate) === index);
+    setQuery(requestedSymbol || requestedInstrumentId);
+    setSuggestionsOpen(false);
+    setSearchMessage('正在从自选资产加载对应标的行情…');
+
+    void (async () => {
+      try {
+        let instrument: CatalogInstrument | undefined;
+        for (const candidate of candidates) {
+          const result = await searchMarketInstruments(source.provider_id, candidate);
+          instrument = result.instruments.find((item) => item.instrument_id === requestedInstrumentId) ?? result.instruments[0];
+          if (instrument) break;
+        }
+        if (!active) return;
+        if (!instrument) {
+          setSearchMessage(`当前数据来源未找到自选标的“${requestedSymbol || requestedInstrumentId}”。`);
+          return;
+        }
+        const providerTimeframes = new Set([...instrument.native_timeframes, ...instrument.derived_timeframes]);
+        const nextTimeframe = providerTimeframes.has('1d') ? '1d' : instrument.native_timeframes[0] ?? '1m';
+        setQuery(instrument.symbol);
+        setSelected(instrument);
+        setInterval(nextTimeframe);
+        await loadBars(source.provider_id, instrument, nextTimeframe);
+      } catch (error) {
+        if (active) setSearchMessage(apiErrorMessage(error));
+      }
+    })();
+
+    return () => { active = false; };
+  }, [loadBars, requestedInstrumentId, requestedProviderId, requestedSymbol, source]);
 
   const clearSelection = (message: string) => {
     setSelected(null);
@@ -244,7 +292,7 @@ export default function MarketCanvasPage() {
     </section>
 
     {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>可直接搜索 A 股，例如：</span>{['600519', '688449', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
-      <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button><button type="button" className="toolbar-button" onClick={() => navigate('/watchlist')}>管理自选</button></section>
+      <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
       <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
       {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={selected.symbol} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><footer className="market-chart-meta"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
     </>}
