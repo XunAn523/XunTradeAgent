@@ -11,6 +11,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import (
+    EASTMONEY_WEB_TOKEN,
+    KLINE_ENDPOINTS,
+    EastMoneyEndpoint,
+    eastmoney_headers,
+)
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamRateLimitedError, UpstreamSchemaInvalidError
 
 
@@ -28,8 +34,12 @@ class _TransientNetworkError(ProviderUnavailableError):
 class EastMoneyHttpClient:
     """Small, non-browser client for the documented MVP public-web endpoint."""
 
-    endpoint = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
     _max_response_bytes = 2_500_000
+
+    def __init__(self, endpoints: tuple[EastMoneyEndpoint, ...] = KLINE_ENDPOINTS) -> None:
+        if not endpoints:
+            raise ValueError("EastMoney K-line endpoint pool must not be empty")
+        self._endpoints = endpoints
 
     async def fetch_kline(self, params: dict[str, str]) -> EastMoneyHttpResponse:
         try:
@@ -42,10 +52,25 @@ class EastMoneyHttpClient:
                 raise ProviderUnavailableError("EastMoney network request failed after one retry") from exc
 
     def _fetch_sync(self, params: dict[str, str]) -> EastMoneyHttpResponse:
-        url = f"{self.endpoint}?{urlencode(params)}"
+        last_error: _TransientNetworkError | None = None
+        for endpoint in self._endpoints:
+            try:
+                return self._fetch_from_endpoint(endpoint, params)
+            except _TransientNetworkError as exc:
+                last_error = exc
+        raise _TransientNetworkError("EastMoney K-line endpoint pool is unavailable") from last_error
+
+    def _fetch_from_endpoint(
+        self, endpoint: EastMoneyEndpoint, params: dict[str, str]
+    ) -> EastMoneyHttpResponse:
+        request_params = {"ut": EASTMONEY_WEB_TOKEN, **params}
+        url = f"{endpoint.url}?{urlencode(request_params)}"
         request = Request(
             url,
-            headers={"Accept": "application/json", "User-Agent": "XunTradeAgent/0.1"},
+            headers=eastmoney_headers(
+                referer="https://quote.eastmoney.com/",
+                logical_host=endpoint.logical_host,
+            ),
             method="GET",
         )
         started = time.perf_counter()
@@ -54,6 +79,8 @@ class EastMoneyHttpClient:
                 body = response.read(self._max_response_bytes + 1)
                 if len(body) > self._max_response_bytes:
                     raise UpstreamSchemaInvalidError("EastMoney response exceeds the configured size limit")
+                if not body:
+                    raise _TransientNetworkError("EastMoney endpoint returned an empty response")
                 raw = body.decode("utf-8")
         except HTTPError as exc:
             if exc.code in {429, 503}:

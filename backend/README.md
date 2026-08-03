@@ -2,6 +2,8 @@
 
 当前实现是数据中台 M0–M1：A 股 `eastmoney_public` Provider、严格格式转换、Catalog、Redis TTL 缓存、4 小时派生和 FastAPI 市场接口。
 
+EastMoney 的公开行情 CDN 可能对个别编号节点（如 `82.push2`）直接断连。Provider 使用经验证的 `push2delay` 镜像优先、固定备用镜像回退、低并发与一次退避重试；不会修改系统 DNS、关闭防火墙或规避访问控制。
+
 ## 本地运行
 
 ```powershell

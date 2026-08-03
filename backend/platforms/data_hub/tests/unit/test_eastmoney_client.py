@@ -8,6 +8,7 @@ from platforms.data_hub.adapters.providers.eastmoney_public.client import (
     EastMoneyHttpResponse,
     _TransientNetworkError,
 )
+from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import EastMoneyEndpoint
 from platforms.shared.kernel.errors import ProviderUnavailableError
 
 
@@ -48,3 +49,24 @@ class EastMoneyHttpClientTests(IsolatedAsyncioTestCase):
                 await client.fetch_kline({"secid": "1.600519"})
 
         self.assertEqual(captured.exception.code, "PROVIDER_UNAVAILABLE")
+
+    def test_switches_kline_mirror_before_using_the_async_retry(self) -> None:
+        primary = EastMoneyEndpoint("https://primary.example/kline")
+        fallback = EastMoneyEndpoint("https://fallback.example/kline")
+        client = EastMoneyHttpClient((primary, fallback))
+        calls: list[EastMoneyEndpoint] = []
+
+        def fetch_endpoint(
+            endpoint: EastMoneyEndpoint, _: dict[str, str]
+        ) -> EastMoneyHttpResponse:
+            calls.append(endpoint)
+            if endpoint is primary:
+                raise _TransientNetworkError("connection closed")
+            return EastMoneyHttpResponse({"data": {}}, "{}", 8)
+
+        client._fetch_from_endpoint = fetch_endpoint  # type: ignore[method-assign]
+
+        response = client._fetch_sync({"secid": "1.600519"})
+
+        self.assertEqual(calls, [primary, fallback])
+        self.assertEqual(response.latency_ms, 8)

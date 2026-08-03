@@ -11,6 +11,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import (
+    EASTMONEY_WEB_TOKEN,
+    LISTED_EQUITIES_ENDPOINTS,
+    EastMoneyEndpoint,
+    eastmoney_headers,
+)
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamSchemaInvalidError
 
 
@@ -46,14 +52,24 @@ class EastMoneyListedEquitiesClient:
     applied after every response to avoid importing indices, funds, or B shares.
     """
 
-    endpoint = "https://push2.eastmoney.com/api/qt/clist/get"
     _max_response_bytes = 1_000_000
-    _page_size = 500
+    # EastMoney caps this public list endpoint at 100 rows even when a larger
+    # ``pz`` value is sent.  Request its documented practical page size so the
+    # termination condition remains independent from CDN behaviour.
+    _page_size = 100
+    _inter_page_delay_seconds = 0.4
     _markets = (
         _MarketList("CN.SSE", "m:1+t:2,m:1+t:23", ("6",)),
         _MarketList("CN.SZSE", "m:0+t:6,m:0+t:80", ("0", "3")),
-        _MarketList("CN.BSE", "m:0+t:81,m:0+t:82", ("4", "8")),
+        # ``s:2048`` narrows the Beijing market feed to listed equities.  The
+        # unqualified t:81 feed also contains non-equity instruments.
+        _MarketList("CN.BSE", "m:0+t:81+s:2048", ("4", "8", "9")),
     )
+
+    def __init__(self, endpoints: tuple[EastMoneyEndpoint, ...] = LISTED_EQUITIES_ENDPOINTS) -> None:
+        if not endpoints:
+            raise ValueError("EastMoney listing endpoint pool must not be empty")
+        self._endpoints = endpoints
 
     async def fetch_all(self) -> list[ListedEquity]:
         results: dict[str, ListedEquity] = {}
@@ -70,6 +86,7 @@ class EastMoneyListedEquitiesClient:
     async def _fetch_market(self, market: _MarketList) -> list[ListedEquity]:
         page = 1
         expected_total: int | None = None
+        fetched_row_count = 0
         results: list[ListedEquity] = []
         while True:
             payload = await self._fetch_page(market.filter_expression, page)
@@ -80,11 +97,13 @@ class EastMoneyListedEquitiesClient:
                 raise UpstreamSchemaInvalidError(
                     "EastMoney listing total changed during pagination"
                 )
+            fetched_row_count += len(rows)
             results.extend(self._to_listed_equities(rows, market))
-            if not rows or page * self._page_size >= total:
+            if not rows or fetched_row_count >= total:
                 break
+            await asyncio.sleep(self._inter_page_delay_seconds)
             page += 1
-            if page > 30:
+            if page > 80:
                 raise UpstreamSchemaInvalidError(
                     "EastMoney listing pagination exceeded the safety limit"
                 )
@@ -102,6 +121,19 @@ class EastMoneyListedEquitiesClient:
             return await asyncio.to_thread(self._fetch_page_sync, filter_expression, page)
 
     def _fetch_page_sync(self, filter_expression: str, page: int) -> dict[str, Any]:
+        last_error: ProviderUnavailableError | None = None
+        for endpoint in self._endpoints:
+            try:
+                return self._fetch_page_from_endpoint(endpoint, filter_expression, page)
+            except ProviderUnavailableError as exc:
+                last_error = exc
+        raise ProviderUnavailableError(
+            "EastMoney listing endpoint pool is unavailable"
+        ) from last_error
+
+    def _fetch_page_from_endpoint(
+        self, endpoint: EastMoneyEndpoint, filter_expression: str, page: int
+    ) -> dict[str, Any]:
         params = {
             "pn": str(page),
             "pz": str(self._page_size),
@@ -112,17 +144,14 @@ class EastMoneyListedEquitiesClient:
             "fid": "f3",
             "fs": filter_expression,
             "fields": "f12,f13,f14",
+            "ut": EASTMONEY_WEB_TOKEN,
         }
         request = Request(
-            f"{self.endpoint}?{urlencode(params)}",
-            headers={
-                "Accept": "application/json, text/plain, */*",
-                "Referer": "https://quote.eastmoney.com/",
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
-                ),
-            },
+            f"{endpoint.url}?{urlencode(params)}",
+            headers=eastmoney_headers(
+                referer="https://quote.eastmoney.com/center/gridlist.html",
+                logical_host=endpoint.logical_host,
+            ),
             method="GET",
         )
         started = time.perf_counter()
@@ -139,6 +168,8 @@ class EastMoneyListedEquitiesClient:
             raise UpstreamSchemaInvalidError(
                 "EastMoney listing response exceeds the configured size limit"
             )
+        if not body:
+            raise ProviderUnavailableError("EastMoney listing endpoint returned an empty response")
         try:
             payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:

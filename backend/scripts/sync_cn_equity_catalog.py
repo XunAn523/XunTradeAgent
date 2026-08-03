@@ -292,7 +292,7 @@ create temporary table staged_cn_equity_catalog (
     spec_version text not null
 ) on commit drop;
 copy staged_cn_equity_catalog from stdin with (format csv);
-""" + payload + r"""
+""" + payload.rstrip("\n") + r"""
 \.
 insert into instruments (
     instrument_id, asset_class, venue_id, symbol, display_name, quote_currency, volume_unit
