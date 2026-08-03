@@ -18,19 +18,22 @@ $env:REDIS_URL='redis://localhost:6379/0'
 uvicorn apps.api.src.main:app --app-dir . --reload
 ```
 
-`InstrumentCatalog` 默认使用两个本地种子标的，便于无基础设施调试。启动 PostgreSQL 后可切换为权威参考数据：
+`InstrumentCatalog` 默认使用两个本地种子标的，便于无基础设施调试。启动 PostgreSQL 后可切换为权威参考数据，并同步东财公开清单中的沪深北 A 股标的：
 
 ```powershell
 cd ..
 docker compose -f infra/compose/compose.yaml up -d postgres redis
 cd backend
 python -m scripts.migrate
+python -m scripts.sync_cn_equity_catalog
 $env:CATALOG_BACKEND='postgres'
 $env:MARKET_CACHE_BACKEND='redis'
 uvicorn apps.api.src.main:app --app-dir . --reload
 ```
 
 PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与查询审计摘要；迁移中没有 K 线事实表。
+
+目录同步先完整拉取并校验 A 股快照，再在一个事务中写入 `instruments`、`symbol_mappings` 与 `instrument_trading_specs`。若有效标的少于 3,000 条会拒绝写入；可先运行 `python -m scripts.sync_cn_equity_catalog --dry-run` 验证上游响应。同步会关闭旧的东财映射有效期而不删除历史标的，以保留映射审计轨迹。
 
 开发前端默认可从 `http://127.0.0.1:5173` 或 `http://localhost:5173` 调用只读市场接口；部署环境必须通过 `CORS_ALLOWED_ORIGINS` 显式配置允许的来源。`MARKET_CACHE_BACKEND=redis` 时，缓存、单飞锁、令牌桶和熔断状态均由 Redis 在多实例之间协调；内存模式只用于本地开发与单元测试。
 

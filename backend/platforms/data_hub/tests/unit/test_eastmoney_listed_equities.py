@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from platforms.data_hub.adapters.providers.eastmoney_public.listed_equities import (
+    EastMoneyListedEquitiesClient,
+    _MarketList,
+)
+
+
+def test_listing_rows_are_normalized_to_canonical_venues() -> None:
+    rows = [
+        {"f12": "600519", "f14": "贵州茅台"},
+        {"f12": "000001", "f14": "平安银行"},
+        {"f12": "510300", "f14": "沪深300ETF"},
+        {"f12": "899050", "f14": "北证50"},
+    ]
+
+    sse = EastMoneyListedEquitiesClient._to_listed_equities(
+        rows, _MarketList("CN.SSE", "", ("6",))
+    )
+    szse = EastMoneyListedEquitiesClient._to_listed_equities(
+        rows, _MarketList("CN.SZSE", "", ("0", "3"))
+    )
+    bse = EastMoneyListedEquitiesClient._to_listed_equities(
+        rows, _MarketList("CN.BSE", "", ("4", "8"))
+    )
+
+    assert [(item.instrument_id, item.provider_symbol) for item in sse] == [
+        ("EQUITY:CN.SSE:600519", "1.600519")
+    ]
+    assert [(item.instrument_id, item.provider_symbol) for item in szse] == [
+        ("EQUITY:CN.SZSE:000001", "0.000001")
+    ]
+    assert bse == []
+
+
+def test_listing_page_accepts_object_shaped_diff() -> None:
+    rows, total = EastMoneyListedEquitiesClient._parse_page(
+        {"data": {"total": 1, "diff": {"0": {"f12": "600519", "f14": "贵州茅台"}}}}
+    )
+
+    assert total == 1
+    assert rows == [{"f12": "600519", "f14": "贵州茅台"}]
