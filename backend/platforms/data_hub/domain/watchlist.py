@@ -20,3 +20,14 @@ class WatchlistEntry:
     provider_id: str
     sort_order: int
     added_at: datetime
+    group_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WatchlistGroup:
+    group_id: str
+    owner_id: str
+    name: str
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime

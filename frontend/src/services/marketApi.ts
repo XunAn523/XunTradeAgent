@@ -103,7 +103,17 @@ export type WatchlistItem = {
   volume_unit: string;
   sort_order: number;
   added_at: string;
+  group_id: string | null;
   quote: AshareWatchlistQuote | null;
+};
+
+export type WatchlistGroup = {
+  group_id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  item_count: number;
 };
 
 type ApiErrorPayload = { error?: { code?: string; message?: string } };
@@ -185,6 +195,44 @@ export function addWatchlistItem(
 
 export function removeWatchlistItem(instrumentId: string): Promise<{ items: WatchlistItem[] }> {
   return request(`/v1/watchlist/items/${encodeURIComponent(instrumentId)}`, {}, { method: 'DELETE' });
+}
+
+export function setWatchlistItemGroup(
+  instrumentId: string,
+  groupId: string | null,
+): Promise<{ items: WatchlistItem[] }> {
+  return request(`/v1/watchlist/items/${encodeURIComponent(instrumentId)}`, {}, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ group_id: groupId }),
+  });
+}
+
+export function listWatchlistGroups(): Promise<{ groups: WatchlistGroup[] }> {
+  return request('/v1/watchlist/groups');
+}
+
+export function createWatchlistGroup(name: string): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
+  return request('/v1/watchlist/groups', {}, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function renameWatchlistGroup(
+  groupId: string,
+  name: string,
+): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
+  return request(`/v1/watchlist/groups/${encodeURIComponent(groupId)}`, {}, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteWatchlistGroup(groupId: string): Promise<{ groups: WatchlistGroup[] }> {
+  return request(`/v1/watchlist/groups/${encodeURIComponent(groupId)}`, {}, { method: 'DELETE' });
 }
 
 export function getMarketBars(

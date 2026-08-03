@@ -2,24 +2,36 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   CandlestickChart,
+  Check,
   ChevronRight,
   CirclePlus,
   Clock3,
+  FolderPlus,
+  Pencil,
   RefreshCw,
   Search,
   Star,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   type AssetClass,
+  type WatchlistGroup,
   type WatchlistItem,
+  createWatchlistGroup,
+  deleteWatchlistGroup,
+  listWatchlistGroups,
   listWatchlistItems,
   removeWatchlistItem,
+  renameWatchlistGroup,
+  setWatchlistItemGroup,
 } from '../services/marketApi';
 import './pages.css';
 
 type WatchlistCategory = '全部' | AssetClass;
+type GroupFilter = 'all' | 'ungrouped' | string;
 
 const categories: { id: WatchlistCategory; label: string }[] = [
   { id: '全部', label: '全部' },
@@ -60,59 +72,146 @@ function formatCompact(value: string | null | undefined) {
 
 export default function WatchlistPage() {
   const [category, setCategory] = useState<WatchlistCategory>('全部');
+  const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<WatchlistItem[]>([]);
+  const [groups, setGroups] = useState<WatchlistGroup[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [groupDraft, setGroupDraft] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const loadItems = useCallback(async () => {
+  const applyItems = useCallback((nextItems: WatchlistItem[]) => {
+    setItems(nextItems);
+    setSelectedId((current) => (
+      current && nextItems.some((item) => item.instrument_id === current)
+        ? current
+        : nextItems[0]?.instrument_id ?? null
+    ));
+  }, []);
+
+  const loadWatchlist = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await listWatchlistItems();
-      setItems(response.items);
-      setSelectedId((current) => (
-        current && response.items.some((item) => item.instrument_id === current)
-          ? current
-          : response.items[0]?.instrument_id ?? null
-      ));
+      const [itemResponse, groupResponse] = await Promise.all([
+        listWatchlistItems(),
+        listWatchlistGroups(),
+      ]);
+      applyItems(itemResponse.items);
+      setGroups(groupResponse.groups);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '读取自选列表失败。');
     } finally {
       setLoading(false);
     }
+  }, [applyItems]);
+
+  const reloadGroups = useCallback(async () => {
+    const response = await listWatchlistGroups();
+    setGroups(response.groups);
   }, []);
 
   useEffect(() => {
-    void loadItems();
-  }, [loadItems]);
+    void loadWatchlist();
+  }, [loadWatchlist]);
 
+  const groupNames = useMemo(() => new Map(groups.map((group) => [group.group_id, group.name])), [groups]);
+  const ungroupedCount = useMemo(() => items.filter((item) => item.group_id === null).length, [items]);
   const filtered = useMemo(() => items.filter((item) => {
     const searchable = `${item.instrument_id} ${item.symbol} ${item.display_name} ${item.venue_id}`.toLowerCase();
-    return (category === '全部' || item.asset_class === category)
+    const matchesGroup = groupFilter === 'all'
+      || (groupFilter === 'ungrouped' ? item.group_id === null : item.group_id === groupFilter);
+    return matchesGroup
+      && (category === '全部' || item.asset_class === category)
       && searchable.includes(query.trim().toLowerCase());
-  }), [category, items, query]);
-  const selected = items.find((item) => item.instrument_id === selectedId) ?? filtered[0] ?? null;
+  }), [category, groupFilter, items, query]);
+  const selected = filtered.find((item) => item.instrument_id === selectedId) ?? filtered[0] ?? null;
   const marketCount = new Set(items.map((item) => item.venue_id)).size;
+  const activeCustomGroup = groups.find((group) => group.group_id === groupFilter) ?? null;
 
   const removeItem = async (item: WatchlistItem) => {
     setRemovingId(item.instrument_id);
     setError(null);
     try {
       const response = await removeWatchlistItem(item.instrument_id);
-      setItems(response.items);
-      setSelectedId((current) => (
-        current && response.items.some((entry) => entry.instrument_id === current)
-          ? current
-          : response.items[0]?.instrument_id ?? null
-      ));
+      applyItems(response.items);
+      await reloadGroups();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '移除自选失败。');
     } finally {
       setRemovingId(null);
+    }
+  };
+
+  const createGroup = async () => {
+    if (!groupDraft.trim()) return;
+    setSavingGroup(true);
+    setError(null);
+    try {
+      const response = await createWatchlistGroup(groupDraft);
+      setGroups(response.groups);
+      setGroupFilter(response.group.group_id);
+      setGroupDraft('');
+      setCreatingGroup(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '新建板块失败。');
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const renameGroup = async () => {
+    if (!editingGroupId || !editingName.trim()) return;
+    setSavingGroup(true);
+    setError(null);
+    try {
+      const response = await renameWatchlistGroup(editingGroupId, editingName);
+      setGroups(response.groups);
+      setEditingGroupId(null);
+      setEditingName('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '重命名板块失败。');
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const removeGroup = async (group: WatchlistGroup) => {
+    if (!window.confirm(`删除“${group.name}”板块？其中的自选标的会保留为未分类。`)) return;
+    setSavingGroup(true);
+    setError(null);
+    try {
+      const response = await deleteWatchlistGroup(group.group_id);
+      setGroups(response.groups);
+      setGroupFilter('all');
+      await loadWatchlist();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '删除板块失败。');
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const moveSelectedItem = async (groupId: string | null) => {
+    if (!selected) return;
+    setMovingId(selected.instrument_id);
+    setError(null);
+    try {
+      const response = await setWatchlistItemGroup(selected.instrument_id, groupId);
+      applyItems(response.items);
+      await reloadGroups();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '调整所属板块失败。');
+    } finally {
+      setMovingId(null);
     }
   };
 
@@ -121,10 +220,10 @@ export default function WatchlistPage() {
       <div>
         <span className="eyebrow">MY WATCHLIST · SERVER BACKED</span>
         <h2>自选</h2>
-        <p>按统一 <code>instrument_id</code> 保存标的；行情页点击收藏后会立即同步到这里。报价由对应 Provider 在读取时刷新。</p>
+        <p>按统一 <code>instrument_id</code> 保存标的。可将收藏归入自定义板块；行情页收藏后会立即同步到这里。</p>
       </div>
       <div className="watchlist-header__actions">
-        <button type="button" className="secondary-button" onClick={() => void loadItems()} disabled={loading}>
+        <button type="button" className="secondary-button" onClick={() => void loadWatchlist()} disabled={loading}>
           <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /> 刷新
         </button>
         <button type="button" className="primary-button" onClick={() => navigate('/market')}>
@@ -135,9 +234,20 @@ export default function WatchlistPage() {
 
     <div className="watchlist-summary" aria-label="自选摘要">
       <div><span>自选标的</span><strong>{items.length}</strong><small>后端持久化列表</small></div>
-      <div><span>覆盖市场</span><strong>{marketCount}</strong><small>按交易场所自动汇总</small></div>
+      <div><span>自选板块</span><strong>{groups.length}</strong><small>名称可自行定义</small></div>
       <div><span>行情状态</span><strong className="watchlist-summary__live"><i className="status-dot status-dot--success" /> 已接入</strong><small>读取时按 Provider 拉取</small></div>
     </div>
+
+    <section className="watchlist-groups" aria-label="自选板块管理">
+      <header><div><span className="eyebrow">WATCHLIST GROUPS</span><h3>自选板块</h3></div><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup((current) => !current); setEditingGroupId(null); }}><FolderPlus size={15} /> 新建板块</button></header>
+      {creatingGroup && <form className="watchlist-group-form" onSubmit={(event) => { event.preventDefault(); void createGroup(); }}><input autoFocus value={groupDraft} onChange={(event) => setGroupDraft(event.target.value)} maxLength={40} placeholder="例如：成长科技、红利低波、观察池" aria-label="新板块名称" /><button type="submit" className="primary-button" disabled={savingGroup || !groupDraft.trim()}><Check size={14} /> 保存</button><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup(false); setGroupDraft(''); }}><X size={14} /> 取消</button></form>}
+      {activeCustomGroup && editingGroupId === activeCustomGroup.group_id && <form className="watchlist-group-form" onSubmit={(event) => { event.preventDefault(); void renameGroup(); }}><input autoFocus value={editingName} onChange={(event) => setEditingName(event.target.value)} maxLength={40} aria-label="板块名称" /><button type="submit" className="primary-button" disabled={savingGroup || !editingName.trim()}><Check size={14} /> 保存</button><button type="button" className="toolbar-button" onClick={() => { setEditingGroupId(null); setEditingName(''); }}><X size={14} /> 取消</button></form>}
+      <div className="watchlist-group-list">
+        <div className={`watchlist-group-card${groupFilter === 'all' ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter('all')}><strong>全部自选</strong><small>{items.length} 个标的</small></button></div>
+        <div className={`watchlist-group-card${groupFilter === 'ungrouped' ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter('ungrouped')}><strong>未分类</strong><small>{ungroupedCount} 个标的</small></button></div>
+        {groups.map((group) => <div key={group.group_id} className={`watchlist-group-card${groupFilter === group.group_id ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter(group.group_id)}><strong>{group.name}</strong><small>{group.item_count} 个标的</small></button>{groupFilter === group.group_id && editingGroupId !== group.group_id && <span className="watchlist-group-card__actions"><button type="button" aria-label={`重命名 ${group.name}`} onClick={() => { setEditingGroupId(group.group_id); setEditingName(group.name); setCreatingGroup(false); }}><Pencil size={13} /></button><button type="button" aria-label={`删除 ${group.name}`} onClick={() => void removeGroup(group)} disabled={savingGroup}><Trash2 size={13} /></button></span>}</div>)}
+      </div>
+    </section>
 
     <div className="watchlist-toolbar">
       <div className="watchlist-filters" aria-label="资产类别筛选">
@@ -150,13 +260,14 @@ export default function WatchlistPage() {
 
     <div className="watchlist-layout">
       <section className="watchlist-table-card">
-        <div className="watchlist-table-card__header"><span>我的自选</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的`}</small></div>
-        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>市场 / 类型</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
+        <div className="watchlist-table-card__header"><span>{activeCustomGroup ? activeCustomGroup.name : groupFilter === 'ungrouped' ? '未分类自选' : '我的自选'}</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的 · 覆盖 ${marketCount} 个市场`}</small></div>
+        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>板块</th><th>市场 / 类型</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
           const change = Number(item.quote?.change_percent);
           const positive = Number.isFinite(change) && change >= 0;
           const priceDigits = item.quote_currency === 'CNY' ? 2 : 4;
           return <tr key={item.instrument_id} className={selected?.instrument_id === item.instrument_id ? 'is-selected' : ''} onClick={() => setSelectedId(item.instrument_id)}>
             <td><strong>{item.symbol}</strong><small>{item.display_name}</small></td>
+            <td><span className="watchlist-group-tag">{item.group_id ? groupNames.get(item.group_id) ?? '已删除板块' : '未分类'}</span></td>
             <td><span className="watchlist-market-tag">{item.venue_id}</span><small>{assetLabels[item.asset_class]}</small></td>
             <td>{formatNumber(item.quote?.last, priceDigits)} <small>{item.quote_currency}</small></td>
             <td className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(change) ? <>{positive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{positive ? '+' : ''}{formatNumber(item.quote?.change_percent)}%</> : '—'}</td>
@@ -165,16 +276,17 @@ export default function WatchlistPage() {
             <td><span className={`watchlist-session${item.quote ? ' is-live' : ''}`}><i />{item.quote ? '已刷新' : '待获取'}</span></td>
             <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${item.symbol} 自选`} disabled={removingId === item.instrument_id} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
           </tr>;
-        })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>暂无匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
+        })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>当前板块没有匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
       </section>
 
       {selected ? <aside className="watchlist-detail">
         <div className="watchlist-detail__title"><span>标的详情</span><span className="demo-tag">{selected.provider_id}</span></div>
         <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div></div>
+        <label className="watchlist-group-select"><span>所属板块</span><select value={selected.group_id ?? ''} disabled={movingId === selected.instrument_id} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未分类</option>{groups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
         <dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
-        <div className="watchlist-detail__note"><Clock3 size={15} /><p>收藏记录由后端保存，页面刷新或切换后端不会丢失。未获取到报价时仍保留标的，以便数据源恢复后自动刷新。</p></div>
+        <div className="watchlist-detail__note"><Clock3 size={15} /><p>板块仅用于组织你的自选，不影响统一标的、Provider 映射、行情查询或后续交易信号。</p></div>
         <div className="watchlist-detail__actions"><button type="button" className="secondary-button" onClick={() => navigate('/market')}>查看行情 <CandlestickChart size={15} /></button><button type="button" className="primary-button" onClick={() => navigate('/terminal')}>打开交易终端 <ChevronRight size={15} /></button></div>
-      </aside> : <aside className="watchlist-detail watchlist-detail--empty"><Star size={22} /><strong>从行情页添加自选</strong><span>选择标的后点击收藏按钮，列表会保存在后端。</span></aside>}
+      </aside> : <aside className="watchlist-detail watchlist-detail--empty"><Star size={22} /><strong>从行情页添加自选</strong><span>选择标的后点击收藏按钮，再通过这里归入自定义板块。</span></aside>}
     </div>
   </section>;
 }

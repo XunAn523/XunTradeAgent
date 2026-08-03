@@ -55,7 +55,11 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 
 - `GET /v1/watchlist/items`
 - `POST /v1/watchlist/items`，请求体：`{"instrument_id":"EQUITY:CN.SSE:600519","provider_id":"eastmoney_public"}`
+- `PATCH /v1/watchlist/items/{instrument_id}`，请求体：`{"group_id":"<uuid>"}`；传 `null` 归入未分类
 - `DELETE /v1/watchlist/items/{instrument_id}`
+- `GET /v1/watchlist/groups`
+- `POST /v1/watchlist/groups`、`PATCH /v1/watchlist/groups/{group_id}`，请求体：`{"name":"成长科技"}`
+- `DELETE /v1/watchlist/groups/{group_id}`；删除板块仅清空归类，不删除其中标的
 
 执行 `python -m scripts.migrate` 后，`CATALOG_BACKEND=postgres` 会默认启用 `WATCHLIST_BACKEND=postgres`，将自选写入 PostgreSQL。无 PostgreSQL 的本地启动仍使用进程内存回退，方便前端开发但重启后不保留收藏。
 

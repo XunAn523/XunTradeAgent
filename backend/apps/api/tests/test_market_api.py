@@ -61,3 +61,32 @@ def test_watchlist_api_persists_membership_for_the_running_backend() -> None:
         "EQUITY:CN.SSE:600519",
         "EQUITY:CN.SZSE:000001",
     }
+
+
+def test_watchlist_group_api_categorizes_without_deleting_membership() -> None:
+    async def no_quotes(*_: object) -> dict[tuple[str, str], dict[str, str | None]]:
+        return {}
+
+    with TestClient(app) as client:
+        client.app.state.market_services.watchlist._load_quotes = no_quotes
+        created = client.post("/v1/watchlist/groups", json={"name": "成长科技"})
+        assert created.status_code == 200
+        group_id = created.json()["group"]["group_id"]
+
+        categorized = client.patch(
+            "/v1/watchlist/items/EQUITY%3ACN.SSE%3A600519",
+            json={"group_id": group_id},
+        )
+        assert categorized.status_code == 200
+        assert categorized.json()["items"][0]["group_id"] == group_id
+
+        renamed = client.patch(f"/v1/watchlist/groups/{group_id}", json={"name": "核心观察"})
+        assert renamed.status_code == 200
+        assert renamed.json()["group"]["name"] == "核心观察"
+
+        deleted = client.delete(f"/v1/watchlist/groups/{group_id}")
+        assert deleted.status_code == 200
+        items = client.get("/v1/watchlist/items")
+
+    assert items.status_code == 200
+    assert items.json()["items"][0]["group_id"] is None

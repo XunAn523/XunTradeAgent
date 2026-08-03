@@ -15,6 +15,48 @@ class AddWatchlistItemRequest(BaseModel):
     provider_id: str = Field(min_length=1, max_length=80)
 
 
+class WatchlistGroupRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class SetWatchlistItemGroupRequest(BaseModel):
+    group_id: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/groups")
+async def list_watchlist_groups(
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    return {"groups": await services.watchlist.list_groups()}
+
+
+@router.post("/groups")
+async def create_watchlist_group(
+    request: WatchlistGroupRequest,
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    group = await services.watchlist.create_group(request.name)
+    return {"group": group, "groups": await services.watchlist.list_groups()}
+
+
+@router.patch("/groups/{group_id}")
+async def rename_watchlist_group(
+    group_id: str,
+    request: WatchlistGroupRequest,
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    group = await services.watchlist.rename_group(group_id, request.name)
+    return {"group": group, "groups": await services.watchlist.list_groups()}
+
+
+@router.delete("/groups/{group_id}")
+async def delete_watchlist_group(
+    group_id: str,
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    return {"groups": await services.watchlist.delete_group(group_id)}
+
+
 @router.get("/items")
 async def list_watchlist_items(
     services: MarketGatewayServices = Depends(get_market_services),
@@ -31,6 +73,20 @@ async def add_watchlist_item(
         "items": await services.watchlist.add_item(
             request.instrument_id,
             request.provider_id,
+        )
+    }
+
+
+@router.patch("/items/{instrument_id:path}")
+async def set_watchlist_item_group(
+    instrument_id: str,
+    request: SetWatchlistItemGroupRequest,
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    return {
+        "items": await services.watchlist.set_item_group(
+            instrument_id,
+            request.group_id,
         )
     }
 

@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime
 from typing import Any
 
-from platforms.data_hub.domain.watchlist import WatchlistEntry
+from platforms.data_hub.domain.watchlist import WatchlistEntry, WatchlistGroup
 
 
 class PostgresWatchlistRepository:
@@ -19,7 +19,7 @@ class PostgresWatchlistRepository:
         pool = await self._get_pool()
         records = await pool.fetch(
             """
-            select owner_id, instrument_id, provider_id, sort_order, added_at
+            select owner_id, instrument_id, provider_id, sort_order, added_at, group_id
               from local_watchlist_items
              where owner_id = $1
              order by sort_order, added_at, instrument_id
@@ -49,7 +49,7 @@ class PostgresWatchlistRepository:
                     )
                     on conflict (owner_id, instrument_id) do update
                         set provider_id = excluded.provider_id
-                    returning owner_id, instrument_id, provider_id, sort_order, added_at
+                    returning owner_id, instrument_id, provider_id, sort_order, added_at, group_id
                     """,
                     owner_id,
                     instrument_id,
@@ -63,6 +63,105 @@ class PostgresWatchlistRepository:
             "delete from local_watchlist_items where owner_id = $1 and instrument_id = $2",
             owner_id,
             instrument_id,
+        )
+        return result == "DELETE 1"
+
+    async def set_entry_group(
+        self, owner_id: str, instrument_id: str, group_id: str | None
+    ) -> bool:
+        pool = await self._get_pool()
+        if group_id is None:
+            result = await pool.execute(
+                """
+                update local_watchlist_items
+                   set group_id = null
+                 where owner_id = $1 and instrument_id = $2
+                """,
+                owner_id,
+                instrument_id,
+            )
+        else:
+            result = await pool.execute(
+                """
+                update local_watchlist_items as item
+                   set group_id = $3
+                 where item.owner_id = $1
+                   and item.instrument_id = $2
+                   and exists (
+                       select 1
+                         from local_watchlist_groups as watchlist_group
+                        where watchlist_group.owner_id = $1
+                          and watchlist_group.group_id = $3
+                   )
+                """,
+                owner_id,
+                instrument_id,
+                group_id,
+            )
+        return result == "UPDATE 1"
+
+    async def list_groups(self, owner_id: str) -> list[WatchlistGroup]:
+        pool = await self._get_pool()
+        records = await pool.fetch(
+            """
+            select group_id, owner_id, name, sort_order, created_at, updated_at
+              from local_watchlist_groups
+             where owner_id = $1
+             order by sort_order, created_at, group_id
+            """,
+            owner_id,
+        )
+        return [self._group_from_record(record) for record in records]
+
+    async def create_group(
+        self, owner_id: str, group_id: str, name: str
+    ) -> WatchlistGroup:
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await connection.execute("select pg_advisory_xact_lock(hashtext($1))", owner_id)
+                record = await connection.fetchrow(
+                    """
+                    insert into local_watchlist_groups (group_id, owner_id, name, sort_order)
+                    values (
+                        $1,
+                        $2,
+                        $3,
+                        (select coalesce(max(sort_order), 0) + 1
+                           from local_watchlist_groups
+                          where owner_id = $2)
+                    )
+                    returning group_id, owner_id, name, sort_order, created_at, updated_at
+                    """,
+                    group_id,
+                    owner_id,
+                    name,
+                )
+        return self._group_from_record(record)
+
+    async def rename_group(
+        self, owner_id: str, group_id: str, name: str
+    ) -> WatchlistGroup | None:
+        pool = await self._get_pool()
+        record = await pool.fetchrow(
+            """
+            update local_watchlist_groups
+               set name = $3, updated_at = now()
+             where owner_id = $1 and group_id = $2
+            returning group_id, owner_id, name, sort_order, created_at, updated_at
+            """,
+            owner_id,
+            group_id,
+            name,
+        )
+        return self._group_from_record(record) if record is not None else None
+
+    async def delete_group(self, owner_id: str, group_id: str) -> bool:
+        pool = await self._get_pool()
+        result = await pool.execute(
+            "delete from local_watchlist_groups where owner_id = $1 and group_id = $2",
+            owner_id,
+            group_id,
         )
         return result == "DELETE 1"
 
@@ -96,4 +195,16 @@ class PostgresWatchlistRepository:
             provider_id=record["provider_id"],
             sort_order=record["sort_order"],
             added_at=record["added_at"],
+            group_id=str(record["group_id"]) if record["group_id"] is not None else None,
+        )
+
+    @staticmethod
+    def _group_from_record(record: Any) -> WatchlistGroup:
+        return WatchlistGroup(
+            group_id=str(record["group_id"]),
+            owner_id=record["owner_id"],
+            name=record["name"],
+            sort_order=record["sort_order"],
+            created_at=record["created_at"],
+            updated_at=record["updated_at"],
         )

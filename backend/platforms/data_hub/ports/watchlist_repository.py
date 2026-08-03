@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from platforms.data_hub.domain.watchlist import WatchlistEntry
+from platforms.data_hub.domain.watchlist import WatchlistEntry, WatchlistGroup
 
 
 class WatchlistRepository(Protocol):
@@ -13,5 +13,21 @@ class WatchlistRepository(Protocol):
     ) -> WatchlistEntry: ...
 
     async def remove_entry(self, owner_id: str, instrument_id: str) -> bool: ...
+
+    async def set_entry_group(
+        self, owner_id: str, instrument_id: str, group_id: str | None
+    ) -> bool: ...
+
+    async def list_groups(self, owner_id: str) -> list[WatchlistGroup]: ...
+
+    async def create_group(
+        self, owner_id: str, group_id: str, name: str
+    ) -> WatchlistGroup: ...
+
+    async def rename_group(
+        self, owner_id: str, group_id: str, name: str
+    ) -> WatchlistGroup | None: ...
+
+    async def delete_group(self, owner_id: str, group_id: str) -> bool: ...
 
     async def close(self) -> None: ...

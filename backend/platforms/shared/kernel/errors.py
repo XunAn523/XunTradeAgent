@@ -24,6 +24,16 @@ class UnknownInstrumentMappingError(DataHubError):
     status_code = 404
 
 
+class WatchlistGroupNotFoundError(DataHubError):
+    code = "WATCHLIST_GROUP_NOT_FOUND"
+    status_code = 404
+
+
+class WatchlistGroupNameConflictError(DataHubError):
+    code = "WATCHLIST_GROUP_NAME_CONFLICT"
+    status_code = 409
+
+
 class TimeframeNotSupportedError(DataHubError):
     code = "TIMEFRAME_NOT_SUPPORTED"
     status_code = 422

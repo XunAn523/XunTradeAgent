@@ -6,14 +6,23 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 from typing import Any, cast
+from uuid import UUID, uuid4
 
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import AshareWatchlistQuote
 from platforms.data_hub.domain.instrument import Instrument
-from platforms.data_hub.domain.watchlist import LOCAL_WATCHLIST_OWNER_ID, WatchlistEntry
+from platforms.data_hub.domain.watchlist import (
+    LOCAL_WATCHLIST_OWNER_ID,
+    WatchlistEntry,
+    WatchlistGroup,
+)
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
 from platforms.data_hub.ports.watchlist_repository import WatchlistRepository
-from platforms.shared.kernel.errors import UnknownInstrumentMappingError
+from platforms.shared.kernel.errors import (
+    UnknownInstrumentMappingError,
+    WatchlistGroupNameConflictError,
+    WatchlistGroupNotFoundError,
+)
 
 
 class ManageWatchlist:
@@ -54,6 +63,68 @@ class ManageWatchlist:
 
     async def remove_item(self, instrument_id: str) -> list[dict[str, object]]:
         await self._repository.remove_entry(LOCAL_WATCHLIST_OWNER_ID, instrument_id)
+        return await self.list_items()
+
+    async def list_groups(self) -> list[dict[str, object]]:
+        groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
+        entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
+        item_counts: dict[str, int] = defaultdict(int)
+        for entry in entries:
+            if entry.group_id is not None:
+                item_counts[entry.group_id] += 1
+        return [self._group_to_dict(group, item_counts[group.group_id]) for group in groups]
+
+    async def create_group(self, name: str) -> dict[str, object]:
+        normalized_name = self._normalize_group_name(name)
+        groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
+        self._ensure_name_available(groups, normalized_name)
+        group = await self._repository.create_group(
+            LOCAL_WATCHLIST_OWNER_ID,
+            str(uuid4()),
+            normalized_name,
+        )
+        return self._group_to_dict(group, 0)
+
+    async def rename_group(self, group_id: str, name: str) -> dict[str, object]:
+        normalized_group_id = self._normalize_group_id(group_id)
+        normalized_name = self._normalize_group_name(name)
+        groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
+        existing = next((group for group in groups if group.group_id == normalized_group_id), None)
+        if existing is None:
+            raise WatchlistGroupNotFoundError("Watchlist group does not exist")
+        self._ensure_name_available(groups, normalized_name, excluded_group_id=normalized_group_id)
+        renamed = await self._repository.rename_group(
+            LOCAL_WATCHLIST_OWNER_ID,
+            normalized_group_id,
+            normalized_name,
+        )
+        if renamed is None:  # Defensive: the group could be deleted concurrently.
+            raise WatchlistGroupNotFoundError("Watchlist group does not exist")
+        count = sum(1 for entry in await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID) if entry.group_id == renamed.group_id)
+        return self._group_to_dict(renamed, count)
+
+    async def delete_group(self, group_id: str) -> list[dict[str, object]]:
+        normalized_group_id = self._normalize_group_id(group_id)
+        if not await self._repository.delete_group(LOCAL_WATCHLIST_OWNER_ID, normalized_group_id):
+            raise WatchlistGroupNotFoundError("Watchlist group does not exist")
+        return await self.list_groups()
+
+    async def set_item_group(
+        self, instrument_id: str, group_id: str | None
+    ) -> list[dict[str, object]]:
+        normalized_group_id = (
+            self._normalize_group_id(group_id) if group_id is not None else None
+        )
+        if normalized_group_id is not None:
+            groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
+            if not any(group.group_id == normalized_group_id for group in groups):
+                raise WatchlistGroupNotFoundError("Watchlist group does not exist")
+        if not await self._repository.set_entry_group(
+            LOCAL_WATCHLIST_OWNER_ID,
+            instrument_id,
+            normalized_group_id,
+        ):
+            raise UnknownInstrumentMappingError(f"Unknown watchlist item '{instrument_id}'")
         return await self.list_items()
 
     async def _resolve_entries(
@@ -116,8 +187,50 @@ class ManageWatchlist:
             "volume_unit": instrument.volume_unit,
             "sort_order": entry.sort_order,
             "added_at": entry.added_at.isoformat(),
+            "group_id": entry.group_id,
             "quote": quote,
         }
+
+    @staticmethod
+    def _group_to_dict(group: WatchlistGroup, item_count: int) -> dict[str, object]:
+        return {
+            "group_id": group.group_id,
+            "name": group.name,
+            "sort_order": group.sort_order,
+            "created_at": group.created_at.isoformat(),
+            "updated_at": group.updated_at.isoformat(),
+            "item_count": item_count,
+        }
+
+    @staticmethod
+    def _normalize_group_name(name: str) -> str:
+        normalized = name.strip()
+        if not 1 <= len(normalized) <= 40:
+            raise WatchlistGroupNameConflictError(
+                "Watchlist group name must contain 1 to 40 characters"
+            )
+        return normalized
+
+    @staticmethod
+    def _normalize_group_id(group_id: str) -> str:
+        try:
+            return str(UUID(group_id))
+        except (ValueError, AttributeError) as exc:
+            raise WatchlistGroupNotFoundError("Watchlist group does not exist") from exc
+
+    @staticmethod
+    def _ensure_name_available(
+        groups: Iterable[WatchlistGroup],
+        name: str,
+        *,
+        excluded_group_id: str | None = None,
+    ) -> None:
+        normalized_key = name.casefold()
+        if any(
+            group.group_id != excluded_group_id and group.name.casefold() == normalized_key
+            for group in groups
+        ):
+            raise WatchlistGroupNameConflictError("A watchlist group with this name already exists")
 
 
 def _chunks(values: list[str], size: int) -> Iterable[tuple[str, ...]]:
