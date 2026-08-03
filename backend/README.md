@@ -49,4 +49,14 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 - `GET /v1/market/instruments?provider_id=eastmoney_public&query=600519`
 - `GET /v1/market/bars?provider_id=eastmoney_public&instrument_id=EQUITY:CN.SSE:600519&timeframe=5m&limit=120`
 
+## 自选接口
+
+自选标的以统一 `instrument_id` 保存，报价读取时由标的关联的 Provider 刷新；收藏记录不会随页面刷新而丢失。
+
+- `GET /v1/watchlist/items`
+- `POST /v1/watchlist/items`，请求体：`{"instrument_id":"EQUITY:CN.SSE:600519","provider_id":"eastmoney_public"}`
+- `DELETE /v1/watchlist/items/{instrument_id}`
+
+执行 `python -m scripts.migrate` 后，`CATALOG_BACKEND=postgres` 会默认启用 `WATCHLIST_BACKEND=postgres`，将自选写入 PostgreSQL。无 PostgreSQL 的本地启动仍使用进程内存回退，方便前端开发但重启后不保留收藏。
+
 东财数据仅用于展示；它不会写入 K 线数据库，也不能用于回测、Agent 信号或 Paper 交易。

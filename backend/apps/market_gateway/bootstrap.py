@@ -16,12 +16,18 @@ from platforms.data_hub.adapters.repositories.postgres.market_calendar_repositor
 from platforms.data_hub.adapters.repositories.postgres.instrument_catalog_repository import (
     PostgresInstrumentCatalogRepository,
 )
+from platforms.data_hub.adapters.repositories.postgres.watchlist_repository import (
+    PostgresWatchlistRepository,
+)
 from platforms.data_hub.adapters.repositories.postgres.postgres_market_calendar_reader import (
     PostgresMarketCalendarReader,
 )
 from platforms.data_hub.adapters.repositories.postgres.seeded_catalog_repository import SeededInstrumentCatalogRepository
+from platforms.data_hub.adapters.repositories.in_memory_watchlist_repository import (
+    InMemoryWatchlistRepository,
+)
 from platforms.data_hub.application.query_bars import MarketQueryService
-from platforms.data_hub.application.query_a_share_watchlist import QueryAShareWatchlist
+from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.factories.format_transformer_factory import FormatTransformerFactory
@@ -33,7 +39,7 @@ from platforms.data_hub.domain.instrument import AssetClass
 @dataclass(frozen=True, slots=True)
 class MarketGatewayServices:
     query_bars: MarketQueryService
-    a_share_watchlist: QueryAShareWatchlist
+    watchlist: ManageWatchlist
     search_instruments: SearchCatalogInstruments
     providers: DataSourceFactory
     _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
@@ -85,6 +91,13 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         calendars = ChinaEquityCalendarReader()
     else:
         raise ValueError("CATALOG_BACKEND must be 'seeded' or 'postgres'")
+    if settings.watchlist_backend == "postgres":
+        watchlist_repository = PostgresWatchlistRepository(settings.database_url)
+        close_callbacks.append(watchlist_repository.close)
+    elif settings.watchlist_backend == "memory":
+        watchlist_repository = InMemoryWatchlistRepository()
+    else:
+        raise ValueError("WATCHLIST_BACKEND must be 'memory' or 'postgres'")
     return MarketGatewayServices(
         query_bars=MarketQueryService(
             catalog,
@@ -95,7 +108,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
             limiter,
             singleflight,
         ),
-        a_share_watchlist=QueryAShareWatchlist(providers),
+        watchlist=ManageWatchlist(watchlist_repository, catalog, providers),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,
         _close_callbacks=tuple(close_callbacks),

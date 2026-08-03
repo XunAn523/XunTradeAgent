@@ -9,6 +9,7 @@ class MarketGatewaySettings:
     cache_backend: str = "memory"
     redis_url: str = "redis://localhost:6379/0"
     catalog_backend: str = "seeded"
+    watchlist_backend: str = "memory"
     database_url: str = "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
     provider_rate_per_second: float = 1.0
     provider_burst: float = 2.0
@@ -18,10 +19,15 @@ class MarketGatewaySettings:
 
     @classmethod
     def from_environment(cls) -> "MarketGatewaySettings":
+        catalog_backend = os.getenv("CATALOG_BACKEND", "seeded").casefold()
         return cls(
             cache_backend=os.getenv("MARKET_CACHE_BACKEND", "memory").casefold(),
             redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
-            catalog_backend=os.getenv("CATALOG_BACKEND", "seeded").casefold(),
+            catalog_backend=catalog_backend,
+            watchlist_backend=os.getenv(
+                "WATCHLIST_BACKEND",
+                "postgres" if catalog_backend == "postgres" else "memory",
+            ).casefold(),
             database_url=os.getenv(
                 "DATABASE_URL",
                 "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",

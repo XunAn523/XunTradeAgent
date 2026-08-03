@@ -1,17 +1,19 @@
-import { CandlestickChart, Check, Database, RefreshCw, Search } from 'lucide-react';
+import { CandlestickChart, Check, Database, RefreshCw, Search, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   type AssetClass,
-  type AshareWatchlistQuote,
   type CanonicalMarketBar,
   type CanonicalTimeframe,
   type CatalogInstrument,
+  type WatchlistItem,
+  addWatchlistItem,
   getMarketBars,
   listMarketProviders,
+  listWatchlistItems,
   type MarketBarsResult,
   MarketApiError,
   type MarketProvider,
-  getAShareWatchlist,
+  removeWatchlistItem,
   searchMarketInstruments,
 } from '../services/marketApi';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
@@ -83,8 +85,8 @@ export default function MarketCanvasPage() {
   const [suggestions, setSuggestions] = useState<CatalogInstrument[]>([]);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [aShareQuotes, setAShareQuotes] = useState<AshareWatchlistQuote[]>([]);
-  const [loadingAShareQuotes, setLoadingAShareQuotes] = useState(false);
+  const [watchlistItems, setWatchlistItems] = useState<WatchlistItem[]>([]);
+  const [loadingWatchlist, setLoadingWatchlist] = useState(false);
   const [selected, setSelected] = useState<CatalogInstrument | null>(null);
   const [barsResult, setBarsResult] = useState<MarketBarsResult | null>(null);
   const [interval, setInterval] = useState<CanonicalTimeframe>('1d');
@@ -95,6 +97,10 @@ export default function MarketCanvasPage() {
   const source = providers.find((provider) => provider.provider_id === sourceId) ?? null;
   const aShareAutocompleteEnabled = source?.provider_id === 'eastmoney_public' && (marketFilter === '全部' || marketFilter === 'A 股');
   const aShareWatchlistEnabled = source?.provider_id === 'eastmoney_public' && marketFilter === 'A 股';
+  const aShareWatchlistItems = useMemo(
+    () => watchlistItems.filter((item) => item.asset_class === 'EQUITY' && item.venue_id.startsWith('CN.')),
+    [watchlistItems],
+  );
   const supportedTimeframes = useMemo(() => {
     if (!source) return [];
     const supported = new Set([...source.native_timeframes, ...source.derived_timeframes]);
@@ -134,6 +140,18 @@ export default function MarketCanvasPage() {
     await loadBars(source.provider_id, instrument, nextTimeframe);
   };
 
+  const reloadWatchlist = useCallback(async () => {
+    setLoadingWatchlist(true);
+    try {
+      const result = await listWatchlistItems();
+      setWatchlistItems(result.items);
+    } catch {
+      setWatchlistItems([]);
+    } finally {
+      setLoadingWatchlist(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     void listMarketProviders().then((result) => {
@@ -155,6 +173,10 @@ export default function MarketCanvasPage() {
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    void reloadWatchlist();
+  }, [reloadWatchlist]);
 
   useEffect(() => {
     const keyword = query.trim();
@@ -179,22 +201,8 @@ export default function MarketCanvasPage() {
   }, [aShareAutocompleteEnabled, query, source]);
 
   useEffect(() => {
-    if (!aShareWatchlistEnabled || !source) {
-      setAShareQuotes([]);
-      setLoadingAShareQuotes(false);
-      return undefined;
-    }
-    let active = true;
-    setLoadingAShareQuotes(true);
-    void getAShareWatchlist(source.provider_id).then((result) => {
-      if (active) setAShareQuotes(result.quotes);
-    }).catch(() => {
-      if (active) setAShareQuotes([]);
-    }).finally(() => {
-      if (active) setLoadingAShareQuotes(false);
-    });
-    return () => { active = false; };
-  }, [aShareWatchlistEnabled, source]);
+    if (aShareWatchlistEnabled) void reloadWatchlist();
+  }, [aShareWatchlistEnabled, reloadWatchlist]);
 
   const clearSelection = (message: string) => {
     setSelected(null);
@@ -225,18 +233,30 @@ export default function MarketCanvasPage() {
     }
   };
 
-  const openAShareWatchlistQuote = async (quote: AshareWatchlistQuote) => {
+  const openWatchlistItem = async (item: WatchlistItem) => {
     if (!source) return;
-    setQuery(quote.symbol);
-    clearSelection(`正在解析 ${quote.symbol} 并读取规范 K 线…`);
+    setQuery(item.symbol);
+    await openInstrument({
+      instrument_id: item.instrument_id,
+      asset_class: item.asset_class,
+      venue_id: item.venue_id,
+      symbol: item.symbol,
+      display_name: item.display_name,
+      quote_currency: item.quote_currency,
+      volume_unit: item.volume_unit,
+      native_timeframes: source.native_timeframes,
+      derived_timeframes: source.derived_timeframes,
+    });
+  };
+
+  const toggleSelectedWatchlist = async () => {
+    if (!selected || !source) return;
     try {
-      const result = await searchMarketInstruments(source.provider_id, quote.symbol, 'EQUITY');
-      const instrument = result.instruments.find((item) => item.instrument_id === quote.instrument_id);
-      if (!instrument) {
-        setSearchMessage(`当前数据来源未能解析“${quote.symbol}”。`);
-        return;
-      }
-      await openInstrument(instrument);
+      const existing = watchlistItems.some((item) => item.instrument_id === selected.instrument_id);
+      const result = existing
+        ? await removeWatchlistItem(selected.instrument_id)
+        : await addWatchlistItem(selected.instrument_id, source.provider_id);
+      setWatchlistItems(result.items);
     } catch (error) {
       setSearchMessage(apiErrorMessage(error));
     }
@@ -264,13 +284,13 @@ export default function MarketCanvasPage() {
       <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><div className="market-search-field"><label><Search size={17} /><input value={query} onFocus={() => setSuggestionsOpen(true)} onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 120)} onChange={(event) => { setQuery(event.target.value); setSuggestionsOpen(true); }} placeholder="输入 A 股代码或名称，例如 600519 / 贵州茅台" aria-label="搜索市场标的" aria-autocomplete="list" aria-expanded={suggestionsOpen && aShareAutocompleteEnabled} /></label>{suggestionsOpen && aShareAutocompleteEnabled && query.trim() && <div className="market-search-suggestions" role="listbox" aria-label="A 股模糊查询结果">{loadingSuggestions ? <p>正在查询 A 股目录与东财公开搜索…</p> : suggestions.length ? suggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(instrument.symbol); setSuggestionsOpen(false); void openInstrument(instrument); }}><strong>{instrument.symbol}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small></button>) : <p>未找到匹配的 A 股标的</p>}</div>}</div><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索</button></form>
     </section>
 
-    {aShareWatchlistEnabled && <section className="a-share-watchlist" aria-label="A 股快捷自选行情">
-      <header><div><span className="eyebrow">A-SHARE WATCHLIST</span><h3>A 股 · 快捷自选</h3></div><button type="button" className="toolbar-button" onClick={() => source && void getAShareWatchlist(source.provider_id).then((result) => setAShareQuotes(result.quotes))} disabled={loadingAShareQuotes}><RefreshCw size={14} /> 刷新自选</button></header>
-      <div className="a-share-watchlist__rows">{loadingAShareQuotes ? <p>正在读取东财公开实时行情…</p> : aShareQuotes.length ? aShareQuotes.map((quote) => { const positive = Number(quote.change_percent ?? 0) >= 0; return <button key={quote.instrument_id} type="button" className="a-share-watchlist__quote" onClick={() => void openAShareWatchlistQuote(quote)}><span className="a-share-watchlist__identity"><strong>{quote.symbol}</strong><em>{quote.display_name}</em><small>{quote.venue_id}</small></span><span className="a-share-watchlist__price"><strong>{formatQuoteNumber(quote.last)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{`${positive ? '+' : ''}${formatQuoteNumber(quote.change_percent)}%`}</em></span><span><small>涨跌额</small><strong className={positive ? 'is-positive' : 'is-negative'}>{`${positive ? '+' : ''}${formatQuoteNumber(quote.change)}`}</strong></span><span><small>成交量</small><strong>{formatQuoteCompact(quote.volume)}</strong></span><span><small>成交额</small><strong>{formatQuoteCompact(quote.turnover)}</strong></span><span><small>换手</small><strong>{formatQuoteNumber(quote.turnover_rate)}%</strong></span></button>; }) : <p>未获取到可展示的东财公开行情，请点击刷新重试。</p>}</div>
+    {aShareWatchlistEnabled && <section className="a-share-watchlist" aria-label="A 股自选行情">
+      <header><div><span className="eyebrow">A-SHARE WATCHLIST</span><h3>A 股 · 我的自选</h3></div><button type="button" className="toolbar-button" onClick={() => void reloadWatchlist()} disabled={loadingWatchlist}><RefreshCw size={14} /> 刷新自选</button></header>
+      <div className="a-share-watchlist__rows">{loadingWatchlist ? <p>正在读取已保存自选与东财公开实时行情…</p> : aShareWatchlistItems.length ? aShareWatchlistItems.map((item) => { const quote = item.quote; const positive = Number(quote?.change_percent ?? 0) >= 0; return <button key={item.instrument_id} type="button" className="a-share-watchlist__quote" onClick={() => void openWatchlistItem(item)}><span className="a-share-watchlist__identity"><strong>{item.symbol}</strong><em>{item.display_name}</em><small>{item.venue_id}</small></span><span className="a-share-watchlist__price"><strong>{formatQuoteNumber(quote?.last ?? null)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{quote?.change_percent === null || quote?.change_percent === undefined ? '—' : `${positive ? '+' : ''}${formatQuoteNumber(quote.change_percent)}%`}</em></span><span><small>涨跌额</small><strong className={positive ? 'is-positive' : 'is-negative'}>{quote?.change === null || quote?.change === undefined ? '—' : `${positive ? '+' : ''}${formatQuoteNumber(quote.change)}`}</strong></span><span><small>成交量</small><strong>{formatQuoteCompact(quote?.volume ?? null)}</strong></span><span><small>成交额</small><strong>{formatQuoteCompact(quote?.turnover ?? null)}</strong></span><span><small>换手</small><strong>{quote?.turnover_rate === null || quote?.turnover_rate === undefined ? '—' : `${formatQuoteNumber(quote.turnover_rate)}%`}</strong></span></button>; }) : <p>暂无 A 股自选。搜索并打开标的后，点击右上角收藏按钮即可加入。</p>}</div>
     </section>}
 
     {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>可直接搜索 A 股，例如：</span>{['600519', '688449', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
-      <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div></section>
+      <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{selected.symbol}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
       <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
       {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={selected.symbol} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><footer className="market-chart-meta"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
     </>}

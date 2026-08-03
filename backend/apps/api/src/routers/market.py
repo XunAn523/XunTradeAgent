@@ -44,14 +44,6 @@ async def instruments(
     }
 
 
-@router.get("/a-share/watchlist")
-async def a_share_watchlist(
-    provider_id: str,
-    services: MarketGatewayServices = Depends(get_market_services),
-) -> dict[str, object]:
-    return {"quotes": await services.a_share_watchlist.execute(provider_id)}
-
-
 @router.get("/bars")
 async def bars(
     provider_id: str,

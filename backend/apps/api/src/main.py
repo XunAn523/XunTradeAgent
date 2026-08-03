@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from apps.api.src.config import ApiSettings
 from apps.api.src.routers.health import router as health_router
 from apps.api.src.routers.market import router as market_router
+from apps.api.src.routers.watchlist import router as watchlist_router
 from apps.market_gateway.bootstrap import build_services
 from platforms.shared.kernel.errors import DataHubError
 
@@ -29,7 +30,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", "X-Request-ID"],
         max_age=600,
     )
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(market_router)
+    app.include_router(watchlist_router)
     return app
 
 

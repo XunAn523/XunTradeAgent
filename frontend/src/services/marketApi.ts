@@ -78,6 +78,21 @@ export type AshareWatchlistQuote = {
   observed_at: string;
 };
 
+export type WatchlistItem = {
+  instrument_id: string;
+  provider_id: string;
+  provider_symbol: string | null;
+  asset_class: AssetClass;
+  venue_id: string;
+  symbol: string;
+  display_name: string;
+  quote_currency: string;
+  volume_unit: string;
+  sort_order: number;
+  added_at: string;
+  quote: AshareWatchlistQuote | null;
+};
+
 type ApiErrorPayload = { error?: { code?: string; message?: string } };
 
 export class MarketApiError extends Error {
@@ -93,7 +108,11 @@ export class MarketApiError extends Error {
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
-async function request<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  query: Record<string, string | number | undefined> = {},
+  init: RequestInit = {},
+): Promise<T> {
   const url = new URL(`${apiBaseUrl}${path}`);
   Object.entries(query).forEach(([key, value]) => {
     if (value !== undefined) url.searchParams.set(key, String(value));
@@ -101,7 +120,10 @@ async function request<T>(path: string, query: Record<string, string | number | 
 
   let response: Response;
   try {
-    response = await fetch(url, { headers: { Accept: 'application/json' } });
+    response = await fetch(url, {
+      ...init,
+      headers: { Accept: 'application/json', ...init.headers },
+    });
   } catch {
     throw new MarketApiError('无法连接市场 API。请确认后端已在 http://127.0.0.1:8000 启动。', 0);
   }
@@ -133,8 +155,23 @@ export function searchMarketInstruments(
   });
 }
 
-export function getAShareWatchlist(providerId: string): Promise<{ quotes: AshareWatchlistQuote[] }> {
-  return request('/v1/market/a-share/watchlist', { provider_id: providerId });
+export function listWatchlistItems(): Promise<{ items: WatchlistItem[] }> {
+  return request('/v1/watchlist/items');
+}
+
+export function addWatchlistItem(
+  instrumentId: string,
+  providerId: string,
+): Promise<{ items: WatchlistItem[] }> {
+  return request('/v1/watchlist/items', {}, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instrument_id: instrumentId, provider_id: providerId }),
+  });
+}
+
+export function removeWatchlistItem(instrumentId: string): Promise<{ items: WatchlistItem[] }> {
+  return request(`/v1/watchlist/items/${encodeURIComponent(instrumentId)}`, {}, { method: 'DELETE' });
 }
 
 export function getMarketBars(
