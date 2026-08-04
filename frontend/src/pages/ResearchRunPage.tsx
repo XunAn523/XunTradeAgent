@@ -43,7 +43,6 @@ const initialMessages: Message[] = [
 ];
 
 const timeframes = ['1m', '5m', '15m', '1h', '4h', '1d'];
-const klineCountOptions = [100, 300, 500, 1000, 2000];
 
 export default function ResearchRunPage() {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
@@ -53,11 +52,14 @@ export default function ResearchRunPage() {
   const [openTool, setOpenTool] = useState<number | null>(null);
   const [source, setSource] = useState('eastmoney');
   const [timeframe, setTimeframe] = useState('1d');
-  const [klineCount, setKlineCount] = useState(300);
+  const [klineCount, setKlineCount] = useState('300');
   const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('validated');
   const navigate = useNavigate();
 
   const isRunning = runningStage !== null;
+  const parsedKlineCount = Number(klineCount);
+  const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 5000;
+  const klineCountLabel = hasValidKlineCount ? `${klineCount} 根` : '数量待填写';
   const stageStatuses = useMemo(() => demoStages.map((_, index) => {
     if (runningStage === null) return 'completed';
     if (index < runningStage) return 'completed';
@@ -105,13 +107,22 @@ export default function ResearchRunPage() {
   const sourceLabel = source === 'eastmoney' ? '东方财富 A股 Provider' : source === 'fixture' ? '本地 fixture Provider' : '多市场 Provider 抽象';
   const validateSnapshot = () => {
     if (dataSnapshotState === 'loading') return;
+    if (!hasValidKlineCount) {
+      setActiveStage('diagnosis');
+      setMessages((current) => [...current, {
+        role: 'agent',
+        text: '请填写 1–5000 的整数作为需要获取的 K 线数量，再执行数据获取 / 验证。',
+        type: 'summary',
+      }]);
+      return;
+    }
     setDataSnapshotState('loading');
     setActiveStage('diagnosis');
     window.setTimeout(() => {
       setDataSnapshotState('validated');
       setMessages((current) => [...current, {
         role: 'agent',
-        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe} · ${klineCount} 根。已检查标的标识、周期、OHLCV 字段与快照时间。`,
+        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe} · ${klineCountLabel}。已检查标的标识、周期、OHLCV 字段与快照时间。`,
         type: 'tool',
       }]);
     }, 820);
@@ -127,7 +138,7 @@ export default function ResearchRunPage() {
     setDataSnapshotState('ready');
   };
 
-  const changeKlineCount = (nextCount: number) => {
+  const changeKlineCount = (nextCount: string) => {
     setKlineCount(nextCount);
     setDataSnapshotState('ready');
   };
@@ -165,11 +176,10 @@ export default function ResearchRunPage() {
           <div className="research-timeframes" aria-label="K线周期">
             {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => changeTimeframe(item)} disabled={dataSnapshotState === 'loading'}>{item}</button>)}
           </div>
-          <label className="research-bar-count-select">
+          <label className={`research-bar-count-input${hasValidKlineCount ? '' : ' is-invalid'}`} title="输入需要获取的K线根数（1–5000）">
             <span>K线</span>
-            <select value={klineCount} onChange={(event) => changeKlineCount(Number(event.target.value))} aria-label="获取K线数量" disabled={dataSnapshotState === 'loading'}>
-              {klineCountOptions.map((count) => <option key={count} value={count}>{count} 根</option>)}
-            </select>
+            <input type="number" min="1" max="5000" step="1" inputMode="numeric" value={klineCount} onChange={(event) => changeKlineCount(event.target.value)} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
+            <span>根</span>
           </label>
           <button type="button" className="primary-button research-run-button" onClick={playDemo} disabled={isRunning || dataSnapshotState === 'loading'} title={dataSnapshotState === 'ready' ? '请先获取并验证数据' : undefined}>
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
@@ -227,7 +237,7 @@ export default function ResearchRunPage() {
                 <div className="research-diagnosis-grid">
                   <article><span>趋势结构</span><strong>高低点抬升</strong><p>EMA 6 高于 EMA 20，日线结构仍完整。</p></article>
                   <article><span>波动状态</span><strong>中等偏低</strong><p>ATR 收敛，价格在近期成交密集区上沿。</p></article>
-                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? '已验证 · 可追溯' : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe} · {klineCount} 根</p></article>
+                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? '已验证 · 可追溯' : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe} · {klineCountLabel}</p></article>
                 </div>
               ) : (
                 <div className="research-decision-brief">
