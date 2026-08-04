@@ -10,6 +10,7 @@ import {
   Gauge,
   Play,
   RefreshCw,
+  Search,
   ShieldAlert,
   Sparkles,
   Workflow,
@@ -25,7 +26,14 @@ import {
   getAgentCapabilities,
   listAgentRunEvents,
 } from '../services/agentApi';
-import type { CanonicalTimeframe } from '../services/marketApi';
+import {
+  type CanonicalTimeframe,
+  type CatalogInstrument,
+  listMarketProviders,
+  type MarketProvider,
+  searchMarketInstruments,
+} from '../services/marketApi';
+import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import './pages.css';
 import './research-workbench.css';
 import './research-data-actions.css';
@@ -89,8 +97,13 @@ export default function ResearchRunPage() {
   const [openTool, setOpenTool] = useState<string | null>(null);
   const [sourceProfiles, setSourceProfiles] = useState<AgentSourceProfile[]>([]);
   const [capabilities, setCapabilities] = useState<AgentCapability[]>([]);
+  const [marketProviders, setMarketProviders] = useState<MarketProvider[]>([]);
   const [source, setSource] = useState('');
   const [instrumentId, setInstrumentId] = useState('EQUITY:CN.SSE:600519');
+  const [instrumentQuery, setInstrumentQuery] = useState('600519');
+  const [instrumentSuggestions, setInstrumentSuggestions] = useState<CatalogInstrument[]>([]);
+  const [instrumentSuggestionsOpen, setInstrumentSuggestionsOpen] = useState(false);
+  const [loadingInstrumentSuggestions, setLoadingInstrumentSuggestions] = useState(false);
   const [timeframe, setTimeframe] = useState<CanonicalTimeframe>('1d');
   const [klineCount, setKlineCount] = useState('300');
   const [objective, setObjective] = useState('');
@@ -117,13 +130,57 @@ export default function ResearchRunPage() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void listMarketProviders()
+      .then((response) => {
+        if (active) setMarketProviders(response.providers);
+      })
+      .catch(() => {
+        if (active) setMarketProviders([]);
+      });
+    return () => { active = false; };
+  }, []);
+
   const sourceProfile = sourceProfiles.find((profile) => profile.provider_id === source) ?? null;
+  const instrumentSearchProvider = marketProviders.find((provider) => (
+    provider.provider_id === source
+    && provider.status === 'ENABLED'
+    && provider.supports_instrument_search
+  )) ?? null;
   const parsedKlineCount = Number(klineCount);
   const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 500;
   const selectedGroup = stageGroups.find((group) => group.id === activeStage)!;
   const isRunning = runningStage !== null;
   const displayTarget = displayInstrument(snapshot?.instrument_id ?? instrumentId);
   const canStart = Boolean(snapshot && objective.trim().length >= 3 && !isRunning);
+
+  useEffect(() => {
+    const keyword = instrumentQuery.trim();
+    if (!keyword || !instrumentSearchProvider) {
+      setInstrumentSuggestions([]);
+      setLoadingInstrumentSuggestions(false);
+      return undefined;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoadingInstrumentSuggestions(true);
+      void searchMarketInstruments(instrumentSearchProvider.provider_id, keyword, 'EQUITY')
+        .then((response) => {
+          if (active) setInstrumentSuggestions(response.instruments);
+        })
+        .catch(() => {
+          if (active) setInstrumentSuggestions([]);
+        })
+        .finally(() => {
+          if (active) setLoadingInstrumentSuggestions(false);
+        });
+    }, 220);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [instrumentQuery, instrumentSearchProvider]);
 
   const stageStatus = (stage: StageKey): ToolStatus => {
     if (stage === 'diagnosis' && run?.diagnosis) return 'completed';
@@ -154,6 +211,13 @@ export default function ResearchRunPage() {
     setApiError(null);
   };
 
+  const selectInstrument = (instrument: CatalogInstrument) => {
+    setInstrumentId(instrument.instrument_id);
+    setInstrumentQuery(`${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)} · ${instrument.display_name}`);
+    setInstrumentSuggestionsOpen(false);
+    resetInputState();
+  };
+
   const validateSnapshot = async () => {
     if (!sourceProfile) {
       setApiError('正在读取后端数据源能力，请稍后再试。');
@@ -161,6 +225,10 @@ export default function ResearchRunPage() {
     }
     if (!hasValidKlineCount) {
       setApiError('K 线数量必须是 1–500 的整数。');
+      return;
+    }
+    if (!instrumentId) {
+      setApiError('请从搜索结果中选择一个股票标的。');
       return;
     }
     setDataSnapshotState('loading');
@@ -235,10 +303,37 @@ export default function ResearchRunPage() {
               {sourceProfiles.map((profile) => <option key={profile.provider_id} value={profile.provider_id}>{profile.provider_id} · {profile.source_profile}</option>)}
             </select>
           </label>
-          <label className="research-instrument-input" title="输入规范 instrument_id，例如 EQUITY:CN.SSE:600519">
-            <span>标的</span>
-            <input value={instrumentId} onChange={(event) => { setInstrumentId(event.target.value); resetInputState(); }} aria-label="规范标的 ID" disabled={dataSnapshotState === 'loading'} />
-          </label>
+          <div className="research-instrument-picker">
+            <label className="research-instrument-input" title="搜索并选择可由当前数据源检索的股票标的">
+              <Search size={14} />
+              <input
+                value={instrumentQuery}
+                onFocus={() => setInstrumentSuggestionsOpen(true)}
+                onBlur={() => window.setTimeout(() => setInstrumentSuggestionsOpen(false), 120)}
+                onChange={(event) => {
+                  setInstrumentQuery(event.target.value);
+                  setInstrumentId('');
+                  setInstrumentSuggestionsOpen(true);
+                  resetInputState();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || !instrumentSuggestions[0]) return;
+                  event.preventDefault();
+                  selectInstrument(instrumentSuggestions[0]);
+                }}
+                placeholder={instrumentSearchProvider ? '搜索股票代码或名称' : '当前数据源不支持标的搜索'}
+                aria-label="搜索并选择股票标的"
+                aria-autocomplete="list"
+                aria-expanded={instrumentSuggestionsOpen && Boolean(instrumentSearchProvider)}
+                disabled={dataSnapshotState === 'loading' || !instrumentSearchProvider}
+              />
+            </label>
+            {instrumentSuggestionsOpen && instrumentSearchProvider && instrumentQuery.trim() && <div className="research-instrument-suggestions" role="listbox" aria-label="股票模糊查询结果">
+              {loadingInstrumentSuggestions ? <p>正在查询标的目录…</p> : instrumentSuggestions.length ? instrumentSuggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => selectInstrument(instrument)}>
+                <strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small>
+              </button>) : <p>当前来源未找到匹配的股票标的。</p>}
+            </div>}
+          </div>
           <button type="button" className={`research-data-button${dataSnapshotState === 'validated' ? ' is-validated' : ''}`} onClick={validateSnapshot} disabled={dataSnapshotState === 'loading' || !sourceProfile} title="获取并验证当前数据快照">
             {dataSnapshotState === 'validated' ? <Check size={14} /> : <RefreshCw size={14} className={dataSnapshotState === 'loading' ? 'is-spinning' : ''} />}
             {dataSnapshotState === 'loading' ? '验证中' : dataSnapshotState === 'validated' ? '已验证' : '获取/验证'}

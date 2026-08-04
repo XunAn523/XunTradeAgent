@@ -3,9 +3,17 @@
   max-width: 178px;
 }
 
+.research-instrument-picker {
+  position: relative;
+  width: 252px;
+  min-width: 200px;
+}
+
 .research-instrument-input {
   width: 100%;
-  min-width: 188px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   height: 34px;
   border: 1px solid var(--line-strong);
   border-radius: 7px;
@@ -16,9 +24,100 @@
   outline: none;
 }
 
-.research-instrument-input:focus {
+.research-instrument-input svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.research-instrument-input input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+
+.research-instrument-input input::placeholder {
+  color: var(--text-muted);
+}
+
+.research-instrument-input:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.research-instrument-input:has(input:disabled) {
+  opacity: .62;
+}
+
+.research-instrument-suggestions {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  max-height: 324px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid rgba(127, 155, 202, .5);
+  border-radius: 8px;
+  background: #101010;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .42);
+}
+
+.research-instrument-suggestions p {
+  margin: 0;
+  padding: 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.research-instrument-suggestions button {
+  width: 100%;
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.research-instrument-suggestions button:last-child {
+  border-bottom: 0;
+}
+
+.research-instrument-suggestions button:hover,
+.research-instrument-suggestions button:focus-visible {
+  background: var(--color-accent-soft);
+  outline: 0;
+}
+
+.research-instrument-suggestions strong {
+  color: white;
+  font: 700 11px/1 var(--font-mono);
+}
+
+.research-instrument-suggestions span {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-instrument-suggestions small {
+  color: var(--text-muted);
+  font: 10px/1 var(--font-mono);
+  white-space: nowrap;
 }
 
 .research-empty-state {
