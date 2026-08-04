@@ -122,3 +122,13 @@ class AgentTradeSignalInvalidError(DataHubError):
 class AgentModelUnavailableError(DataHubError):
     code = "AGENT_MODEL_UNAVAILABLE"
     status_code = 503
+
+
+class AgentModelProviderNotFoundError(DataHubError):
+    code = "AGENT_MODEL_PROVIDER_NOT_FOUND"
+    status_code = 422
+
+
+class AgentModelProviderNotConfiguredError(DataHubError):
+    code = "AGENT_MODEL_PROVIDER_NOT_CONFIGURED"
+    status_code = 503

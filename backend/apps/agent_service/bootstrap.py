@@ -9,8 +9,9 @@ from platforms.agent_trading_hub.adapters.repositories.in_memory_run_repository 
 )
 from platforms.agent_trading_hub.adapters.repositories.pg_run_repository import PostgresAgentRunRepository
 from platforms.agent_trading_hub.adapters.audit.local_json_audit_store import LocalJsonAgentAuditStore
-from platforms.agent_trading_hub.adapters.llm.openai_compatible_engine import (
-    OpenAICompatibleTwoStageEngine,
+from platforms.agent_trading_hub.adapters.llm.provider_factory import (
+    ModelProviderEngineFactory,
+    provider_definitions_from_environment,
 )
 from platforms.agent_trading_hub.adapters.pa_agent.deterministic_engine import DeterministicPAEngine
 from platforms.agent_trading_hub.application.resolve_analysis_input import (
@@ -18,7 +19,10 @@ from platforms.agent_trading_hub.application.resolve_analysis_input import (
     AnalysisInputGatewayFactory,
 )
 from platforms.agent_trading_hub.application.run_analysis import RunAnalysis
-from platforms.agent_trading_hub.ports.analysis_engine import TwoStageAnalysisEngine
+from platforms.agent_trading_hub.ports.analysis_engine import (
+    NamedAnalysisEngineResolver,
+    TwoStageAnalysisEngine,
+)
 from platforms.agent_trading_hub.ports.run_repository import AgentRunRepository
 
 
@@ -28,6 +32,8 @@ class AgentServices:
     input_factory: AnalysisInputGatewayFactory
     runs: RunAnalysis
     run_backend: str
+    active_model_provider_id: str
+    _model_providers: NamedAnalysisEngineResolver | None
     _repository: AgentRunRepository
 
     async def close(self) -> None:
@@ -48,16 +54,23 @@ def build_agent_services(
         raise ValueError("AGENT_RUN_BACKEND must be 'memory' or 'postgres'")
     inputs = AnalysisInputGateway(market_services.query_bars)
     engine: TwoStageAnalysisEngine
+    model_providers: NamedAnalysisEngineResolver | None = None
+    active_model_provider_id = "deterministic"
     if settings.analysis_engine == "deterministic":
         engine = DeterministicPAEngine()
     elif settings.analysis_engine == "openai_compatible":
-        engine = OpenAICompatibleTwoStageEngine(
-            base_url=settings.llm_base_url,
-            api_key=settings.llm_api_key,
-            model=settings.llm_model,
-            timeout_seconds=settings.llm_timeout_seconds,
-            max_retries=settings.llm_max_retries,
+        definitions = provider_definitions_from_environment(
+            providers_json=settings.llm_providers_json,
+            legacy_provider_id=settings.llm_active_provider,
+            legacy_base_url=settings.llm_base_url,
+            legacy_model=settings.llm_model,
+            default_timeout_seconds=settings.llm_timeout_seconds,
+            default_max_retries=settings.llm_max_retries,
+            default_json_mode=settings.llm_json_mode,
         )
+        model_providers = ModelProviderEngineFactory(definitions)
+        active_model_provider_id = settings.llm_active_provider
+        engine = model_providers.resolve(active_model_provider_id)
     else:
         raise ValueError("AGENT_ANALYSIS_ENGINE must be 'deterministic' or 'openai_compatible'")
     return AgentServices(
@@ -67,8 +80,12 @@ def build_agent_services(
             inputs,
             repository,
             engine,
+            model_provider_resolver=model_providers,
+            default_model_provider_id=active_model_provider_id,
             audit_store=LocalJsonAgentAuditStore(settings.audit_dir),
         ),
         run_backend=settings.run_backend,
+        active_model_provider_id=active_model_provider_id,
+        _model_providers=model_providers,
         _repository=repository,
     )

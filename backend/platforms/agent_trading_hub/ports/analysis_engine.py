@@ -65,3 +65,11 @@ class TwoStageAnalysisEngine(Protocol):
         diagnosis: dict[str, Any],
         context: IncrementalAnalysisContext,
     ) -> EngineStageResult: ...
+
+
+class NamedAnalysisEngineResolver(Protocol):
+    """Resolves a configured model provider without exposing its credential."""
+
+    def resolve(self, provider_id: str) -> TwoStageAnalysisEngine: ...
+
+    def summaries(self) -> list[dict[str, object]]: ...

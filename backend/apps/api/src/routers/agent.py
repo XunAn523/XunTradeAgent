@@ -33,6 +33,7 @@ class CreateRunRequest(BaseModel):
     snapshot_hash: str = Field(min_length=32, max_length=128)
     objective: str = Field(min_length=3, max_length=1200)
     parent_run_id: str | None = Field(default=None, max_length=100)
+    model_provider_id: str | None = Field(default=None, min_length=2, max_length=64)
     idempotency_key: str = Field(min_length=8, max_length=160)
 
 
@@ -97,6 +98,7 @@ async def create_run(
         snapshot_hash=payload.snapshot_hash,
         objective=payload.objective,
         parent_run_id=payload.parent_run_id,
+        model_provider_id=payload.model_provider_id,
         idempotency_key=payload.idempotency_key,
     )
     return {"created": created, "run": run.to_dict()}
@@ -122,6 +124,7 @@ async def create_incremental_run(
         snapshot_hash=payload.snapshot_hash,
         objective=payload.objective,
         parent_run_id=payload.parent_run_id,
+        model_provider_id=payload.model_provider_id,
         idempotency_key=payload.idempotency_key,
     )
     return {"created": created, "run": run.to_dict(), "trigger": "new_closed_bar"}
@@ -167,8 +170,19 @@ async def run_events(
 
 @router.get("/capabilities")
 async def capabilities(services: AgentServices = Depends(get_agent_services)) -> dict[str, object]:
+    model_providers: list[dict[str, object]] = [
+        {
+            "provider_id": "deterministic",
+            "adapter": "pa_deterministic",
+            "credential_configured": True,
+        }
+    ]
+    if services._model_providers is not None:
+        model_providers.extend(services._model_providers.summaries())
     return {
         "sources": [profile.to_dict() for profile in services.inputs.profiles()],
+        "model_providers": model_providers,
+        "active_model_provider_id": services.active_model_provider_id,
         "skills": [
             {
                 "name": "price-action-decision",

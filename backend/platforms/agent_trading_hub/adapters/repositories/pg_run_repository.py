@@ -170,13 +170,15 @@ class PostgresAgentRunRepository:
                     insert into analysis_runs (
                         run_id, workspace_id, thread_id, mode, state, objective,
                         idempotency_key, correlation_id, parent_run_id,
+                        model_provider_id,
                         source_profile, replayability, snapshot, diagnosis, decision,
                         signal, error, created_at, updated_at
                     ) values (
                         $1, $2, $3, $4, $5, $6,
                         $7, $8, $9,
-                        $10, $11, $12::jsonb, null, null,
-                        null, null, $13, $14
+                        $10,
+                        $11, $12, $13::jsonb, null, null,
+                        null, null, $14, $15
                     )
                     """,
                     run.run_id,
@@ -188,6 +190,7 @@ class PostgresAgentRunRepository:
                     run.idempotency_key,
                     run.correlation_id,
                     run.parent_run_id,
+                    run.model_provider_id,
                     run.snapshot.profile.profile,
                     run.snapshot.profile.replayability.value,
                     json.dumps(run.snapshot.to_dict()),
@@ -375,6 +378,7 @@ class PostgresAgentRunRepository:
             created_at=record["created_at"],
             updated_at=record["updated_at"],
             parent_run_id=record["parent_run_id"],
+            model_provider_id=record["model_provider_id"],
             diagnosis=cls._decode_json(record["diagnosis"]),
             decision=cls._decode_json(record["decision"]),
             signal=cls._decode_json(record["signal"]),

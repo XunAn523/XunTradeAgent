@@ -79,6 +79,20 @@ $env:AGENT_LLM_MODEL='<model-name>'
 # Optional: 45 seconds and two retries are defaults.
 $env:AGENT_LLM_TIMEOUT_SECONDS='45'
 $env:AGENT_LLM_MAX_RETRIES='2'
+# auto is the default; PA_Agent's Tencent DeepSeek Flash route uses prompt_only.
+$env:AGENT_LLM_JSON_MODE='auto'
 ```
+
+多个模型通过注册表接入和切换；注册表只引用密钥环境变量，不能包含明文 `api_key`。例如：
+
+```powershell
+$env:AGENT_LLM_PROVIDERS_JSON='[
+  {"provider_id":"pa_deepseek_flash","adapter":"openai_compatible","base_url":"https://copilot.tencent.com/v2","model":"openclaw_wb/deepseek-v4-flash","api_key_env":"PA_DEEPSEEK_FLASH_API_KEY","json_mode":"auto"},
+  {"provider_id":"another_openai_model","adapter":"openai_compatible","base_url":"https://example.com/v1","model":"model-id","api_key_env":"ANOTHER_LLM_API_KEY"}
+]'
+$env:AGENT_LLM_ACTIVE_PROVIDER='pa_deepseek_flash'
+```
+
+运行创建接口可传 `model_provider_id` 覆盖默认模型；省略时使用 `AGENT_LLM_ACTIVE_PROVIDER`。`GET /v1/capabilities` 仅返回可用模型的非敏感元数据和密钥是否已配置。新协议适配器可通过 `ModelProviderEngineFactory.register_adapter()` 注册，不影响 Agent 的两阶段、校验和审计契约。
 
 LLM 路径严格执行“市场诊断 → 策略文件路由与历史经验 → 交易决策”。所有输入均为数据中台的规范化闭合 K 线；Stage 2 的 JSON 会校验来源权限、K 线引用、止损字段（字段必须存在且可为 `null`）、可选止盈、方向价格关系与首个止盈的风险收益比。`POST /v1/workspaces/{workspace_id}/incremental-runs` 是数据中台在产生新闭合 K 线后调用的增量入口；未传 `parent_run_id` 时会自动绑定同数据源、同标的、同周期的最近完成运行。

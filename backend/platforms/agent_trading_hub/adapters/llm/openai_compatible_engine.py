@@ -46,6 +46,7 @@ class OpenAICompatibleTwoStageEngine:
         model: str,
         timeout_seconds: int = 45,
         max_retries: int = 2,
+        json_mode: str = "auto",
         request_json: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         if not base_url.strip() or not api_key.strip() or not model.strip():
@@ -59,6 +60,13 @@ class OpenAICompatibleTwoStageEngine:
         self._model = model
         self._timeout_seconds = timeout_seconds
         self._max_attempts = max(1, max_retries + 1)
+        mode = json_mode.casefold().strip()
+        if mode not in {"auto", "json_object", "prompt_only"}:
+            raise ValueError("AGENT_LLM_JSON_MODE must be 'auto', 'json_object', or 'prompt_only'")
+        self._json_mode = mode
+        self._use_json_object = mode == "json_object" or (
+            mode == "auto" and not self._is_prompt_only_gateway(self._endpoint, model)
+        )
         self._request_json = request_json
 
     async def diagnose(
@@ -225,6 +233,7 @@ class OpenAICompatibleTwoStageEngine:
                     "engine_id": self.engine_id,
                     "model": self._model,
                     "endpoint": self._endpoint,
+                    "json_mode": "json_object" if self._use_json_object else "prompt_only",
                     "stage": stage,
                     "attempts": audits,
                 },
@@ -237,8 +246,9 @@ class OpenAICompatibleTwoStageEngine:
             "model": self._model,
             "messages": messages,
             "temperature": 0.1,
-            "response_format": {"type": "json_object"},
         }
+        if self._use_json_object:
+            payload["response_format"] = {"type": "json_object"}
         response = await asyncio.to_thread(self._post_json, payload)
         choices = response["choices"]
         message = choices[0]["message"]
@@ -284,3 +294,8 @@ class OpenAICompatibleTwoStageEngine:
             "closed_bars": [bar.to_dict() for bar in snapshot.closed_bars[-300:]],
             "forming_bar": snapshot.forming_bar.to_dict() if snapshot.forming_bar is not None else None,
         }
+
+    @staticmethod
+    def _is_prompt_only_gateway(endpoint: str, model: str) -> bool:
+        """Known PA_Agent-compatible routes that reject OpenAI response_format."""
+        return "copilot.tencent.com" in endpoint.casefold() or model.casefold().startswith("openclaw_")

@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from platforms.agent_trading_hub.adapters.llm.openai_compatible_engine import (
+    OpenAICompatibleTwoStageEngine,
+)
+from platforms.agent_trading_hub.adapters.llm.provider_factory import (
+    ModelProviderEngineFactory,
+    provider_definitions_from_environment,
+)
+from platforms.shared.kernel.errors import AgentModelProviderNotConfiguredError
+
+
+def test_provider_factory_supports_multiple_credential_references(monkeypatch) -> None:
+    monkeypatch.setenv("PA_FLASH_KEY", "test-pa-key")
+    providers = json.dumps(
+        [
+            {
+                "provider_id": "pa_deepseek_flash",
+                "adapter": "openai_compatible",
+                "base_url": "https://copilot.tencent.com/v2",
+                "model": "openclaw_wb/deepseek-v4-flash",
+                "api_key_env": "PA_FLASH_KEY",
+            },
+            {
+                "provider_id": "local_openai",
+                "adapter": "openai_compatible",
+                "base_url": "http://127.0.0.1:8000/v1",
+                "model": "local-model",
+                "api_key_env": "LOCAL_OPENAI_KEY",
+                "json_mode": "json_object",
+            },
+        ]
+    )
+    definitions = provider_definitions_from_environment(
+        providers_json=providers,
+        legacy_provider_id="default",
+        legacy_base_url="",
+        legacy_model="",
+        default_timeout_seconds=45,
+        default_max_retries=2,
+        default_json_mode="auto",
+    )
+    factory = ModelProviderEngineFactory(definitions)
+
+    summaries = {item["provider_id"]: item for item in factory.summaries()}
+    assert summaries["pa_deepseek_flash"]["credential_configured"] is True
+    assert summaries["local_openai"]["credential_configured"] is False
+
+    pa_engine = factory.resolve("pa_deepseek_flash")
+    assert isinstance(pa_engine, OpenAICompatibleTwoStageEngine)
+    assert pa_engine._use_json_object is False
+    with pytest.raises(AgentModelProviderNotConfiguredError):
+        factory.resolve("local_openai")
+
+
+def test_provider_factory_rejects_inline_secrets() -> None:
+    with pytest.raises(ValueError, match="api_key_env"):
+        provider_definitions_from_environment(
+            providers_json=json.dumps(
+                [
+                    {
+                        "provider_id": "unsafe",
+                        "base_url": "https://example.test/v1",
+                        "model": "example",
+                        "api_key": "must-not-be-accepted",
+                    }
+                ]
+            ),
+            legacy_provider_id="default",
+            legacy_base_url="",
+            legacy_model="",
+            default_timeout_seconds=45,
+            default_max_retries=2,
+            default_json_mode="auto",
+        )

@@ -17,6 +17,7 @@ from platforms.agent_trading_hub.ports.audit_store import AgentAuditStore, NullA
 from platforms.agent_trading_hub.domain.models import AnalysisRun, AnalysisSnapshot, RunEvent, RunMode, RunState
 from platforms.agent_trading_hub.ports.analysis_engine import (
     IncrementalAnalysisContext,
+    NamedAnalysisEngineResolver,
     TwoStageAnalysisEngine,
 )
 from platforms.agent_trading_hub.ports.run_repository import AgentRunRepository
@@ -26,6 +27,7 @@ from platforms.shared.kernel.errors import (
     AgentSnapshotHashMismatchError,
     AgentSnapshotNotFoundError,
     AgentSourceCapabilityError,
+    AgentModelProviderNotFoundError,
     DataHubError,
 )
 from platforms.shared.kernel.ids import new_uuid7
@@ -47,12 +49,17 @@ class RunAnalysis:
         inputs: AnalysisInputGateway,
         repository: AgentRunRepository,
         engine: TwoStageAnalysisEngine | None = None,
+        model_provider_resolver: NamedAnalysisEngineResolver | None = None,
+        default_model_provider_id: str = "deterministic",
         strategy_router: StrategyRouter | None = None,
         audit_store: AgentAuditStore | None = None,
     ) -> None:
         self._inputs = inputs
         self._repository = repository
-        self._engine = engine or DeterministicPAEngine()
+        self._deterministic_engine = DeterministicPAEngine()
+        self._engine = engine or self._deterministic_engine
+        self._model_provider_resolver = model_provider_resolver
+        self._default_model_provider_id = default_model_provider_id
         self._strategy_router = strategy_router or StrategyRouter()
         self._audit_store = audit_store or NullAgentAuditStore()
 
@@ -83,10 +90,12 @@ class RunAnalysis:
         objective: str,
         idempotency_key: str,
         parent_run_id: str | None = None,
+        model_provider_id: str | None = None,
     ) -> tuple[AnalysisRun, bool]:
         existing = await self._repository.find_by_idempotency(workspace_id, idempotency_key)
         if existing is not None:
             return existing, False
+        selected_provider_id, engine = self._select_engine(model_provider_id)
         snapshot = await self.snapshot(snapshot_id)
         if snapshot.snapshot_hash != snapshot_hash:
             raise AgentSnapshotHashMismatchError("Snapshot hash does not match the validated snapshot")
@@ -115,6 +124,7 @@ class RunAnalysis:
             created_at=now,
             updated_at=now,
             parent_run_id=incremental.parent_run_id,
+            model_provider_id=selected_provider_id,
         )
         await self._repository.create(run)
         await self._record_artifact(
@@ -132,7 +142,12 @@ class RunAnalysis:
         await self._emit(
             run,
             "plan_updated",
-            {"objective": run.objective, "incremental": incremental.to_dict(), "engine_id": self._engine.engine_id},
+            {
+                "objective": run.objective,
+                "incremental": incremental.to_dict(),
+                "engine_id": engine.engine_id,
+                "model_provider_id": selected_provider_id,
+            },
         )
         try:
             await self._transition(run, RunState.QUEUED)
@@ -146,7 +161,7 @@ class RunAnalysis:
 
             await self._transition(run, RunState.DIAGNOSING)
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage1"})
-            stage1 = await self._engine.diagnose(snapshot, run.objective, incremental)
+            stage1 = await engine.diagnose(snapshot, run.objective, incremental)
             diagnosis_validation = validate_diagnosis(snapshot, stage1.payload)
             run.diagnosis = stage1.payload
             run.updated_at = datetime.now(timezone.utc)
@@ -165,14 +180,14 @@ class RunAnalysis:
             await self._record_artifact(run, "stage2", "strategy_route", route.to_dict())
             await self._transition(run, RunState.DECIDING)
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage2"})
-            stage2 = await self._engine.decide(snapshot, run.objective, run.diagnosis, incremental)
+            stage2 = await engine.decide(snapshot, run.objective, run.diagnosis, incremental)
             decision_validation = validate_decision(snapshot, run.diagnosis, stage2.payload)
             run.decision = {
                 **stage2.payload,
                 "strategy_ids": list(route.strategy_ids),
                 "decision_trace_hash": self._decision_trace_hash(stage2.payload),
             }
-            run.signal = self._signal_for_run(run, run.decision)
+            run.signal = self._signal_for_run(run, run.decision, engine)
             run.updated_at = datetime.now(timezone.utc)
             await self._repository.save(run)
             await self._record_artifact(run, "stage2", "engine_audit", stage2.audit)
@@ -225,6 +240,18 @@ class RunAnalysis:
         if parent.state is not RunState.COMPLETED:
             raise AgentRunStateConflictError("An incremental parent run must be completed")
         return parent
+
+    def _select_engine(self, requested_provider_id: str | None) -> tuple[str, TwoStageAnalysisEngine]:
+        selected = (requested_provider_id or self._default_model_provider_id).casefold().strip()
+        if not selected:
+            selected = "deterministic"
+        if selected == self._default_model_provider_id:
+            return selected, self._engine
+        if selected == "deterministic":
+            return selected, self._deterministic_engine
+        if self._model_provider_resolver is None:
+            raise AgentModelProviderNotFoundError(f"Model provider '{selected}' is not registered")
+        return selected, self._model_provider_resolver.resolve(selected)
 
     async def _incremental_context(
         self,
@@ -295,7 +322,12 @@ class RunAnalysis:
             )
         )
 
-    def _signal_for_run(self, run: AnalysisRun, decision: dict[str, Any]) -> dict[str, Any]:
+    def _signal_for_run(
+        self,
+        run: AnalysisRun,
+        decision: dict[str, Any],
+        engine: TwoStageAnalysisEngine,
+    ) -> dict[str, Any]:
         if run.snapshot.profile.profile == "LIVE_OBSERVATION":
             status = "observation_only"
         elif run.mode is RunMode.PAPER:
@@ -329,7 +361,7 @@ class RunAnalysis:
             "replayability": run.snapshot.profile.replayability.value,
             "instrument_id": run.snapshot.instrument_id,
             "instrument_spec_version": "unresolved-mvp",
-            "decision_policy_version": self._engine.engine_id,
+            "decision_policy_version": engine.engine_id,
             "strategy_version": (decision.get("strategy_ids") or [None])[0],
             "risk_budget": {"amount": "2000.00", "currency": "CNY"},
             "status": status,

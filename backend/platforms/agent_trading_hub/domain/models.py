@@ -117,6 +117,7 @@ class AnalysisRun:
     created_at: datetime
     updated_at: datetime
     parent_run_id: str | None = None
+    model_provider_id: str = "deterministic"
     diagnosis: dict[str, Any] | None = None
     decision: dict[str, Any] | None = None
     signal: dict[str, Any] | None = None
@@ -132,6 +133,7 @@ class AnalysisRun:
             "correlation_id": self.correlation_id,
             "state": self.state.value,
             "parent_run_id": self.parent_run_id,
+            "model_provider_id": self.model_provider_id,
             "snapshot": self.snapshot.to_dict(),
             "diagnosis": self.diagnosis,
             "decision": self.decision,
