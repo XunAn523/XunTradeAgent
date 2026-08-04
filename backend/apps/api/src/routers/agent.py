@@ -90,7 +90,7 @@ async def create_run(
     payload: CreateRunRequest,
     services: AgentServices = Depends(get_agent_services),
 ) -> dict[str, object]:
-    run, created = await services.runs.start(
+    run, created = await services.runs.enqueue(
         workspace_id=workspace_id,
         thread_id=payload.thread_id,
         mode=payload.mode,
@@ -116,7 +116,7 @@ async def create_incremental_run(
     run for the same provider, canonical instrument, and timeframe, then passes
     the exact closed-bar delta and compact historical experience to both stages.
     """
-    run, created = await services.runs.start(
+    run, created = await services.runs.enqueue(
         workspace_id=workspace_id,
         thread_id=payload.thread_id,
         mode=payload.mode,

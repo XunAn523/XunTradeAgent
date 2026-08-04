@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import replace
@@ -62,6 +63,9 @@ class RunAnalysis:
         self._default_model_provider_id = default_model_provider_id
         self._strategy_router = strategy_router or StrategyRouter()
         self._audit_store = audit_store or NullAgentAuditStore()
+        # Keep strong references to locally scheduled work.  Without this a
+        # request-scoped task could be collected before a remote model returns.
+        self._background_tasks: set[asyncio.Task[None]] = set()
 
     async def register_snapshot(self, snapshot: AnalysisSnapshot) -> None:
         """Persist input evidence as soon as it is materialized by Data Hub."""
@@ -92,9 +96,84 @@ class RunAnalysis:
         parent_run_id: str | None = None,
         model_provider_id: str | None = None,
     ) -> tuple[AnalysisRun, bool]:
+        """Run an analysis synchronously.
+
+        This remains useful for direct application callers and focused tests.
+        HTTP endpoints use :meth:`enqueue` so a slow model never blocks the UI
+        from receiving the run id and its live audit events.
+        """
+        run, created, engine = await self._prepare_run(
+            workspace_id=workspace_id,
+            thread_id=thread_id,
+            mode=mode,
+            snapshot_id=snapshot_id,
+            snapshot_hash=snapshot_hash,
+            objective=objective,
+            idempotency_key=idempotency_key,
+            parent_run_id=parent_run_id,
+            model_provider_id=model_provider_id,
+        )
+        if created:
+            await self._execute(run, engine, raise_errors=True)
+        return run, created
+
+    async def enqueue(
+        self,
+        *,
+        workspace_id: str,
+        thread_id: str | None,
+        mode: RunMode,
+        snapshot_id: str,
+        snapshot_hash: str,
+        objective: str,
+        idempotency_key: str,
+        parent_run_id: str | None = None,
+        model_provider_id: str | None = None,
+    ) -> tuple[AnalysisRun, bool]:
+        """Create an auditable run and execute it in the application loop.
+
+        The returned run is intentionally in ``created`` state.  Clients poll
+        its status and replay append-only events, making Stage 1 / Stage 2
+        progress visible while the chosen provider is still working.
+        """
+        run, created, engine = await self._prepare_run(
+            workspace_id=workspace_id,
+            thread_id=thread_id,
+            mode=mode,
+            snapshot_id=snapshot_id,
+            snapshot_hash=snapshot_hash,
+            objective=objective,
+            idempotency_key=idempotency_key,
+            parent_run_id=parent_run_id,
+            model_provider_id=model_provider_id,
+        )
+        if created:
+            task = asyncio.create_task(
+                self._execute(run, engine, raise_errors=False),
+                name=f"agent-analysis-{run.run_id}",
+            )
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+        return run, created
+
+    async def _prepare_run(
+        self,
+        *,
+        workspace_id: str,
+        thread_id: str | None,
+        mode: RunMode,
+        snapshot_id: str,
+        snapshot_hash: str,
+        objective: str,
+        idempotency_key: str,
+        parent_run_id: str | None,
+        model_provider_id: str | None,
+    ) -> tuple[AnalysisRun, bool, TwoStageAnalysisEngine]:
         existing = await self._repository.find_by_idempotency(workspace_id, idempotency_key)
         if existing is not None:
-            return existing, False
+            # Idempotency replay must remain readable even if a previously
+            # selected remote provider has since been disabled.
+            return existing, False, self._deterministic_engine
         selected_provider_id, engine = self._select_engine(model_provider_id)
         snapshot = await self.snapshot(snapshot_id)
         if snapshot.snapshot_hash != snapshot_hash:
@@ -149,7 +228,21 @@ class RunAnalysis:
                 "model_provider_id": selected_provider_id,
             },
         )
+        return run, True, engine
+
+    async def _execute(
+        self,
+        run: AnalysisRun,
+        engine: TwoStageAnalysisEngine,
+        *,
+        raise_errors: bool,
+    ) -> None:
+        """Advance one created run through both stages and record every step."""
+        snapshot = run.snapshot
         try:
+            recent_runs = await self._repository.find_recent_completed(run.workspace_id, snapshot, limit=5)
+            parent = await self._resolve_parent(run.workspace_id, run.parent_run_id, recent_runs)
+            incremental = await self._incremental_context(snapshot, parent, recent_runs)
             await self._transition(run, RunState.QUEUED)
             await self._transition(run, RunState.LOADING_SNAPSHOT)
             await self._emit(run, "tool_started", {"tool": "market.snapshot"})
@@ -204,9 +297,8 @@ class RunAnalysis:
             run.updated_at = datetime.now(timezone.utc)
             await self._repository.save(run)
             await self._emit(run, "run_failed", error)
-            if isinstance(exc, DataHubError):
+            if raise_errors:
                 raise
-        return run, True
 
     async def get(self, run_id: str) -> AnalysisRun:
         run = await self._repository.get(run_id)

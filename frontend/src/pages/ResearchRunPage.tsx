@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -25,6 +25,7 @@ import {
   type AnalysisSnapshot,
   createAgentRun,
   createAnalysisSnapshot,
+  getAgentRun,
   getAgentCapabilities,
   getAnalysisSnapshotBars,
   listAgentRunEvents,
@@ -72,6 +73,8 @@ const stageGroups: Array<{
 ];
 
 const timeframes: CanonicalTimeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
+const terminalRunStates = new Set(['completed', 'failed', 'cancelled']);
+const pollIntervalMs = 650;
 
 function displayInstrument(instrumentId: string): string {
   const parts = instrumentId.split(':');
@@ -123,6 +126,11 @@ export default function ResearchRunPage() {
   const [events, setEvents] = useState<AgentRunEvent[]>([]);
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const runPollVersion = useRef(0);
+
+  useEffect(() => () => {
+    runPollVersion.current += 1;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -227,6 +235,8 @@ export default function ResearchRunPage() {
   const stageStatus = (stage: StageKey): ToolStatus => {
     if (stage === 'diagnosis' && run?.diagnosis) return 'completed';
     if (stage === 'decision' && run?.decision) return 'completed';
+    if (stage === 'diagnosis' && ['created', 'queued', 'loading_snapshot', 'diagnosing'].includes(run?.state ?? '')) return 'running';
+    if (stage === 'decision' && run?.state === 'deciding') return 'running';
     if (runningStage === stage) return 'running';
     return 'pending';
   };
@@ -246,6 +256,7 @@ export default function ResearchRunPage() {
   };
 
   const resetInputState = () => {
+    runPollVersion.current += 1;
     setDataSnapshotState('ready');
     setSnapshot(null);
     setRun(null);
@@ -320,16 +331,63 @@ export default function ResearchRunPage() {
         idempotency_key: crypto.randomUUID(),
       });
       setRun(response.run);
-      setActiveStage('decision');
-      setRunningStage('decision');
-      const replayedEvents = await listAgentRunEvents(response.run.run_id);
-      setEvents(replayedEvents);
+      setEvents([]);
+      void watchRun(response.run);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : 'Agent 分析请求失败。');
-    } finally {
-      setRunningStage(null);
     }
   };
+
+  const watchRun = async (initialRun: AgentRun) => {
+    const version = ++runPollVersion.current;
+    let afterEventId: string | undefined;
+    let latestRun = initialRun;
+
+    while (version === runPollVersion.current) {
+      try {
+        const [runResponse, newEvents] = await Promise.all([
+          getAgentRun(latestRun.run_id),
+          listAgentRunEvents(latestRun.run_id, afterEventId),
+        ]);
+        if (version !== runPollVersion.current) return;
+
+        latestRun = runResponse.run;
+        setRun(latestRun);
+        if (newEvents.length) {
+          afterEventId = newEvents.at(-1)?.event_id ?? afterEventId;
+          setEvents((current) => {
+            const known = new Set(current.map((event) => event.event_id));
+            return [...current, ...newEvents.filter((event) => !known.has(event.event_id))];
+          });
+        }
+
+        if (latestRun.state === 'deciding') {
+          setActiveStage('decision');
+          setRunningStage('decision');
+        } else if (terminalRunStates.has(latestRun.state)) {
+          setRunningStage(null);
+          if (latestRun.decision) setActiveStage('decision');
+          if (latestRun.error) setApiError(latestRun.error.message);
+          return;
+        } else {
+          setActiveStage('diagnosis');
+          setRunningStage('diagnosis');
+        }
+      } catch (error) {
+        if (version === runPollVersion.current) {
+          setRunningStage(null);
+          setApiError(error instanceof Error ? error.message : '无法读取 Agent 分析进度。');
+        }
+        return;
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, pollIntervalMs));
+    }
+  };
+
+  const activeReasoningNodes = selectedGroup.id === 'diagnosis'
+    ? run?.diagnosis?.evidence ?? []
+    : run?.decision?.decision_trace ?? [];
+  const activeStageOutput = selectedGroup.id === 'diagnosis' ? run?.diagnosis : run?.decision;
 
   return (
     <section className="research-page">
@@ -443,7 +501,7 @@ export default function ResearchRunPage() {
           </nav>
 
           <div className="research-stream">
-            <section className="research-stage-card">
+            <section className={`research-stage-card${stageStatus(selectedGroup.id) === 'running' || activeReasoningNodes.length > 0 ? ' is-reasoning-focus' : ''}`}>
               <header>
                 <div className="research-stage-card__icon"><Activity size={17} /></div>
                 <div><span>{selectedGroup.phase} · {selectedGroup.title}</span><h3>{selectedGroup.subtitle}</h3></div>
@@ -462,6 +520,35 @@ export default function ResearchRunPage() {
                   <div><span>保护语义</span><strong>{run?.signal?.protection_mode ?? '—'}</strong><p>{run?.signal ? `止损字段：${run.signal.stop_loss_price ?? 'null'}；止盈可选。` : '尚未生成信号。'}</p></div>
                 </div>
               )}
+
+              <section className="research-reasoning-card" aria-label="可审计分析过程">
+                <header>
+                  <span><Workflow size={14} /> 可审计分析过程</span>
+                  <small>仅使用已闭合 K 线；展示模型显式输出与后端校验后的依据</small>
+                </header>
+                {activeReasoningNodes.length > 0 ? (
+                  <div className="research-reasoning-list">
+                    {activeReasoningNodes.map((node, index) => (
+                      <article key={`${node.node_id}-${index}`}>
+                        <span>{node.node_id}{node.bar_range ? ` · ${node.bar_range}` : ''}</span>
+                        <strong>{node.question}</strong>
+                        <p><b>结论</b>{node.answer}</p>
+                        <p><b>依据</b>{node.reason}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="research-reasoning-card__empty">
+                    {stageStatus(selectedGroup.id) === 'running' ? '正在等待本阶段模型/规则引擎返回可校验的分析依据…' : '完成本阶段后，将显示逐项证据、引用 K 线范围与决策理由。'}
+                  </p>
+                )}
+                {activeStageOutput && (
+                  <details className="research-structured-output">
+                    <summary>查看本阶段完整结构化输出</summary>
+                    <pre>{JSON.stringify(activeStageOutput, null, 2)}</pre>
+                  </details>
+                )}
+              </section>
 
               <div className="research-tool-list">
                 {visibleCapabilities.length === 0 && <p className="research-empty-state">正在读取后端能力目录，或当前阶段没有已注册工具。</p>}
@@ -506,7 +593,7 @@ export default function ResearchRunPage() {
               <header><span><Bot size={15} /> 后端事件</span><small>{events.length} 条</small></header>
               <div className="research-activity-card__messages">
                 {events.length === 0 && <p className="research-empty-state">尚未创建后端研究回合。</p>}
-                {events.slice(-6).map((event) => <article className="message message--agent" key={event.event_id}>
+                {events.slice(-20).map((event) => <article className="message message--agent" key={event.event_id}>
                   <div className="message__avatar"><Bot size={15} /></div>
                   <div className="message__body message__body--tool"><span className="message__tool-label"><FileSearch2 size={13} /> {event.type}</span><p>{eventText(event)}</p></div>
                 </article>)}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from fastapi.testclient import TestClient
 
@@ -8,6 +9,18 @@ from apps.api.src.main import create_app
 from platforms.agent_trading_hub.adapters.llm.openai_compatible_engine import (
     OpenAICompatibleTwoStageEngine,
 )
+
+
+def wait_for_terminal_run(client: TestClient, run_id: str) -> dict[str, object]:
+    """Drive the TestClient loop until the HTTP-enqueued analysis has finished."""
+    for _ in range(100):
+        response = client.get(f"/v1/runs/{run_id}")
+        assert response.status_code == 200
+        run = response.json()["run"]
+        if run["state"] in {"completed", "failed", "cancelled"}:
+            return run
+        time.sleep(0.01)
+    raise AssertionError(f"Agent run {run_id} did not reach a terminal state")
 
 
 def test_replay_snapshot_runs_two_stage_agent_and_replays_sse(monkeypatch) -> None:
@@ -51,7 +64,9 @@ def test_replay_snapshot_runs_two_stage_agent_and_replays_sse(monkeypatch) -> No
         assert run_response.status_code == 200
         payload = run_response.json()
         assert payload["created"] is True
-        run = payload["run"]
+        initial_run = payload["run"]
+        assert initial_run["state"] == "created"
+        run = wait_for_terminal_run(client, initial_run["run_id"])
         assert run["state"] == "completed"
         assert run["signal"]["status"] == "research_only"
         assert "stop_loss_price" in run["signal"]
@@ -114,14 +129,16 @@ def test_snapshot_survives_input_cache_clear_and_incremental_run_links_parent(mo
         }
         first = client.post("/v1/workspaces/incremental-workspace/runs", json=first_request)
         assert first.status_code == 200
-        first_run = first.json()["run"]
+        first_run = wait_for_terminal_run(client, first.json()["run"]["run_id"])
         second_request = {**first_request, "idempotency_key": "agent-incremental-child-0002"}
         second = client.post(
             "/v1/workspaces/incremental-workspace/incremental-runs",
             json=second_request,
         )
         assert second.status_code == 200
-        second_run = second.json()["run"]
+        initial_second_run = second.json()["run"]
+        assert initial_second_run["parent_run_id"] == first_run["run_id"]
+        second_run = wait_for_terminal_run(client, initial_second_run["run_id"])
         assert second_run["parent_run_id"] == first_run["run_id"]
         events = client.get(f"/v1/runs/{second_run['run_id']}/events").text
         assert '"new_closed_bar_count":0' in events
@@ -215,8 +232,8 @@ def test_openai_compatible_engine_executes_real_two_stage_contract(monkeypatch, 
                 "idempotency_key": "agent-llm-two-stage-0001",
             },
         )
+        run = wait_for_terminal_run(client, response.json()["run"]["run_id"])
     assert response.status_code == 200
-    run = response.json()["run"]
     assert run["state"] == "completed"
     assert run["decision"]["trade_action"] == "ENTER_LONG"
     assert run["signal"]["decision_policy_version"] == "openai_compatible_two_stage_v1"

@@ -49,13 +49,22 @@ export type AgentDiagnosis = {
   key_levels: { support: string; resistance: string };
   confidence: number;
   quality: string;
+  evidence: AgentReasoningNode[];
+};
+
+export type AgentReasoningNode = {
+  node_id: string;
+  question: string;
+  answer: string;
+  reason: string;
+  bar_range?: string;
 };
 
 export type AgentDecision = {
   stance: string;
   trade_action: string;
   confidence: number;
-  decision_trace: Array<{ node_id: string; question: string; answer: string; reason: string }>;
+  decision_trace: AgentReasoningNode[];
 };
 
 export type AgentTradeSignal = {
@@ -175,6 +184,10 @@ export function createAgentRun(workspaceId: string, payload: {
   });
 }
 
+export function getAgentRun(runId: string): Promise<{ run: AgentRun }> {
+  return request(`/v1/runs/${encodeURIComponent(runId)}`);
+}
+
 export function getAgentCapabilities(): Promise<{
   sources: AgentSourceProfile[];
   model_providers?: AgentModelProvider[];
@@ -185,10 +198,11 @@ export function getAgentCapabilities(): Promise<{
   return request('/v1/capabilities');
 }
 
-export async function listAgentRunEvents(runId: string): Promise<AgentRunEvent[]> {
+export async function listAgentRunEvents(runId: string, afterEventId?: string): Promise<AgentRunEvent[]> {
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events`, {
+    const after = afterEventId ? `?after=${encodeURIComponent(afterEventId)}` : '';
+    response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events${after}`, {
       headers: { Accept: 'text/event-stream' },
     });
   } catch {

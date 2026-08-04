@@ -132,3 +132,83 @@
     display: none;
   }
 }
+
+/* The visible reasoning area is an audit surface: evidence, conclusions, and
+   referenced closed-bar ranges stay readable while execution events continue. */
+.research-reasoning-card {
+  margin: 12px 14px 0;
+  border: 1px solid rgba(127, 155, 202, .26);
+  border-radius: 8px;
+  background: linear-gradient(115deg, rgba(55, 83, 141, .11), transparent 48%), var(--color-bg-subtle);
+}
+
+.research-reasoning-card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+
+.research-reasoning-card > header span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #f1f5ff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.research-reasoning-card > header span svg { color: var(--color-accent-light); }
+.research-reasoning-card > header small { color: var(--color-text-secondary); font-size: 9px; text-align: right; }
+.research-reasoning-card__empty { margin: 0; padding: 12px 10px; color: var(--color-text-secondary); font-size: 10px; line-height: 1.55; }
+
+.research-reasoning-list { display: grid; gap: 7px; padding: 8px 10px; }
+.research-reasoning-list article { padding: 8px; border-left: 2px solid rgba(127, 155, 202, .7); border-radius: 0 6px 6px 0; background: rgba(0, 0, 0, .3); }
+.research-reasoning-list article > span { display: block; color: var(--color-accent-light); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; }
+.research-reasoning-list article > strong { display: block; margin: 4px 0 5px; color: white; font-size: 10px; line-height: 1.4; }
+.research-reasoning-list article > p { margin: 3px 0 0; color: var(--color-text-secondary); font-size: 10px; line-height: 1.5; }
+.research-reasoning-list article > p b { display: inline-block; min-width: 30px; margin-right: 5px; color: var(--color-text-tertiary); font-weight: 700; }
+
+.research-structured-output { border-top: 1px solid var(--color-border-muted); }
+.research-structured-output summary { padding: 8px 10px; color: var(--color-text-secondary); font-size: 10px; cursor: pointer; user-select: none; }
+.research-structured-output summary:hover { color: white; }
+.research-structured-output pre { max-height: 280px; margin: 0; overflow: auto; padding: 9px 10px; border-top: 1px solid var(--color-border-muted); background: #070707; color: #bfd0f4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+
+@media (min-width: 1101px) {
+  .research-stage-card.is-reasoning-focus .research-diagnosis-grid,
+  .research-stage-card.is-reasoning-focus .research-decision-brief,
+  .research-stage-card.is-reasoning-focus .research-tool-list {
+    display: none;
+  }
+
+  .research-stage-card .research-reasoning-card {
+    min-height: 0;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .research-stage-card .research-reasoning-list {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  .research-stage-card .research-tool-list {
+    max-height: 112px;
+    flex: 0 0 auto;
+    overflow-y: auto;
+  }
+
+  .research-stage-card.is-reasoning-focus .research-reasoning-card {
+    margin-bottom: 12px;
+  }
+}
+
+@media (max-width: 767px) {
+  .research-reasoning-card > header { align-items: flex-start; flex-direction: column; }
+  .research-reasoning-card > header small { text-align: left; }
+}
