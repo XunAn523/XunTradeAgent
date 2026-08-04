@@ -2,6 +2,34 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
+
+
+_LOCAL_ENV_KEYS = frozenset({
+    "CATALOG_BACKEND",
+    "WATCHLIST_BACKEND",
+    "DATABASE_URL",
+    "MARKET_CACHE_BACKEND",
+    "REDIS_URL",
+})
+
+
+def _load_local_environment() -> None:
+    """Load optional ignored development overrides without replacing real process env."""
+    env_file = Path(__file__).resolve().parents[2] / ".env.local"
+    try:
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key not in _LOCAL_ENV_KEYS:
+            continue
+        os.environ.setdefault(key, value.strip().strip('"').strip("'"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +47,7 @@ class MarketGatewaySettings:
 
     @classmethod
     def from_environment(cls) -> "MarketGatewaySettings":
+        _load_local_environment()
         catalog_backend = os.getenv("CATALOG_BACKEND", "seeded").casefold()
         return cls(
             cache_backend=os.getenv("MARKET_CACHE_BACKEND", "memory").casefold(),

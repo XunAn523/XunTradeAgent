@@ -17,4 +17,6 @@ async def ready(services: MarketGatewayServices = Depends(get_market_services)) 
     return {
         "status": "ready",
         "providers": [provider.provider_id for provider in services.providers.list()],
+        "catalog_backend": services.catalog_backend,
+        "watchlist_backend": services.watchlist_backend,
     }

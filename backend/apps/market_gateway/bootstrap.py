@@ -46,6 +46,8 @@ class MarketGatewayServices:
     watchlist: ManageWatchlist
     search_instruments: SearchCatalogInstruments
     providers: DataSourceFactory
+    catalog_backend: str
+    watchlist_backend: str
     _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
 
     async def close(self) -> None:
@@ -121,5 +123,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         watchlist=ManageWatchlist(watchlist_repository, catalog, providers),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,
+        catalog_backend=settings.catalog_backend,
+        watchlist_backend=settings.watchlist_backend,
         _close_callbacks=tuple(close_callbacks),
     )
