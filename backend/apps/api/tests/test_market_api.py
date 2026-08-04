@@ -69,8 +69,12 @@ def test_watchlist_group_api_categorizes_without_deleting_membership() -> None:
 
     with TestClient(app) as client:
         client.app.state.market_services.watchlist._load_quotes = no_quotes
-        created = client.post("/v1/watchlist/groups", json={"name": "成长科技"})
+        created = client.post(
+            "/v1/watchlist/groups",
+            json={"name": "成长科技", "asset_class": "EQUITY"},
+        )
         assert created.status_code == 200
+        assert created.json()["group"]["asset_class"] == "EQUITY"
         group_id = created.json()["group"]["group_id"]
 
         categorized = client.patch(

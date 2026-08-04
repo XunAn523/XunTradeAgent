@@ -114,6 +114,7 @@ export type WatchlistItem = {
 export type WatchlistGroup = {
   group_id: string;
   name: string;
+  asset_class: AssetClass | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -216,11 +217,14 @@ export function listWatchlistGroups(): Promise<{ groups: WatchlistGroup[] }> {
   return request('/v1/watchlist/groups');
 }
 
-export function createWatchlistGroup(name: string): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
+export function createWatchlistGroup(
+  name: string,
+  assetClass: AssetClass,
+): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
   return request('/v1/watchlist/groups', {}, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, asset_class: assetClass }),
   });
 }
 

@@ -8,6 +8,7 @@ from platforms.data_hub.domain.watchlist import (
     WatchlistEntry,
     WatchlistGroup,
 )
+from platforms.data_hub.domain.instrument import AssetClass
 
 
 class InMemoryWatchlistRepository:
@@ -75,13 +76,14 @@ class InMemoryWatchlistRepository:
         )
 
     async def create_group(
-        self, owner_id: str, group_id: str, name: str
+        self, owner_id: str, group_id: str, name: str, asset_class: AssetClass
     ) -> WatchlistGroup:
         now = datetime.now(timezone.utc)
         group = WatchlistGroup(
             group_id=group_id,
             owner_id=owner_id,
             name=name,
+            asset_class=asset_class,
             sort_order=max(
                 (item.sort_order for item in self._groups if item.owner_id == owner_id),
                 default=0,

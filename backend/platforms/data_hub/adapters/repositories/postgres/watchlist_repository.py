@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from platforms.data_hub.domain.watchlist import WatchlistEntry, WatchlistGroup
+from platforms.data_hub.domain.instrument import AssetClass
 
 
 class PostgresWatchlistRepository:
@@ -104,7 +105,7 @@ class PostgresWatchlistRepository:
         pool = await self._get_pool()
         records = await pool.fetch(
             """
-            select group_id, owner_id, name, sort_order, created_at, updated_at
+            select group_id, owner_id, name, asset_class, sort_order, created_at, updated_at
               from local_watchlist_groups
              where owner_id = $1
              order by sort_order, created_at, group_id
@@ -114,7 +115,7 @@ class PostgresWatchlistRepository:
         return [self._group_from_record(record) for record in records]
 
     async def create_group(
-        self, owner_id: str, group_id: str, name: str
+        self, owner_id: str, group_id: str, name: str, asset_class: AssetClass
     ) -> WatchlistGroup:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
@@ -122,20 +123,22 @@ class PostgresWatchlistRepository:
                 await connection.execute("select pg_advisory_xact_lock(hashtext($1))", owner_id)
                 record = await connection.fetchrow(
                     """
-                    insert into local_watchlist_groups (group_id, owner_id, name, sort_order)
+                    insert into local_watchlist_groups (group_id, owner_id, name, asset_class, sort_order)
                     values (
                         $1,
                         $2,
                         $3,
+                        $4,
                         (select coalesce(max(sort_order), 0) + 1
                            from local_watchlist_groups
                           where owner_id = $2)
                     )
-                    returning group_id, owner_id, name, sort_order, created_at, updated_at
+                    returning group_id, owner_id, name, asset_class, sort_order, created_at, updated_at
                     """,
                     group_id,
                     owner_id,
                     name,
+                    asset_class.value,
                 )
         return self._group_from_record(record)
 
@@ -148,7 +151,7 @@ class PostgresWatchlistRepository:
             update local_watchlist_groups
                set name = $3, updated_at = now()
              where owner_id = $1 and group_id = $2
-            returning group_id, owner_id, name, sort_order, created_at, updated_at
+            returning group_id, owner_id, name, asset_class, sort_order, created_at, updated_at
             """,
             owner_id,
             group_id,
@@ -204,6 +207,7 @@ class PostgresWatchlistRepository:
             group_id=str(record["group_id"]),
             owner_id=record["owner_id"],
             name=record["name"],
+            asset_class=AssetClass(record["asset_class"]) if record["asset_class"] is not None else None,
             sort_order=record["sort_order"],
             created_at=record["created_at"],
             updated_at=record["updated_at"],

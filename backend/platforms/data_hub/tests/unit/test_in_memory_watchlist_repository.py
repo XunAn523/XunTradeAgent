@@ -4,6 +4,7 @@ from platforms.data_hub.adapters.repositories.in_memory_watchlist_repository imp
     InMemoryWatchlistRepository,
 )
 from platforms.data_hub.domain.watchlist import LOCAL_WATCHLIST_OWNER_ID
+from platforms.data_hub.domain.instrument import AssetClass
 
 
 async def test_in_memory_watchlist_keeps_order_and_is_idempotent() -> None:
@@ -32,6 +33,7 @@ async def test_in_memory_watchlist_keeps_order_and_is_idempotent() -> None:
         LOCAL_WATCHLIST_OWNER_ID,
         "e9cfb563-1f4d-4b9a-bf67-5d10a1a9392e",
         "成长科技",
+        AssetClass.EQUITY,
     )
     assert group.sort_order == 1
     assert await repository.set_entry_group(

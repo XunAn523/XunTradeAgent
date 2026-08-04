@@ -11,7 +11,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import AshareWatchlistQuote
-from platforms.data_hub.domain.instrument import Instrument
+from platforms.data_hub.domain.instrument import AssetClass, Instrument
 from platforms.data_hub.domain.watchlist import (
     LOCAL_WATCHLIST_OWNER_ID,
     WatchlistEntry,
@@ -79,14 +79,15 @@ class ManageWatchlist:
                 item_counts[entry.group_id] += 1
         return [self._group_to_dict(group, item_counts[group.group_id]) for group in groups]
 
-    async def create_group(self, name: str) -> dict[str, object]:
+    async def create_group(self, name: str, asset_class: AssetClass) -> dict[str, object]:
         normalized_name = self._normalize_group_name(name)
         groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
-        self._ensure_name_available(groups, normalized_name)
+        self._ensure_name_available(groups, normalized_name, asset_class=asset_class)
         group = await self._repository.create_group(
             LOCAL_WATCHLIST_OWNER_ID,
             str(uuid4()),
             normalized_name,
+            asset_class,
         )
         return self._group_to_dict(group, 0)
 
@@ -97,7 +98,12 @@ class ManageWatchlist:
         existing = next((group for group in groups if group.group_id == normalized_group_id), None)
         if existing is None:
             raise WatchlistGroupNotFoundError("Watchlist group does not exist")
-        self._ensure_name_available(groups, normalized_name, excluded_group_id=normalized_group_id)
+        self._ensure_name_available(
+            groups,
+            normalized_name,
+            asset_class=existing.asset_class,
+            excluded_group_id=normalized_group_id,
+        )
         renamed = await self._repository.rename_group(
             LOCAL_WATCHLIST_OWNER_ID,
             normalized_group_id,
@@ -122,8 +128,14 @@ class ManageWatchlist:
         )
         if normalized_group_id is not None:
             groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
-            if not any(group.group_id == normalized_group_id for group in groups):
+            group = next((item for item in groups if item.group_id == normalized_group_id), None)
+            if group is None:
                 raise WatchlistGroupNotFoundError("Watchlist group does not exist")
+            instrument = await self._catalog.get(instrument_id)
+            if instrument is None:
+                raise UnknownInstrumentMappingError(f"Unknown watchlist item '{instrument_id}'")
+            if group.asset_class is not None and group.asset_class != instrument.asset_class:
+                raise WatchlistGroupNotFoundError("Watchlist group belongs to a different asset class")
         if not await self._repository.set_entry_group(
             LOCAL_WATCHLIST_OWNER_ID,
             instrument_id,
@@ -240,6 +252,7 @@ class ManageWatchlist:
         return {
             "group_id": group.group_id,
             "name": group.name,
+            "asset_class": group.asset_class.value if group.asset_class is not None else None,
             "sort_order": group.sort_order,
             "created_at": group.created_at.isoformat(),
             "updated_at": group.updated_at.isoformat(),
@@ -267,11 +280,14 @@ class ManageWatchlist:
         groups: Iterable[WatchlistGroup],
         name: str,
         *,
+        asset_class: AssetClass | None,
         excluded_group_id: str | None = None,
     ) -> None:
         normalized_key = name.casefold()
         if any(
-            group.group_id != excluded_group_id and group.name.casefold() == normalized_key
+            group.group_id != excluded_group_id
+            and group.asset_class == asset_class
+            and group.name.casefold() == normalized_key
             for group in groups
         ):
             raise WatchlistGroupNameConflictError("A watchlist group with this name already exists")
