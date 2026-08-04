@@ -25,6 +25,14 @@ def test_replay_snapshot_runs_two_stage_agent_and_replays_sse(monkeypatch) -> No
         assert snapshot["replayability"] == "REPLAYABLE"
         assert snapshot["closed_bar_count"] == 80
 
+        bars_response = client.get(f"/v1/data/snapshots/{snapshot['snapshot_id']}/bars")
+        assert bars_response.status_code == 200
+        bars_payload = bars_response.json()
+        assert bars_payload["snapshot_id"] == snapshot["snapshot_id"]
+        assert bars_payload["closed_bar_count"] == 80
+        assert len(bars_payload["bars"]) == 80
+        assert bars_payload["bars"][-1]["instrument_id"] == "EQUITY:CN.SSE:600519"
+
         request = {
             "mode": "research",
             "thread_id": "thread-agent-api",

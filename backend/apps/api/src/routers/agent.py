@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -58,6 +58,30 @@ async def create_snapshot(
         )
     )
     return {"snapshot": snapshot.to_dict()}
+
+
+@router.get("/data/snapshots/{snapshot_id}/bars")
+async def snapshot_bars(
+    snapshot_id: str,
+    services: AgentServices = Depends(get_agent_services),
+) -> dict[str, object]:
+    """Expose the exact normalized bars retained by the Agent input snapshot.
+
+    The chart must show the same closed bars that flow into the Agent decision;
+    an optional forming bar is visual context only and remains flagged as open.
+    """
+    snapshot = services.inputs.get(snapshot_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Agent analysis snapshot was not found")
+    bars = [*snapshot.closed_bars]
+    if snapshot.forming_bar is not None:
+        bars.append(snapshot.forming_bar)
+    return {
+        "snapshot_id": snapshot.snapshot_id,
+        "bars": [bar.to_dict() for bar in bars],
+        "closed_bar_count": len(snapshot.closed_bars),
+        "has_forming_context": snapshot.forming_bar is not None,
+    }
 
 
 @router.post("/workspaces/{workspace_id}/runs")

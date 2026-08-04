@@ -1,4 +1,4 @@
-import type { CanonicalTimeframe } from './marketApi';
+import type { CanonicalMarketBar, CanonicalTimeframe } from './marketApi';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
@@ -137,6 +137,15 @@ export function createAnalysisSnapshot(payload: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+export function getAnalysisSnapshotBars(snapshotId: string): Promise<{
+  snapshot_id: string;
+  bars: CanonicalMarketBar[];
+  closed_bar_count: number;
+  has_forming_context: boolean;
+}> {
+  return request(`/v1/data/snapshots/${encodeURIComponent(snapshotId)}/bars`);
 }
 
 export function createAgentRun(workspaceId: string, payload: {

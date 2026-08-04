@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bot,
+  CandlestickChart,
   Check,
   ChevronDown,
   CircleDashed,
@@ -24,9 +25,11 @@ import {
   createAgentRun,
   createAnalysisSnapshot,
   getAgentCapabilities,
+  getAnalysisSnapshotBars,
   listAgentRunEvents,
 } from '../services/agentApi';
 import {
+  type CanonicalMarketBar,
   type CanonicalTimeframe,
   type CatalogInstrument,
   listMarketProviders,
@@ -34,6 +37,7 @@ import {
   searchMarketInstruments,
 } from '../services/marketApi';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
+import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import './pages.css';
 import './research-workbench.css';
 import './research-data-actions.css';
@@ -41,6 +45,7 @@ import './research-data-actions.css';
 type StageKey = 'diagnosis' | 'decision';
 type DataSnapshotState = 'ready' | 'loading' | 'validated';
 type ToolStatus = 'completed' | 'running' | 'pending';
+type SnapshotBarsState = 'idle' | 'loading' | 'ready' | 'failed';
 
 const stageGroups: Array<{
   id: StageKey;
@@ -109,6 +114,8 @@ export default function ResearchRunPage() {
   const [objective, setObjective] = useState('');
   const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('ready');
   const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
+  const [snapshotBars, setSnapshotBars] = useState<CanonicalMarketBar[]>([]);
+  const [snapshotBarsState, setSnapshotBarsState] = useState<SnapshotBarsState>('idle');
   const [run, setRun] = useState<AgentRun | null>(null);
   const [events, setEvents] = useState<AgentRunEvent[]>([]);
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
@@ -181,6 +188,28 @@ export default function ResearchRunPage() {
       window.clearTimeout(timer);
     };
   }, [instrumentQuery, instrumentSearchProvider]);
+
+  useEffect(() => {
+    if (!snapshot) {
+      setSnapshotBars([]);
+      setSnapshotBarsState('idle');
+      return undefined;
+    }
+    let active = true;
+    setSnapshotBarsState('loading');
+    void getAnalysisSnapshotBars(snapshot.snapshot_id)
+      .then((response) => {
+        if (!active) return;
+        setSnapshotBars(response.bars);
+        setSnapshotBarsState('ready');
+      })
+      .catch(() => {
+        if (!active) return;
+        setSnapshotBars([]);
+        setSnapshotBarsState('failed');
+      });
+    return () => { active = false; };
+  }, [snapshot]);
 
   const stageStatus = (stage: StageKey): ToolStatus => {
     if (stage === 'diagnosis' && run?.diagnosis) return 'completed';
@@ -419,6 +448,25 @@ export default function ResearchRunPage() {
               </div>
             </section>
 
+            <div className="research-secondary-grid">
+              <section className="research-kline-card" aria-label="Agent 输入快照 K 线">
+                <header>
+                  <span><CandlestickChart size={15} /> 输入快照 K 线</span>
+                  <small>{snapshot ? `${displayTarget} · ${snapshot.timeframe} · ${snapshot.closed_bar_count} 根已闭合` : '等待后端快照'}</small>
+                </header>
+                {!snapshot && <p className="research-empty-state">获取并验证数据后，显示本次 Agent 使用的真实规范 K 线。</p>}
+                {snapshot && snapshotBarsState === 'loading' && <p className="research-empty-state">正在读取 Agent 输入快照中的 K 线…</p>}
+                {snapshot && snapshotBarsState === 'failed' && <p className="research-empty-state">无法读取该 Agent 快照的 K 线；请重新获取并验证数据。</p>}
+                {snapshot && snapshotBarsState === 'ready' && snapshotBars.length > 0 && <InteractiveCandlestickChart
+                  compact
+                  bars={snapshotBars}
+                  name={displayTarget}
+                  symbol={snapshot.instrument_id}
+                  timeframe={snapshot.timeframe}
+                  quoteCurrency={snapshotBars.at(-1)?.price_currency ?? 'CNY'}
+                />}
+              </section>
+
             <section className="research-activity-card">
               <header><span><Bot size={15} /> 后端事件</span><small>{events.length} 条</small></header>
               <div className="research-activity-card__messages">
@@ -430,6 +478,7 @@ export default function ResearchRunPage() {
                 {isRunning && <article className="message message--agent"><div className="message__avatar"><Bot size={15} /></div><div className="message__body message__body--loading"><span /><span /><span /> 正在等待后端研究回合完成</div></article>}
               </div>
             </section>
+            </div>
           </div>
 
           <section className="research-composer" aria-label="研究目标">

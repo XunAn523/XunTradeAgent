@@ -47,6 +47,7 @@ type Props = {
   symbol: string;
   timeframe: CanonicalTimeframe;
   quoteCurrency: string;
+  compact?: boolean;
 };
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.min(Math.max(value, minimum), maximum);
@@ -96,7 +97,7 @@ function defaultViewport(length: number): Viewport {
   return { span: Math.min(length, DEFAULT_VISIBLE_BARS), offset: 0 };
 }
 
-export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency }: Props) {
+export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false }: Props) {
   const series = useMemo(() => toPriceBars(bars), [bars]);
   const dataKey = `${series.length}:${series[0]?.time ?? ''}:${series.at(-1)?.time ?? ''}:${timeframe}`;
   const [viewport, setViewport] = useState<Viewport>(() => defaultViewport(series.length));
@@ -272,7 +273,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     return <line key={annotation.id} x1={xForIndex(annotation.start.index)} y1={yForPrice(annotation.start.price)} x2={xForIndex(annotation.end.index)} y2={yForPrice(annotation.end.price)} className="interactive-candle-chart__trendline" />;
   };
 
-  return <div className="interactive-candle-chart">
+  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}`}>
     <div className="interactive-candle-chart__toolbar" aria-label="K 线图交互工具">
       <div className="interactive-candle-chart__tools">
         <button type="button" className={tool === 'pan' ? 'is-active' : ''} onClick={() => setTool('pan')} aria-pressed={tool === 'pan'} title="拖拽移动 K 线"><Hand size={14} /> 移动</button>
