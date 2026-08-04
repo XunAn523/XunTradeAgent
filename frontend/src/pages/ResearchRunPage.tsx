@@ -7,7 +7,6 @@ import {
   ChevronDown,
   CircleDashed,
   Database,
-  FileSearch2,
   Gauge,
   Play,
   RefreshCw,
@@ -45,6 +44,7 @@ import './research-workbench.css';
 import './research-data-actions.css';
 
 type StageKey = 'diagnosis' | 'decision';
+type LiveTurnTab = 'progress' | 'output' | 'evidence';
 type DataSnapshotState = 'ready' | 'loading' | 'validated';
 type ToolStatus = 'completed' | 'running' | 'pending';
 type SnapshotBarsState = 'idle' | 'loading' | 'ready' | 'failed';
@@ -87,19 +87,17 @@ function eventText(event: AgentRunEvent): string {
   const payload = event.payload;
   if (event.type === 'plan_updated' && typeof payload.objective === 'string') return `研究目标已归档：${payload.objective}`;
   if (event.type === 'analysis_message' && typeof payload.content === 'string') return payload.content;
+  if (event.type === 'model_stream') return '模型正在返回可见的结构化分析结果。';
   if (event.type === 'phase_changed' && typeof payload.state === 'string') return `后端阶段状态：${payload.state}`;
   if ((event.type === 'tool_started' || event.type === 'tool_completed') && typeof payload.tool === 'string') return `${payload.tool} ${event.type === 'tool_started' ? '开始执行' : '已完成'}`;
   if (event.type === 'decision_updated' && typeof payload.stage === 'string') return `${payload.stage} 决策结果已写入后端审计记录。`;
   if (event.type === 'artifact_created') return 'TradeSignal 产物已由后端创建。';
   if (event.type === 'run_completed') return '研究回合已完成。';
-  if (event.type === 'run_failed') return typeof payload.message === 'string' ? payload.message : '研究回合失败。';
+  if (event.type === 'run_failed') {
+    const detail = typeof payload.detail === 'string' ? `（${payload.detail}）` : '';
+    return typeof payload.message === 'string' ? `${payload.message}${detail}` : '研究回合失败。';
+  }
   return event.type;
-}
-
-function streamRole(event: AgentRunEvent): 'user' | 'agent' | 'tool' {
-  if (event.type === 'plan_updated' && typeof event.payload.objective === 'string') return 'user';
-  if (event.type === 'analysis_message') return 'agent';
-  return 'tool';
 }
 
 function streamLabel(event: AgentRunEvent): string {
@@ -109,6 +107,22 @@ function streamLabel(event: AgentRunEvent): string {
     return stage === 'stage1' ? 'Agent · 阶段一' : stage === 'stage2' ? 'Agent · 阶段二' : 'Agent';
   }
   return event.type;
+}
+
+function eventStage(event: AgentRunEvent): StageKey | null {
+  const stage = event.payload.stage;
+  if (stage === 'stage1') return 'diagnosis';
+  if (stage === 'stage2') return 'decision';
+  if (event.type === 'tool_started' || event.type === 'tool_completed') {
+    const tool = event.payload.tool;
+    if (typeof tool === 'string' && tool.endsWith('.stage1')) return 'diagnosis';
+    if (typeof tool === 'string' && tool.endsWith('.stage2')) return 'decision';
+  }
+  if (event.type === 'phase_changed') {
+    if (['queued', 'loading_snapshot', 'diagnosing'].includes(String(event.payload.state ?? ''))) return 'diagnosis';
+    if (event.payload.state === 'deciding') return 'decision';
+  }
+  return null;
 }
 
 function toolDescription(capability: AgentCapability): string {
@@ -133,7 +147,7 @@ export default function ResearchRunPage() {
   const [loadingInstrumentSuggestions, setLoadingInstrumentSuggestions] = useState(false);
   const [timeframe, setTimeframe] = useState<CanonicalTimeframe>('1d');
   const [klineCount, setKlineCount] = useState('300');
-  const [objective, setObjective] = useState('');
+  const [objective, setObjective] = useState('评估当前趋势、风险位与可观察的开仓条件。');
   const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('ready');
   const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
   const [snapshotBars, setSnapshotBars] = useState<CanonicalMarketBar[]>([]);
@@ -141,6 +155,7 @@ export default function ResearchRunPage() {
   const [run, setRun] = useState<AgentRun | null>(null);
   const [events, setEvents] = useState<AgentRunEvent[]>([]);
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
+  const [liveTurnTab, setLiveTurnTab] = useState<LiveTurnTab>('progress');
   const [apiError, setApiError] = useState<string | null>(null);
   const runPollVersion = useRef(0);
 
@@ -198,6 +213,13 @@ export default function ResearchRunPage() {
   const isRunning = runningStage !== null;
   const displayTarget = displayInstrument(snapshot?.instrument_id ?? instrumentId);
   const canStart = Boolean(snapshot && objective.trim().length >= 3 && !isRunning);
+  const runReadiness = !snapshot
+    ? '下一步：获取并验证数据快照'
+    : objective.trim().length < 3
+      ? '下一步：填写研究目标'
+      : isRunning
+        ? '后端正在分析'
+        : '已就绪，可开始分析';
 
   useEffect(() => {
     const keyword = instrumentQuery.trim();
@@ -348,6 +370,7 @@ export default function ResearchRunPage() {
       });
       setRun(response.run);
       setEvents([]);
+      setLiveTurnTab('progress');
       void watchRun(response.run);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : 'Agent 分析请求失败。');
@@ -422,6 +445,19 @@ export default function ResearchRunPage() {
     ? run?.diagnosis?.evidence ?? []
     : run?.decision?.decision_trace ?? [];
   const activeStageOutput = selectedGroup.id === 'diagnosis' ? run?.diagnosis : run?.decision;
+  const activeModelOutput = useMemo(() => {
+    const stage = selectedGroup.id === 'diagnosis' ? 'stage1' : 'stage2';
+    const streamed = events
+      .filter((event) => event.type === 'model_stream' && event.payload.stage === stage)
+      .map((event) => typeof event.payload.content === 'string' ? event.payload.content : '')
+      .join('');
+    if (streamed) return streamed;
+    return activeStageOutput ? JSON.stringify(activeStageOutput, null, 2) : '';
+  }, [activeStageOutput, events, selectedGroup.id]);
+  const activeStageEvents = useMemo(() => events.filter((event) => {
+    const stage = eventStage(event);
+    return stage === selectedGroup.id || (selectedGroup.id === 'diagnosis' && event.type === 'plan_updated');
+  }), [events, selectedGroup.id]);
 
   return (
     <section className="research-page">
@@ -506,6 +542,7 @@ export default function ResearchRunPage() {
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
             {isRunning ? '分析中' : '开始分析'}
           </button>
+          <span className={`research-run-gate${canStart ? ' is-ready' : ''}`}>{runReadiness}</span>
         </div>
       </header>
 
@@ -623,18 +660,37 @@ export default function ResearchRunPage() {
                 />}
               </section>
 
-            <section className="research-activity-card research-activity-card--stream">
-              <header><span><Bot size={15} /> 流式对话</span><small>{isRunning ? 'LIVE' : 'ARCHIVED'} · {events.length} 条</small></header>
-              <div className="research-activity-card__messages" aria-live="polite">
-                {events.length === 0 && <p className="research-empty-state">创建回合后，数据、模型阶段、校验和决策会按真实后端事件流写入此处。</p>}
-                {events.slice(-40).map((event) => {
-                  const role = streamRole(event);
-                  return <article className={`message message--stream message--stream-${role}`} key={event.event_id}>
-                    <div className="message__avatar">{role === 'user' ? <Sparkles size={14} /> : role === 'agent' ? <Bot size={15} /> : <FileSearch2 size={14} />}</div>
-                    <div className="message__body message__body--tool"><span className="message__tool-label">{streamLabel(event)}</span><p>{eventText(event)}</p></div>
-                  </article>;
-                })}
-                {isRunning && <article className="message message--stream message--stream-agent"><div className="message__avatar"><Bot size={15} /></div><div className="message__body message__body--loading"><span /><span /><span /> 正在接收后端实时事件…</div></article>}
+            <section className="research-live-turn-card" aria-label="Agent 实时分析回合">
+              <header className="research-live-turn-card__header">
+                <span><Bot size={15} /> Agent 实时分析回合</span>
+                <small>{isRunning ? 'LIVE' : run ? run.state.toUpperCase() : 'WAITING'} · {selectedGroup.phase}</small>
+              </header>
+              <nav className="research-live-turn-tabs" aria-label="分析回合视图">
+                <button type="button" className={liveTurnTab === 'progress' ? 'is-active' : ''} onClick={() => setLiveTurnTab('progress')}>运行过程</button>
+                <button type="button" className={liveTurnTab === 'output' ? 'is-active' : ''} onClick={() => setLiveTurnTab('output')}>模型输出</button>
+                <button type="button" className={liveTurnTab === 'evidence' ? 'is-active' : ''} onClick={() => setLiveTurnTab('evidence')}>可审计依据</button>
+              </nav>
+              <div className="research-live-turn-card__body">
+                {liveTurnTab === 'progress' && <ol className="research-live-log" aria-live="polite">
+                  {activeStageEvents.length === 0 && <li className="research-live-log__empty">创建回合后，这里会按后端真实事件显示快照、工具、模型阶段与校验状态。</li>}
+                  {activeStageEvents.slice(-18).map((event) => <li key={event.event_id} className={`research-live-log__item research-live-log__item--${event.type}`}>
+                    <time>{new Date(event.timestamp).toLocaleTimeString('zh-CN', { hour12: false })}</time>
+                    <div><span>{streamLabel(event)}</span><p>{eventText(event)}</p></div>
+                  </li>)}
+                  {isRunning && <li className="research-live-log__item research-live-log__item--waiting"><time>LIVE</time><div><span>后端事件流</span><p>正在接收模型与工具的实时状态…</p></div></li>}
+                </ol>}
+                {liveTurnTab === 'output' && <div className="research-live-output">
+                  <header><span>{selectedGroup.phase} · {selectedGroup.title}</span><small>{activeModelOutput ? (isRunning ? 'STREAMING' : 'FINAL') : 'WAITING'}</small></header>
+                  {activeModelOutput
+                    ? <pre aria-live="polite">{activeModelOutput}</pre>
+                    : <p>模型将以 SSE 连续返回本阶段的可见结构化输出；完成后会由后端做语义校验。</p>}
+                </div>}
+                {liveTurnTab === 'evidence' && <div className="research-live-evidence">
+                  <header><span>已验证依据</span><small>不展示模型隐藏推理</small></header>
+                  {activeReasoningNodes.length === 0
+                    ? <p>阶段完成后，将显示经后端校验的结论、K 线引用范围和依据。</p>
+                    : <ol>{activeReasoningNodes.map((node, index) => <li key={`${node.node_id}-${index}`}><span>{node.node_id}{node.bar_range ? ` · ${node.bar_range}` : ''}</span><strong>{node.question}</strong><p>{node.answer}</p><small>{node.reason}</small></li>)}</ol>}
+                </div>}
               </div>
             </section>
             </div>

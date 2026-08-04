@@ -9,7 +9,8 @@ desktop GUI, a raw provider payload, or a broker SDK.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal, Protocol
 
 from platforms.agent_trading_hub.domain.models import AnalysisSnapshot
 
@@ -46,6 +47,22 @@ class EngineStageResult:
     audit: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class EngineStreamDelta:
+    """A display-safe, provider-emitted stage-output fragment.
+
+    ``content`` is the model's visible response stream (normally the required
+    structured JSON).  Hidden model scratchpad / chain-of-thought is never
+    represented by this contract or forwarded to clients.
+    """
+
+    channel: Literal["content"]
+    text: str
+
+
+EngineProgressCallback = Callable[[EngineStreamDelta], Awaitable[None]]
+
+
 class TwoStageAnalysisEngine(Protocol):
     """PA-compatible two-stage engine boundary used by ``RunAnalysis``."""
 
@@ -56,6 +73,7 @@ class TwoStageAnalysisEngine(Protocol):
         snapshot: AnalysisSnapshot,
         objective: str,
         context: IncrementalAnalysisContext,
+        on_progress: EngineProgressCallback | None = None,
     ) -> EngineStageResult: ...
 
     async def decide(
@@ -64,6 +82,7 @@ class TwoStageAnalysisEngine(Protocol):
         objective: str,
         diagnosis: dict[str, Any],
         context: IncrementalAnalysisContext,
+        on_progress: EngineProgressCallback | None = None,
     ) -> EngineStageResult: ...
 
 

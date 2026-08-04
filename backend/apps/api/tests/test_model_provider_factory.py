@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -11,6 +12,7 @@ from platforms.agent_trading_hub.adapters.llm.provider_factory import (
     ModelProviderEngineFactory,
     provider_definitions_from_environment,
 )
+from platforms.agent_trading_hub.ports.analysis_engine import EngineStreamDelta
 from platforms.shared.kernel.errors import AgentModelProviderNotConfiguredError
 
 
@@ -53,6 +55,12 @@ def test_provider_factory_supports_multiple_credential_references(monkeypatch) -
     pa_engine = factory.resolve("pa_deepseek_flash")
     assert isinstance(pa_engine, OpenAICompatibleTwoStageEngine)
     assert pa_engine._use_json_object is False
+    assert pa_engine._request_profile == "workbuddy_agent"
+    assert pa_engine._api_model == "deepseek-v4-flash"
+    workbuddy_payload = pa_engine._payload([{"role": "user", "content": "{}"}], stream=True)
+    assert workbuddy_payload["stream"] is True
+    assert workbuddy_payload["tool_choice"] == "none"
+    assert workbuddy_payload["model"] == "deepseek-v4-flash"
     with pytest.raises(AgentModelProviderNotConfiguredError):
         factory.resolve("local_openai")
 
@@ -77,3 +85,29 @@ def test_provider_factory_rejects_inline_secrets() -> None:
             default_max_retries=2,
             default_json_mode="auto",
         )
+
+
+def test_openai_engine_forwards_visible_sse_content_without_reasoning() -> None:
+    engine = OpenAICompatibleTwoStageEngine(
+        base_url="https://llm.example.test/v1",
+        api_key="test-only",
+        model="test-model",
+    )
+
+    def fake_stream(payload: dict[str, object], emit) -> tuple[dict[str, object], str]:
+        assert payload["stream"] is True
+        emit(EngineStreamDelta(channel="content", text='{"stage":'))
+        emit(EngineStreamDelta(channel="content", text='"stage1"}'))
+        return {"choices": []}, '{"stage":"stage1"}'
+
+    engine._post_stream = fake_stream  # type: ignore[method-assign]
+    received: list[str] = []
+
+    async def receive(delta: EngineStreamDelta) -> None:
+        received.append(delta.text)
+
+    _response, text = asyncio.run(
+        engine._complete([{"role": "user", "content": "{}"}], on_progress=receive)
+    )
+    assert text == '{"stage":"stage1"}'
+    assert received == ['{"stage":', '"stage1"}']

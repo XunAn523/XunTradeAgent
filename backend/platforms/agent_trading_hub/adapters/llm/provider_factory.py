@@ -36,6 +36,7 @@ class ModelProviderDefinition:
     model: str
     api_key_env: str
     json_mode: str = "auto"
+    request_profile: str = "auto"
     timeout_seconds: int = 45
     max_retries: int = 2
 
@@ -61,6 +62,12 @@ class ModelProviderDefinition:
             raise ValueError(f"Model provider '{provider_id}' requires a valid uppercase api_key_env")
         if "api_key" in payload:
             raise ValueError("AGENT_LLM_PROVIDERS_JSON must use api_key_env, never api_key")
+        request_profile = str(payload.get("request_profile", "auto")).casefold().strip()
+        if request_profile not in {"auto", "standard", "workbuddy_agent"}:
+            raise ValueError(
+                f"Model provider '{provider_id}' request_profile must be "
+                "'auto', 'standard', or 'workbuddy_agent'"
+            )
         return cls(
             provider_id=provider_id,
             adapter=adapter,
@@ -68,6 +75,7 @@ class ModelProviderDefinition:
             model=model,
             api_key_env=api_key_env,
             json_mode=str(payload.get("json_mode", default_json_mode)).casefold().strip(),
+            request_profile=request_profile,
             timeout_seconds=max(5, int(payload.get("timeout_seconds", default_timeout_seconds))),
             max_retries=max(0, int(payload.get("max_retries", default_max_retries))),
         )
@@ -79,6 +87,7 @@ class ModelProviderDefinition:
             "base_url": self.base_url,
             "model": self.model,
             "json_mode": self.json_mode,
+            "request_profile": self.request_profile,
             "credential_configured": bool(_credential_from_environment(self.api_key_env)),
         }
 
@@ -144,6 +153,7 @@ class ModelProviderEngineFactory:
             timeout_seconds=definition.timeout_seconds,
             max_retries=definition.max_retries,
             json_mode=definition.json_mode,
+            request_profile=definition.request_profile,
         )
 
 

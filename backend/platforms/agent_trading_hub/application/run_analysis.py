@@ -17,6 +17,7 @@ from platforms.agent_trading_hub.application.strategy_routing import StrategyRou
 from platforms.agent_trading_hub.ports.audit_store import AgentAuditStore, NullAgentAuditStore
 from platforms.agent_trading_hub.domain.models import AnalysisRun, AnalysisSnapshot, RunEvent, RunMode, RunState
 from platforms.agent_trading_hub.ports.analysis_engine import (
+    EngineStreamDelta,
     IncrementalAnalysisContext,
     NamedAnalysisEngineResolver,
     TwoStageAnalysisEngine,
@@ -32,6 +33,45 @@ from platforms.shared.kernel.errors import (
     DataHubError,
 )
 from platforms.shared.kernel.ids import new_uuid7
+
+
+class _StageStreamPublisher:
+    """Coalesce provider fragments into durable, UI-ready live events."""
+
+    def __init__(self, service: "RunAnalysis", run: AnalysisRun, stage: str) -> None:
+        self._service = service
+        self._run = run
+        self._stage = stage
+        self._parts: list[str] = []
+        self._size = 0
+        self._sequence = 0
+
+    async def __call__(self, delta: EngineStreamDelta) -> None:
+        self._parts.append(delta.text)
+        self._size += len(delta.text)
+        # Persist meaningful packets rather than one DB row per token.  A
+        # newline normally closes a JSON field; a size bound keeps slow streams
+        # visibly alive even when the provider emits long fragments.
+        if self._size >= 96 or "\n" in delta.text:
+            await self.flush()
+
+    async def flush(self) -> None:
+        if not self._parts:
+            return
+        self._sequence += 1
+        content = "".join(self._parts)
+        self._parts.clear()
+        self._size = 0
+        await self._service._emit(
+            self._run,
+            "model_stream",
+            {
+                "stage": self._stage,
+                "channel": "structured_output",
+                "sequence": self._sequence,
+                "content": content,
+            },
+        )
 
 
 class RunAnalysis:
@@ -275,7 +315,14 @@ class RunAnalysis:
                 },
             )
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage1"})
-            stage1 = await engine.diagnose(snapshot, run.objective, incremental)
+            stage1_stream = _StageStreamPublisher(self, run, "stage1")
+            stage1 = await engine.diagnose(
+                snapshot,
+                run.objective,
+                incremental,
+                on_progress=stage1_stream,
+            )
+            await stage1_stream.flush()
             diagnosis_validation = validate_diagnosis(snapshot, stage1.payload)
             run.diagnosis = stage1.payload
             run.updated_at = datetime.now(timezone.utc)
@@ -317,7 +364,15 @@ class RunAnalysis:
                 },
             )
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage2"})
-            stage2 = await engine.decide(snapshot, run.objective, run.diagnosis, incremental)
+            stage2_stream = _StageStreamPublisher(self, run, "stage2")
+            stage2 = await engine.decide(
+                snapshot,
+                run.objective,
+                run.diagnosis,
+                incremental,
+                on_progress=stage2_stream,
+            )
+            await stage2_stream.flush()
             decision_validation = validate_decision(snapshot, run.diagnosis, stage2.payload)
             run.decision = {
                 **stage2.payload,
@@ -570,5 +625,9 @@ class RunAnalysis:
     @staticmethod
     def _error_payload(error: Exception) -> dict[str, str]:
         if isinstance(error, DataHubError):
-            return {"code": error.code, "message": str(error)}
+            payload = {"code": error.code, "message": str(error)}
+            detail = error.details.get("last_error")
+            if isinstance(detail, str) and detail:
+                payload["detail"] = detail
+            return payload
         return {"code": "INTERNAL_ERROR", "message": "Agent analysis did not complete"}

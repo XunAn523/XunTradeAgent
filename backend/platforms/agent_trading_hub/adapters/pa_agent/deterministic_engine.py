@@ -5,6 +5,7 @@ from __future__ import annotations
 from platforms.agent_trading_hub.adapters.pa_agent.price_action_adapter import PAAgentPriceActionAdapter
 from platforms.agent_trading_hub.domain.models import AnalysisSnapshot
 from platforms.agent_trading_hub.ports.analysis_engine import (
+    EngineProgressCallback,
     EngineStageResult,
     IncrementalAnalysisContext,
 )
@@ -28,7 +29,9 @@ class DeterministicPAEngine:
         snapshot: AnalysisSnapshot,
         objective: str,
         context: IncrementalAnalysisContext,
+        on_progress: EngineProgressCallback | None = None,
     ) -> EngineStageResult:
+        del on_progress
         outcome = self._adapter.evaluate(snapshot, objective)
         return EngineStageResult(
             payload=outcome.diagnosis,
@@ -46,7 +49,9 @@ class DeterministicPAEngine:
         objective: str,
         diagnosis: dict[str, object],
         context: IncrementalAnalysisContext,
+        on_progress: EngineProgressCallback | None = None,
     ) -> EngineStageResult:
+        del on_progress
         outcome = self._adapter.evaluate(snapshot, objective)
         return EngineStageResult(
             payload={**outcome.decision, "engine_id": self.engine_id},
