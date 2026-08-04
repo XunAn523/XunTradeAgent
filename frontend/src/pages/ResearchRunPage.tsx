@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   type AgentCapability,
+  type AgentModelProvider,
   type AgentRun,
   type AgentRunEvent,
   type AgentSourceProfile,
@@ -102,6 +103,8 @@ export default function ResearchRunPage() {
   const [openTool, setOpenTool] = useState<string | null>(null);
   const [sourceProfiles, setSourceProfiles] = useState<AgentSourceProfile[]>([]);
   const [capabilities, setCapabilities] = useState<AgentCapability[]>([]);
+  const [modelProviders, setModelProviders] = useState<AgentModelProvider[]>([]);
+  const [selectedModelProviderId, setSelectedModelProviderId] = useState('');
   const [marketProviders, setMarketProviders] = useState<MarketProvider[]>([]);
   const [source, setSource] = useState('');
   const [instrumentId, setInstrumentId] = useState('EQUITY:CN.SSE:600519');
@@ -128,6 +131,15 @@ export default function ResearchRunPage() {
         if (!active) return;
         setSourceProfiles(response.sources);
         setCapabilities([...response.skills, ...response.mcp]);
+        const configuredModels = (response.model_providers ?? []).filter((provider) => provider.credential_configured);
+        setModelProviders(configuredModels);
+        setSelectedModelProviderId((current) => (
+          configuredModels.some((provider) => provider.provider_id === current)
+            ? current
+            : response.active_model_provider_id && configuredModels.some((provider) => provider.provider_id === response.active_model_provider_id)
+              ? response.active_model_provider_id
+              : configuredModels[0]?.provider_id ?? ''
+        ));
         setSource((current) => current || response.sources[0]?.provider_id || '');
       })
       .catch((error) => {
@@ -150,6 +162,7 @@ export default function ResearchRunPage() {
   }, []);
 
   const sourceProfile = sourceProfiles.find((profile) => profile.provider_id === source) ?? null;
+  const selectedModelProvider = modelProviders.find((provider) => provider.provider_id === selectedModelProviderId) ?? null;
   const instrumentSearchProvider = marketProviders.find((provider) => (
     provider.provider_id === source
     && provider.status === 'ENABLED'
@@ -303,6 +316,7 @@ export default function ResearchRunPage() {
         snapshot_hash: snapshot.snapshot_hash,
         objective: objective.trim(),
         parent_run_id: run?.run_id ?? null,
+        model_provider_id: selectedModelProviderId || undefined,
         idempotency_key: crypto.randomUUID(),
       });
       setRun(response.run);
@@ -332,6 +346,27 @@ export default function ResearchRunPage() {
               {sourceProfiles.map((profile) => <option key={profile.provider_id} value={profile.provider_id}>{profile.provider_id} · {profile.source_profile}</option>)}
             </select>
           </label>
+          <label className="research-model-select" title="模型列表来自后端已配置凭据的 Provider；切换仅影响下一次分析。">
+            <Sparkles size={14} />
+            <span>模型</span>
+            <select
+              value={selectedModelProviderId}
+              onChange={(event) => setSelectedModelProviderId(event.target.value)}
+              aria-label="Agent 分析模型"
+              disabled={isRunning || modelProviders.length === 0}
+            >
+              {modelProviders.length === 0 && <option value="">未发现已配置模型</option>}
+              {modelProviders.map((provider) => (
+                <option key={provider.provider_id} value={provider.provider_id}>
+                  {provider.model ? `${provider.provider_id} · ${provider.model}` : provider.provider_id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className={`research-model-status${selectedModelProvider?.provider_id === 'deterministic' ? ' is-local' : ''}`} title={selectedModelProvider?.base_url ?? '后端模型状态'}>
+            <i />
+            {run?.model_provider_id ? `本次：${run.model_provider_id}` : selectedModelProvider ? `当前：${selectedModelProvider.provider_id}` : '模型目录加载中'}
+          </span>
           <div className="research-instrument-picker">
             <label className="research-instrument-input" title="搜索并选择可由当前数据源检索的股票标的">
               <Search size={14} />

@@ -77,6 +77,7 @@ export type AgentRun = {
   mode: 'research' | 'paper';
   state: string;
   parent_run_id: string | null;
+  model_provider_id: string;
   snapshot: AnalysisSnapshot;
   diagnosis: AgentDiagnosis | null;
   decision: AgentDecision | null;
@@ -101,6 +102,15 @@ export type AgentCapability = {
   output?: string;
   creates_order: boolean;
   status?: 'reserved';
+};
+
+export type AgentModelProvider = {
+  provider_id: string;
+  adapter: string;
+  base_url?: string;
+  model?: string;
+  json_mode?: 'auto' | 'json_object' | 'prompt_only';
+  credential_configured: boolean;
 };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -155,6 +165,7 @@ export function createAgentRun(workspaceId: string, payload: {
   snapshot_hash: string;
   objective: string;
   parent_run_id?: string | null;
+  model_provider_id?: string;
   idempotency_key: string;
 }): Promise<{ created: boolean; run: AgentRun }> {
   return request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/runs`, {
@@ -166,6 +177,8 @@ export function createAgentRun(workspaceId: string, payload: {
 
 export function getAgentCapabilities(): Promise<{
   sources: AgentSourceProfile[];
+  model_providers?: AgentModelProvider[];
+  active_model_provider_id?: string;
   skills: AgentCapability[];
   mcp: AgentCapability[];
 }> {
