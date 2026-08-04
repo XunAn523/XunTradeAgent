@@ -71,15 +71,48 @@
   }
 
   .research-kline-card .interactive-candle-chart--compact .interactive-candle-chart__surface {
-    max-width: none;
+    width: min(100%, 448px);
+    max-width: 448px;
     min-height: 0;
     display: grid;
     flex: 1;
+    margin: 0 auto;
     place-items: center;
   }
 
   .research-kline-card .interactive-candle-chart--compact .interactive-candle-chart__svg {
-    width: min(100%, 410px);
-    max-width: 410px;
+    width: 100%;
+    max-width: none;
+  }
+
+  .research-stage-rail {
+    display: flex;
+    grid-template-columns: none;
+    gap: 6px;
+    padding: 0 22px 8px;
+  }
+
+  .research-stage-tab {
+    min-height: 34px;
+    flex: 1;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .research-stage-tab__number {
+    width: 17px;
+    height: 17px;
+    font-size: 8px;
+  }
+
+  .research-stage-tab small,
+  .research-stage-tab em {
+    display: none;
+  }
+
+  .research-stage-tab strong {
+    margin: 0;
+    font-size: 10px;
   }
 }
