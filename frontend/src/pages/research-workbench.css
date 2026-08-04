@@ -212,3 +212,23 @@
   .research-reasoning-card > header { align-items: flex-start; flex-direction: column; }
   .research-reasoning-card > header small { text-align: left; }
 }
+
+/* PA-style conversational treatment backed only by server-sent audit events. */
+.research-activity-card--stream > header small { color: var(--color-profit); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; }
+.research-activity-card--stream .message--stream { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; animation: research-stream-in .18s ease-out both; }
+.research-activity-card--stream .message--stream .message__avatar { width: 23px; height: 23px; display: grid; flex: none; place-items: center; border: 1px solid var(--color-border-muted); border-radius: 7px; background: #0a0a0a; color: var(--color-accent-light); }
+.research-activity-card--stream .message--stream .message__body { min-width: 0; width: auto; flex: 1; padding: 7px 8px; border: 1px solid var(--color-border-muted); border-radius: 2px 7px 7px 7px; background: #090909; }
+.research-activity-card--stream .message--stream .message__body p { margin: 4px 0 0; color: #cfd7e7; font-size: 10px; line-height: 1.55; white-space: pre-wrap; }
+.research-activity-card--stream .message--stream .message__tool-label { color: var(--color-text-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; }
+.research-activity-card--stream .message--stream-user { flex-direction: row-reverse; }
+.research-activity-card--stream .message--stream-user .message__avatar { color: #e5c07b; }
+.research-activity-card--stream .message--stream-user .message__body { border-color: rgba(229, 192, 123, .28); border-radius: 7px 2px 7px 7px; background: rgba(112, 83, 29, .11); }
+.research-activity-card--stream .message--stream-agent .message__avatar { border-color: rgba(127, 155, 202, .42); background: var(--color-accent-soft); }
+.research-activity-card--stream .message--stream-agent .message__body { border-color: rgba(127, 155, 202, .32); background: linear-gradient(105deg, rgba(68, 98, 158, .12), transparent 75%), #090909; }
+.research-activity-card--stream .message--stream-tool .message__avatar { color: var(--color-profit); }
+.research-activity-card--stream .message--stream-tool .message__body { opacity: .86; }
+
+@keyframes research-stream-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}

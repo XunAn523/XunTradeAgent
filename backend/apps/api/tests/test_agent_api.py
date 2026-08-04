@@ -80,6 +80,8 @@ def test_replay_snapshot_runs_two_stage_agent_and_replays_sse(monkeypatch) -> No
         event_response = client.get(f"/v1/runs/{run['run_id']}/events")
         assert event_response.status_code == 200
         assert "event: decision_updated" in event_response.text
+        assert "event: analysis_message" in event_response.text
+        assert "阶段一已提交给" in event_response.text
         assert "event: run_completed" in event_response.text
 
 

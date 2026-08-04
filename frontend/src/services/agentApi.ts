@@ -113,6 +113,12 @@ export type AgentCapability = {
   status?: 'reserved';
 };
 
+export type AgentEventStreamOptions = {
+  afterEventId?: string;
+  signal?: AbortSignal;
+  onEvent: (event: AgentRunEvent) => void;
+};
+
 export type AgentModelProvider = {
   provider_id: string;
   adapter: string;
@@ -217,4 +223,47 @@ export async function listAgentRunEvents(runId: string, afterEventId?: string): 
     .map((block) => block.split(/\r?\n/).find((line) => line.startsWith('data: '))?.slice(6))
     .filter((data): data is string => Boolean(data))
     .map((data) => JSON.parse(data) as AgentRunEvent);
+}
+
+/** Read the live SSE response incrementally instead of waiting for a replay. */
+export async function streamAgentRunEvents(runId: string, options: AgentEventStreamOptions): Promise<void> {
+  let response: Response;
+  try {
+    const after = options.afterEventId ? `?after=${encodeURIComponent(options.afterEventId)}` : '';
+    response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events${after}`, {
+      headers: { Accept: 'text/event-stream' },
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (options.signal?.aborted) return;
+    throw new AgentApiError(error instanceof Error ? error.message : '无法连接 Agent 事件流。', 0);
+  }
+  if (!response.ok) {
+    throw new AgentApiError(`Agent 事件流请求失败（HTTP ${response.status}）`, response.status);
+  }
+  if (!response.body) return;
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = block.split('\n').find((line) => line.startsWith('data: '))?.slice(6);
+        if (data) options.onEvent(JSON.parse(data) as AgentRunEvent);
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+  } catch (error) {
+    if (options.signal?.aborted) return;
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
 }

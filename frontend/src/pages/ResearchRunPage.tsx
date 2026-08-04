@@ -28,7 +28,7 @@ import {
   getAgentRun,
   getAgentCapabilities,
   getAnalysisSnapshotBars,
-  listAgentRunEvents,
+  streamAgentRunEvents,
 } from '../services/agentApi';
 import {
   type CanonicalMarketBar,
@@ -86,12 +86,28 @@ function displayInstrument(instrumentId: string): string {
 function eventText(event: AgentRunEvent): string {
   const payload = event.payload;
   if (event.type === 'plan_updated' && typeof payload.objective === 'string') return `研究目标已归档：${payload.objective}`;
+  if (event.type === 'analysis_message' && typeof payload.content === 'string') return payload.content;
   if (event.type === 'phase_changed' && typeof payload.state === 'string') return `后端阶段状态：${payload.state}`;
   if ((event.type === 'tool_started' || event.type === 'tool_completed') && typeof payload.tool === 'string') return `${payload.tool} ${event.type === 'tool_started' ? '开始执行' : '已完成'}`;
   if (event.type === 'decision_updated' && typeof payload.stage === 'string') return `${payload.stage} 决策结果已写入后端审计记录。`;
   if (event.type === 'artifact_created') return 'TradeSignal 产物已由后端创建。';
   if (event.type === 'run_completed') return '研究回合已完成。';
   if (event.type === 'run_failed') return typeof payload.message === 'string' ? payload.message : '研究回合失败。';
+  return event.type;
+}
+
+function streamRole(event: AgentRunEvent): 'user' | 'agent' | 'tool' {
+  if (event.type === 'plan_updated' && typeof event.payload.objective === 'string') return 'user';
+  if (event.type === 'analysis_message') return 'agent';
+  return 'tool';
+}
+
+function streamLabel(event: AgentRunEvent): string {
+  if (event.type === 'plan_updated' && typeof event.payload.objective === 'string') return '研究目标';
+  if (event.type === 'analysis_message') {
+    const stage = typeof event.payload.stage === 'string' ? event.payload.stage : 'agent';
+    return stage === 'stage1' ? 'Agent · 阶段一' : stage === 'stage2' ? 'Agent · 阶段二' : 'Agent';
+  }
   return event.type;
 }
 
@@ -340,34 +356,48 @@ export default function ResearchRunPage() {
 
   const watchRun = async (initialRun: AgentRun) => {
     const version = ++runPollVersion.current;
-    let afterEventId: string | undefined;
     let latestRun = initialRun;
+    const streamAbort = new AbortController();
+    const streamState: { failure: Error | null } = { failure: null };
+    const streamTask = streamAgentRunEvents(initialRun.run_id, {
+      signal: streamAbort.signal,
+      onEvent: (event) => {
+        if (version !== runPollVersion.current) return;
+        setEvents((current) => current.some((item) => item.event_id === event.event_id) ? current : [...current, event]);
+        if (event.type === 'phase_changed' && typeof event.payload.state === 'string') {
+          if (event.payload.state === 'deciding') {
+            setActiveStage('decision');
+            setRunningStage('decision');
+          } else if (['created', 'queued', 'loading_snapshot', 'diagnosing'].includes(event.payload.state)) {
+            setActiveStage('diagnosis');
+            setRunningStage('diagnosis');
+          } else if (terminalRunStates.has(event.payload.state)) {
+            setRunningStage(null);
+          }
+        }
+      },
+    }).catch((error) => {
+      if (!streamAbort.signal.aborted) streamState.failure = error instanceof Error ? error : new Error('无法读取 Agent 流式对话。');
+    });
 
-    while (version === runPollVersion.current) {
-      try {
-        const [runResponse, newEvents] = await Promise.all([
-          getAgentRun(latestRun.run_id),
-          listAgentRunEvents(latestRun.run_id, afterEventId),
-        ]);
+    try {
+      while (version === runPollVersion.current) {
+        try {
+          const runResponse = await getAgentRun(latestRun.run_id);
         if (version !== runPollVersion.current) return;
 
         latestRun = runResponse.run;
         setRun(latestRun);
-        if (newEvents.length) {
-          afterEventId = newEvents.at(-1)?.event_id ?? afterEventId;
-          setEvents((current) => {
-            const known = new Set(current.map((event) => event.event_id));
-            return [...current, ...newEvents.filter((event) => !known.has(event.event_id))];
-          });
-        }
 
         if (latestRun.state === 'deciding') {
           setActiveStage('decision');
           setRunningStage('decision');
         } else if (terminalRunStates.has(latestRun.state)) {
+          await streamTask;
           setRunningStage(null);
           if (latestRun.decision) setActiveStage('decision');
           if (latestRun.error) setApiError(latestRun.error.message);
+          if (streamState.failure) setApiError(streamState.failure.message);
           return;
         } else {
           setActiveStage('diagnosis');
@@ -381,6 +411,10 @@ export default function ResearchRunPage() {
         return;
       }
       await new Promise<void>((resolve) => window.setTimeout(resolve, pollIntervalMs));
+      }
+    } finally {
+      streamAbort.abort();
+      await streamTask;
     }
   };
 
@@ -589,15 +623,18 @@ export default function ResearchRunPage() {
                 />}
               </section>
 
-            <section className="research-activity-card">
-              <header><span><Bot size={15} /> 后端事件</span><small>{events.length} 条</small></header>
-              <div className="research-activity-card__messages">
-                {events.length === 0 && <p className="research-empty-state">尚未创建后端研究回合。</p>}
-                {events.slice(-20).map((event) => <article className="message message--agent" key={event.event_id}>
-                  <div className="message__avatar"><Bot size={15} /></div>
-                  <div className="message__body message__body--tool"><span className="message__tool-label"><FileSearch2 size={13} /> {event.type}</span><p>{eventText(event)}</p></div>
-                </article>)}
-                {isRunning && <article className="message message--agent"><div className="message__avatar"><Bot size={15} /></div><div className="message__body message__body--loading"><span /><span /><span /> 正在等待后端研究回合完成</div></article>}
+            <section className="research-activity-card research-activity-card--stream">
+              <header><span><Bot size={15} /> 流式对话</span><small>{isRunning ? 'LIVE' : 'ARCHIVED'} · {events.length} 条</small></header>
+              <div className="research-activity-card__messages" aria-live="polite">
+                {events.length === 0 && <p className="research-empty-state">创建回合后，数据、模型阶段、校验和决策会按真实后端事件流写入此处。</p>}
+                {events.slice(-40).map((event) => {
+                  const role = streamRole(event);
+                  return <article className={`message message--stream message--stream-${role}`} key={event.event_id}>
+                    <div className="message__avatar">{role === 'user' ? <Sparkles size={14} /> : role === 'agent' ? <Bot size={15} /> : <FileSearch2 size={14} />}</div>
+                    <div className="message__body message__body--tool"><span className="message__tool-label">{streamLabel(event)}</span><p>{eventText(event)}</p></div>
+                  </article>;
+                })}
+                {isRunning && <article className="message message--stream message--stream-agent"><div className="message__avatar"><Bot size={15} /></div><div className="message__body message__body--loading"><span /><span /><span /> 正在接收后端实时事件…</div></article>}
               </div>
             </section>
             </div>

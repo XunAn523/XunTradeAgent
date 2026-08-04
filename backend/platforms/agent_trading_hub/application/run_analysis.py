@@ -244,6 +244,15 @@ class RunAnalysis:
             parent = await self._resolve_parent(run.workspace_id, run.parent_run_id, recent_runs)
             incremental = await self._incremental_context(snapshot, parent, recent_runs)
             await self._transition(run, RunState.QUEUED)
+            await self._emit(
+                run,
+                "analysis_message",
+                {
+                    "stage": "system",
+                    "kind": "status",
+                    "content": "研究回合已创建；正在按已验证快照建立可审计分析上下文。",
+                },
+            )
             await self._transition(run, RunState.LOADING_SNAPSHOT)
             await self._emit(run, "tool_started", {"tool": "market.snapshot"})
             await self._emit(
@@ -253,6 +262,18 @@ class RunAnalysis:
             )
 
             await self._transition(run, RunState.DIAGNOSING)
+            await self._emit(
+                run,
+                "analysis_message",
+                {
+                    "stage": "stage1",
+                    "kind": "model_request",
+                    "content": (
+                        f"阶段一已提交给 {run.model_provider_id}：仅分析 "
+                        f"{len(snapshot.closed_bars)} 根已闭合 {snapshot.timeframe} K 线。"
+                    ),
+                },
+            )
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage1"})
             stage1 = await engine.diagnose(snapshot, run.objective, incremental)
             diagnosis_validation = validate_diagnosis(snapshot, stage1.payload)
@@ -262,6 +283,17 @@ class RunAnalysis:
             await self._record_artifact(run, "stage1", "engine_audit", stage1.audit)
             await self._record_artifact(run, "validation", "stage1", diagnosis_validation)
             await self._emit(run, "decision_updated", {"stage": "stage1", "diagnosis": run.diagnosis})
+            await self._emit(
+                run,
+                "analysis_message",
+                {
+                    "stage": "stage1",
+                    "kind": "validated_reasoning",
+                    "content": self._diagnosis_stream_message(run.diagnosis),
+                    "evidence": run.diagnosis.get("evidence", []),
+                    "validation": diagnosis_validation,
+                },
+            )
             await self._emit(run, "tool_completed", {"tool": "price-action-decision.stage1"})
 
             route = self._strategy_router.route(snapshot, run.diagnosis)
@@ -272,6 +304,18 @@ class RunAnalysis:
             )
             await self._record_artifact(run, "stage2", "strategy_route", route.to_dict())
             await self._transition(run, RunState.DECIDING)
+            await self._emit(
+                run,
+                "analysis_message",
+                {
+                    "stage": "stage2",
+                    "kind": "model_request",
+                    "content": (
+                        f"阶段二已提交给 {run.model_provider_id}：将使用已校验的市场诊断"
+                        f"与 {len(route.strategy_ids)} 条策略路由结果生成研究信号。"
+                    ),
+                },
+            )
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage2"})
             stage2 = await engine.decide(snapshot, run.objective, run.diagnosis, incremental)
             decision_validation = validate_decision(snapshot, run.diagnosis, stage2.payload)
@@ -286,6 +330,17 @@ class RunAnalysis:
             await self._record_artifact(run, "stage2", "engine_audit", stage2.audit)
             await self._record_artifact(run, "validation", "stage2", decision_validation)
             await self._emit(run, "decision_updated", {"stage": "stage2", "decision": run.decision})
+            await self._emit(
+                run,
+                "analysis_message",
+                {
+                    "stage": "stage2",
+                    "kind": "validated_reasoning",
+                    "content": self._decision_stream_message(run.decision),
+                    "decision_trace": run.decision.get("decision_trace", []),
+                    "validation": decision_validation,
+                },
+            )
             await self._emit(run, "artifact_created", {"kind": "trade_signal", "signal": run.signal})
             await self._emit(run, "tool_completed", {"tool": "price-action-decision.stage2"})
             await self._transition(run, RunState.COMPLETED)
@@ -299,6 +354,36 @@ class RunAnalysis:
             await self._emit(run, "run_failed", error)
             if raise_errors:
                 raise
+
+    @staticmethod
+    def _diagnosis_stream_message(diagnosis: dict[str, Any]) -> str:
+        """Build a readable, evidence-backed Stage 1 message for the live UI."""
+        trend = diagnosis.get("trend") if isinstance(diagnosis.get("trend"), dict) else {}
+        volatility = diagnosis.get("volatility") if isinstance(diagnosis.get("volatility"), dict) else {}
+        levels = diagnosis.get("key_levels") if isinstance(diagnosis.get("key_levels"), dict) else {}
+        return (
+            "阶段一已通过语义校验。"
+            f"趋势：{trend.get('label', trend.get('direction', '未提供'))}；"
+            f"结构：{diagnosis.get('market_structure', '未提供')}；"
+            f"波动：{volatility.get('label', '未提供')}；"
+            f"支撑/阻力：{levels.get('support', '—')} / {levels.get('resistance', '—')}；"
+            f"置信度：{diagnosis.get('confidence', '—')}/100。"
+        )
+
+    @staticmethod
+    def _decision_stream_message(decision: dict[str, Any]) -> str:
+        """Build a readable, evidence-backed Stage 2 message for the live UI."""
+        targets = decision.get("take_profits")
+        first_target = targets[0] if isinstance(targets, list) and targets else "未设置"
+        return (
+            "阶段二已通过信号语义校验。"
+            f"倾向：{decision.get('stance', '未提供')}；"
+            f"动作：{decision.get('trade_action', '未提供')}；"
+            f"入场参考：{decision.get('entry_price', '—')}；"
+            f"止损：{decision.get('stop_loss_price', 'null')}；"
+            f"首个止盈：{first_target}；"
+            f"置信度：{decision.get('confidence', '—')}/100。"
+        )
 
     async def get(self, run_id: str) -> AnalysisRun:
         run = await self._repository.get(run_id)

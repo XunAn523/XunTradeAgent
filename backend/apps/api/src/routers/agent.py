@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 
@@ -153,13 +154,23 @@ async def run_events(
     after: str | None = None,
     services: AgentServices = Depends(get_agent_services),
 ) -> StreamingResponse:
-    events = await services.runs.events(run_id, after)
-
     async def stream() -> AsyncIterator[str]:
-        for event in events:
-            payload = json.dumps(event.to_dict(), ensure_ascii=False, separators=(",", ":"))
-            yield f"id: {event.event_id}\nevent: {event.event_type}\ndata: {payload}\n\n"
-        yield ": end-of-replay\n\n"
+        cursor = after
+        while True:
+            events = await services.runs.events(run_id, cursor)
+            for event in events:
+                cursor = event.event_id
+                payload = json.dumps(event.to_dict(), ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {event.event_id}\nevent: {event.event_type}\ndata: {payload}\n\n"
+
+            run = await services.runs.get(run_id)
+            if run.state.value in {"completed", "failed", "cancelled"}:
+                yield ": end-of-stream\n\n"
+                return
+            # Keep the connection open while a remote provider is analysing;
+            # this avoids fabricated progress timers in the frontend.
+            yield ": keep-alive\n\n"
+            await asyncio.sleep(0.25)
 
     return StreamingResponse(
         stream(),
