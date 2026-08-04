@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
@@ -37,6 +39,9 @@ class ManageWatchlist:
         self._repository = repository
         self._catalog = catalog
         self._providers = providers
+        self._quote_cache: dict[tuple[str, str], tuple[dict[str, str | None], float]] = {}
+        self._quote_refresh_lock = asyncio.Lock()
+        self._quote_cache_ttl_seconds = 2.0
 
     async def list_items(self) -> list[dict[str, object]]:
         entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
@@ -156,17 +161,56 @@ class ManageWatchlist:
             fetch_quotes = getattr(provider, "fetch_watchlist_quotes", None)
             if not callable(fetch_quotes):
                 continue
-            for batch in _chunks(symbols, 12):
-                try:
-                    quotes = await cast(
-                        Callable[[tuple[str, ...]], Awaitable[tuple[AshareWatchlistQuote, ...]]],
-                        fetch_quotes,
-                    )(batch)
-                except Exception:  # Quote failure must not hide persisted watchlist entries.
+            normalized_symbols = tuple(dict.fromkeys(symbols))
+            cached = self._fresh_quotes(provider_id, normalized_symbols)
+            if cached is not None:
+                result.update(cached)
+                continue
+            async with self._quote_refresh_lock:
+                cached = self._fresh_quotes(provider_id, normalized_symbols)
+                if cached is not None:
+                    result.update(cached)
                     continue
-                for quote in quotes:
-                    result[(provider_id, quote.provider_symbol)] = quote.to_dict()
+                fetched: dict[tuple[str, str], dict[str, str | None]] = {}
+                for batch in _chunks(list(normalized_symbols), 12):
+                    try:
+                        quotes = await cast(
+                            Callable[[tuple[str, ...]], Awaitable[tuple[AshareWatchlistQuote, ...]]],
+                            fetch_quotes,
+                        )(batch)
+                    except Exception:  # Quote failure must not hide persisted watchlist entries.
+                        continue
+                    for quote in quotes:
+                        fetched[(provider_id, quote.provider_symbol)] = quote.to_dict()
+                if fetched:
+                    cached_at = time.monotonic()
+                    for cache_key, quote in fetched.items():
+                        self._quote_cache[cache_key] = (quote, cached_at)
+                    result.update(fetched)
+                else:
+                    result.update(self._stale_quotes(provider_id, normalized_symbols))
         return result
+
+    def _fresh_quotes(
+        self, provider_id: str, symbols: tuple[str, ...]
+    ) -> dict[tuple[str, str], dict[str, str | None]] | None:
+        now = time.monotonic()
+        quotes: dict[tuple[str, str], dict[str, str | None]] = {}
+        for symbol in symbols:
+            cached = self._quote_cache.get((provider_id, symbol))
+            if cached is None or now - cached[1] > self._quote_cache_ttl_seconds:
+                return None
+            quotes[(provider_id, symbol)] = cached[0]
+        return quotes
+
+    def _stale_quotes(
+        self, provider_id: str, symbols: tuple[str, ...]
+    ) -> dict[tuple[str, str], dict[str, str | None]]:
+        return {
+            (provider_id, symbol): cached[0]
+            for symbol in symbols
+            if (cached := self._quote_cache.get((provider_id, symbol))) is not None
+        }
 
     @staticmethod
     def _to_dict(

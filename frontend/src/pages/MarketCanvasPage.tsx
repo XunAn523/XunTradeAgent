@@ -19,6 +19,11 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
+import {
+  getRealtimePollingState,
+  IDLE_MARKET_POLL_INTERVAL_MS,
+  LIVE_MARKET_POLL_INTERVAL_MS,
+} from '../features/market-canvas/tradingSession';
 import './pages.css';
 
 const timeframeOrder: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
@@ -94,6 +99,9 @@ export default function MarketCanvasPage() {
   const [searchMessage, setSearchMessage] = useState('正在读取已启用的数据来源…');
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [loadingBars, setLoadingBars] = useState(false);
+  const [loadingLiveBars, setLoadingLiveBars] = useState(false);
+  const [marketRealtimeActive, setMarketRealtimeActive] = useState(false);
+  const [watchlistRealtimeActive, setWatchlistRealtimeActive] = useState(false);
 
   const source = providers.find((provider) => provider.provider_id === sourceId) ?? null;
   const aShareAutocompleteEnabled = source?.provider_id === 'eastmoney_public' && (marketFilter === '全部' || marketFilter === 'A 股');
@@ -113,17 +121,31 @@ export default function MarketCanvasPage() {
   const change = previous === 0 ? 0 : (latest - previous) / previous * 100;
   const latestBar = barsResult?.bars.at(-1) ?? null;
 
-  const loadBars = useCallback(async (providerId: string, instrument: CatalogInstrument, timeframe: CanonicalTimeframe) => {
-    setLoadingBars(true);
-    setBarsResult(null);
+  const loadBars = useCallback(async (
+    providerId: string,
+    instrument: CatalogInstrument,
+    timeframe: CanonicalTimeframe,
+    options: { live?: boolean } = {},
+  ) => {
+    if (options.live) {
+      setLoadingLiveBars(true);
+    } else {
+      setLoadingBars(true);
+      setBarsResult(null);
+    }
     try {
-      const result = await getMarketBars(providerId, instrument.instrument_id, timeframe);
+      const result = await getMarketBars(providerId, instrument.instrument_id, timeframe, {
+        cachePolicy: options.live ? 'REFRESH' : 'CACHE_FIRST',
+      });
       setBarsResult(result);
-      setSearchMessage(result.bars.length ? '已读取规范 K 线。刷新仅使用 CACHE_FIRST，不会绕过数据源配额。' : '当前查询没有可展示的 K 线。');
+      if (!options.live) {
+        setSearchMessage(result.bars.length ? '已读取规范 K 线。交易时段内会自动刷新形成中的 K 线。' : '当前查询没有可展示的 K 线。');
+      }
     } catch (error) {
-      setSearchMessage(apiErrorMessage(error));
+      if (!options.live) setSearchMessage(apiErrorMessage(error));
     } finally {
-      setLoadingBars(false);
+      if (options.live) setLoadingLiveBars(false);
+      else setLoadingBars(false);
     }
   }, []);
 
@@ -145,6 +167,15 @@ export default function MarketCanvasPage() {
       setWatchlistItems([]);
     } finally {
       setLoadingWatchlist(false);
+    }
+  }, []);
+
+  const refreshWatchlistQuotes = useCallback(async () => {
+    try {
+      const result = await listWatchlistItems();
+      setWatchlistItems(result.items);
+    } catch {
+      // Keep the last valid quote snapshot visible while a public Provider is transiently unavailable.
     }
   }, []);
 
@@ -175,6 +206,85 @@ export default function MarketCanvasPage() {
   useEffect(() => {
     void reloadWatchlist();
   }, [reloadWatchlist]);
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    let refreshing = false;
+
+    const schedule = async (refreshNow: boolean) => {
+      if (!source || !selected) {
+        if (!disposed) setMarketRealtimeActive(false);
+        return;
+      }
+      const polling = getRealtimePollingState({
+        providerId: source.provider_id,
+        assetClass: selected.asset_class,
+        venueId: selected.venue_id,
+      });
+      if (!disposed) setMarketRealtimeActive(polling.isTradingSession);
+      if (refreshNow && polling.isTradingSession && document.visibilityState === 'visible' && !refreshing) {
+        refreshing = true;
+        try {
+          await loadBars(source.provider_id, selected, interval, { live: true });
+        } finally {
+          refreshing = false;
+        }
+      }
+      if (!disposed) timer = window.setTimeout(() => { void schedule(true); }, polling.pollIntervalMs);
+    };
+    const refreshOnFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      void schedule(true);
+    };
+
+    void schedule(false);
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshOnFocus);
+    };
+  }, [interval, loadBars, selected, source]);
+
+  const watchlistHasLiveSession = useMemo(() => watchlistItems.some((item) => getRealtimePollingState({
+    providerId: item.provider_id,
+    assetClass: item.asset_class,
+    venueId: item.venue_id,
+  }).isTradingSession), [watchlistItems]);
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    let refreshing = false;
+    const schedule = async (refreshNow: boolean) => {
+      if (!disposed) setWatchlistRealtimeActive(watchlistHasLiveSession);
+      if (refreshNow && watchlistHasLiveSession && document.visibilityState === 'visible' && !refreshing) {
+        refreshing = true;
+        try {
+          await refreshWatchlistQuotes();
+        } finally {
+          refreshing = false;
+        }
+      }
+      const waitMs = watchlistHasLiveSession ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS;
+      if (!disposed) timer = window.setTimeout(() => { void schedule(true); }, waitMs);
+    };
+    const refreshOnFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      void schedule(true);
+    };
+
+    void schedule(false);
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshOnFocus);
+    };
+  }, [refreshWatchlistQuotes, watchlistHasLiveSession]);
 
   useEffect(() => {
     const keyword = query.trim();
@@ -317,13 +427,13 @@ export default function MarketCanvasPage() {
   };
 
   const refresh = () => {
-    if (source && selected) void loadBars(source.provider_id, selected, interval);
+    if (source && selected) void loadBars(source.provider_id, selected, interval, { live: true });
   };
 
   return <section className="market-page">
     <header className="market-header">
       <div><span className="eyebrow">DATA HUB · MARKET</span><h2>市场行情</h2></div>
-      <div className="market-header__stats"><span className={`status-chip${barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ' status-chip--success'}`}>{loadingProviders ? '连接中' : barsResult?.cache_status ?? 'API 已连接'}</span></div>
+      <div className="market-header__stats"><span className={`status-chip${marketRealtimeActive ? ' status-chip--success' : barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ''}`}>{loadingProviders ? '连接中' : marketRealtimeActive ? '交易时段 · 实时更新' : selected ? '非交易时段 · 已降频' : barsResult?.cache_status ?? 'API 已连接'}</span></div>
     </header>
 
     <section className="market-query-panel" aria-label="市场行情查询">
@@ -336,13 +446,13 @@ export default function MarketCanvasPage() {
       <section className="market-workspace__main">
         {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source?.provider_id === 'eastmoney_public' && <div><span>可直接搜索 A 股，例如：</span>{['600519', '688449', '000001'].map((symbol) => <button type="button" key={symbol} onClick={() => setQuery(symbol)}>{symbol}</button>)}</div>}</section> : <>
           <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
-          <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
+          <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><span className={`status-chip${marketRealtimeActive ? ' status-chip--success' : ''}`}>{loadingLiveBars ? '同步中' : marketRealtimeActive ? '实时 · 3 秒' : '降频 · 60 秒'}</span><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars || loadingLiveBars}><RefreshCw size={15} className={loadingLiveBars ? 'is-spinning' : ''} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
           {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={formatInstrumentSymbol(selected.symbol, selected.venue_id)} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><footer className="market-chart-meta"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
         </>}
       </section>
       <aside className="market-quick-jump" aria-label="自选快捷跳转">
         <header><div><span className="eyebrow">WATCHLIST</span><h3>自选快捷跳转</h3></div><span>{watchlistItems.length}</span></header>
-        <p>点击自选标的，直接切换对应数据源、行情与 K 线。</p>
+        <p>{watchlistRealtimeActive ? '交易时段内每 3 秒刷新报价；点击标的可直接切换行情与 K 线。' : '非交易时段每 60 秒检查一次；点击标的可直接切换行情与 K 线。'}</p>
         <div className="market-quick-jump__list">{loadingWatchlist ? <p>正在读取自选…</p> : watchlistItems.length ? watchlistItems.map((item) => {
           const changePercent = Number(item.quote?.change_percent);
           const positive = Number.isFinite(changePercent) && changePercent >= 0;

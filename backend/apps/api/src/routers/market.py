@@ -67,6 +67,7 @@ async def bars(
             limit=limit,
             include_forming=include_forming,
             cache_policy=cache_policy,
-        )
+        ),
+        allow_refresh=cache_policy == CachePolicy.REFRESH,
     )
     return result.to_dict()

@@ -74,6 +74,10 @@ export type MarketBarsResult = {
   provider_latency_ms: number;
 };
 
+export type MarketBarsRequestOptions = {
+  cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
+};
+
 export type AshareWatchlistQuote = {
   instrument_id: string;
   provider_id: string;
@@ -239,6 +243,7 @@ export function getMarketBars(
   providerId: string,
   instrumentId: string,
   timeframe: CanonicalTimeframe,
+  options: MarketBarsRequestOptions = {},
 ): Promise<MarketBarsResult> {
   return request('/v1/market/bars', {
     provider_id: providerId,
@@ -247,6 +252,6 @@ export function getMarketBars(
     adjustment: 'NONE',
     limit: 120,
     include_forming: 'true',
-    cache_policy: 'CACHE_FIRST',
+    cache_policy: options.cachePolicy ?? 'CACHE_FIRST',
   });
 }

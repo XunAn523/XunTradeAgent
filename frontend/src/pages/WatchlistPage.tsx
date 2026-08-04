@@ -29,6 +29,11 @@ import {
   setWatchlistItemGroup,
 } from '../services/marketApi';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
+import {
+  getRealtimePollingState,
+  IDLE_MARKET_POLL_INTERVAL_MS,
+  LIVE_MARKET_POLL_INTERVAL_MS,
+} from '../features/market-canvas/tradingSession';
 import './pages.css';
 
 type WatchlistCategory = '全部' | AssetClass;
@@ -87,6 +92,8 @@ export default function WatchlistPage() {
   const [editingName, setEditingName] = useState('');
   const [savingGroup, setSavingGroup] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [liveRefreshActive, setLiveRefreshActive] = useState(false);
+  const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const navigate = useNavigate();
 
   const applyItems = useCallback((nextItems: WatchlistItem[]) => {
@@ -124,6 +131,18 @@ export default function WatchlistPage() {
     void loadWatchlist();
   }, [loadWatchlist]);
 
+  const refreshWatchlistQuotes = useCallback(async () => {
+    setRefreshingQuotes(true);
+    try {
+      const response = await listWatchlistItems();
+      applyItems(response.items);
+    } catch {
+      // Preserve the last valid quote snapshot while a public Provider recovers.
+    } finally {
+      setRefreshingQuotes(false);
+    }
+  }, [applyItems]);
+
   const groupNames = useMemo(() => new Map(groups.map((group) => [group.group_id, group.name])), [groups]);
   const ungroupedCount = useMemo(() => items.filter((item) => item.group_id === null).length, [items]);
   const filtered = useMemo(() => items.filter((item) => {
@@ -137,6 +156,43 @@ export default function WatchlistPage() {
   const selected = filtered.find((item) => item.instrument_id === selectedId) ?? filtered[0] ?? null;
   const marketCount = new Set(items.map((item) => item.venue_id)).size;
   const activeCustomGroup = groups.find((group) => group.group_id === groupFilter) ?? null;
+  const watchlistHasLiveSession = useMemo(() => items.some((item) => getRealtimePollingState({
+    providerId: item.provider_id,
+    assetClass: item.asset_class,
+    venueId: item.venue_id,
+  }).isTradingSession), [items]);
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    let refreshing = false;
+    const schedule = async (refreshNow: boolean) => {
+      if (!disposed) setLiveRefreshActive(watchlistHasLiveSession);
+      if (refreshNow && watchlistHasLiveSession && document.visibilityState === 'visible' && !refreshing) {
+        refreshing = true;
+        try {
+          await refreshWatchlistQuotes();
+        } finally {
+          refreshing = false;
+        }
+      }
+      const waitMs = watchlistHasLiveSession ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS;
+      if (!disposed) timer = window.setTimeout(() => { void schedule(true); }, waitMs);
+    };
+    const refreshOnFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      void schedule(true);
+    };
+
+    void schedule(false);
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshOnFocus);
+    };
+  }, [refreshWatchlistQuotes, watchlistHasLiveSession]);
 
   const removeItem = async (item: WatchlistItem) => {
     setRemovingId(item.instrument_id);
@@ -224,6 +280,7 @@ export default function WatchlistPage() {
         <p>按统一 <code>instrument_id</code> 保存标的。可将收藏归入自定义板块；行情页收藏后会立即同步到这里。</p>
       </div>
       <div className="watchlist-header__actions">
+        <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
         <button type="button" className="secondary-button" onClick={() => void loadWatchlist()} disabled={loading}>
           <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /> 刷新
         </button>
@@ -236,7 +293,7 @@ export default function WatchlistPage() {
     <div className="watchlist-summary" aria-label="自选摘要">
       <div><span>自选标的</span><strong>{items.length}</strong><small>后端持久化列表</small></div>
       <div><span>自选板块</span><strong>{groups.length}</strong><small>名称可自行定义</small></div>
-      <div><span>行情状态</span><strong className="watchlist-summary__live"><i className="status-dot status-dot--success" /> 已接入</strong><small>读取时按 Provider 拉取</small></div>
+      <div><span>行情状态</span><strong className="watchlist-summary__live"><i className={`status-dot${liveRefreshActive ? ' status-dot--success' : ''}`} /> {liveRefreshActive ? '实时更新' : '已降频'}</strong><small>{liveRefreshActive ? '交易时段按 Provider 批量刷新' : '非交易时段保留最近报价'}</small></div>
     </div>
 
     <section className="watchlist-groups" aria-label="自选板块管理">
@@ -261,7 +318,7 @@ export default function WatchlistPage() {
 
     <div className="watchlist-layout">
       <section className="watchlist-table-card">
-        <div className="watchlist-table-card__header"><span>{activeCustomGroup ? activeCustomGroup.name : groupFilter === 'ungrouped' ? '未分类自选' : '我的自选'}</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的 · 覆盖 ${marketCount} 个市场`}</small></div>
+        <div className="watchlist-table-card__header"><span>{activeCustomGroup ? activeCustomGroup.name : groupFilter === 'ungrouped' ? '未分类自选' : '我的自选'}</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的 · 覆盖 ${marketCount} 个市场 · ${liveRefreshActive ? '实时 3 秒' : '降频 60 秒'}`}</small></div>
         <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>板块</th><th>市场 / 类型</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
           const change = Number(item.quote?.change_percent);
           const positive = Number.isFinite(change) && change >= 0;
