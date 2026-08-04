@@ -71,12 +71,12 @@
   }
 
   .research-kline-card .interactive-candle-chart--compact .interactive-candle-chart__surface {
-    width: min(100%, 448px);
-    max-width: 448px;
+    width: 100%;
+    max-width: none;
     min-height: 0;
     display: grid;
     flex: 1;
-    margin: 0 auto;
+    margin: 0;
     place-items: center;
   }
 
@@ -114,5 +114,21 @@
   .research-stage-tab strong {
     margin: 0;
     font-size: 10px;
+  }
+
+  .research-composer {
+    min-height: 42px;
+    margin: 0 22px 8px;
+    padding: 7px 10px;
+    border-radius: 9px;
+  }
+
+  .research-composer textarea {
+    min-height: 20px;
+    line-height: 20px;
+  }
+
+  .research-composer > div {
+    display: none;
   }
 }

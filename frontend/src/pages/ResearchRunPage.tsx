@@ -482,7 +482,7 @@ export default function ResearchRunPage() {
           </div>
 
           <section className="research-composer" aria-label="研究目标">
-            <textarea value={objective} onChange={(event) => setObjective(event.target.value)} placeholder="输入本次研究目标；将随创建回合请求提交到后端" rows={2} />
+            <textarea value={objective} onChange={(event) => setObjective(event.target.value)} placeholder="输入本次研究目标；将随创建回合请求提交到后端" rows={1} />
             <div><span>目标会写入后端研究回合；每次新分析会产生独立的审计记录。</span></div>
           </section>
         </main>
