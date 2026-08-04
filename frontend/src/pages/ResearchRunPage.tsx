@@ -43,6 +43,7 @@ const initialMessages: Message[] = [
 ];
 
 const timeframes = ['1m', '5m', '15m', '1h', '4h', '1d'];
+const klineCountOptions = [100, 300, 500, 1000, 2000];
 
 export default function ResearchRunPage() {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
@@ -52,6 +53,7 @@ export default function ResearchRunPage() {
   const [openTool, setOpenTool] = useState<number | null>(null);
   const [source, setSource] = useState('eastmoney');
   const [timeframe, setTimeframe] = useState('1d');
+  const [klineCount, setKlineCount] = useState(300);
   const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('validated');
   const navigate = useNavigate();
 
@@ -109,7 +111,7 @@ export default function ResearchRunPage() {
       setDataSnapshotState('validated');
       setMessages((current) => [...current, {
         role: 'agent',
-        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe}。已检查标的标识、周期、OHLCV 字段与快照时间。`,
+        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe} · ${klineCount} 根。已检查标的标识、周期、OHLCV 字段与快照时间。`,
         type: 'tool',
       }]);
     }, 820);
@@ -122,6 +124,11 @@ export default function ResearchRunPage() {
 
   const changeTimeframe = (nextTimeframe: string) => {
     setTimeframe(nextTimeframe);
+    setDataSnapshotState('ready');
+  };
+
+  const changeKlineCount = (nextCount: number) => {
+    setKlineCount(nextCount);
     setDataSnapshotState('ready');
   };
 
@@ -146,18 +153,24 @@ export default function ResearchRunPage() {
           <label className="research-source-select">
             <Database size={14} />
             <select value={source} onChange={(event) => changeSource(event.target.value)} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
-              <option value="eastmoney">A股 · 东财</option>
+              <option value="eastmoney">东财</option>
               <option value="fixture">本地演示快照</option>
               <option value="reserved">其他市场 · Provider 预留</option>
             </select>
           </label>
           <button type="button" className={`research-data-button${dataSnapshotState === 'validated' ? ' is-validated' : ''}`} onClick={validateSnapshot} disabled={dataSnapshotState === 'loading'} title="获取并验证当前数据快照">
             {dataSnapshotState === 'validated' ? <Check size={14} /> : <RefreshCw size={14} className={dataSnapshotState === 'loading' ? 'is-spinning' : ''} />}
-            {dataSnapshotState === 'loading' ? '验证中' : dataSnapshotState === 'validated' ? '数据已验证' : '获取 / 验证'}
+            {dataSnapshotState === 'loading' ? '验证中' : dataSnapshotState === 'validated' ? '已验证' : '获取/验证'}
           </button>
           <div className="research-timeframes" aria-label="K线周期">
             {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => changeTimeframe(item)} disabled={dataSnapshotState === 'loading'}>{item}</button>)}
           </div>
+          <label className="research-bar-count-select">
+            <span>K线</span>
+            <select value={klineCount} onChange={(event) => changeKlineCount(Number(event.target.value))} aria-label="获取K线数量" disabled={dataSnapshotState === 'loading'}>
+              {klineCountOptions.map((count) => <option key={count} value={count}>{count} 根</option>)}
+            </select>
+          </label>
           <button type="button" className="primary-button research-run-button" onClick={playDemo} disabled={isRunning || dataSnapshotState === 'loading'} title={dataSnapshotState === 'ready' ? '请先获取并验证数据' : undefined}>
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
             {isRunning ? '分析中' : '开始分析'}
@@ -214,7 +227,7 @@ export default function ResearchRunPage() {
                 <div className="research-diagnosis-grid">
                   <article><span>趋势结构</span><strong>高低点抬升</strong><p>EMA 6 高于 EMA 20，日线结构仍完整。</p></article>
                   <article><span>波动状态</span><strong>中等偏低</strong><p>ATR 收敛，价格在近期成交密集区上沿。</p></article>
-                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? '已验证 · 可追溯' : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe}</p></article>
+                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? '已验证 · 可追溯' : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe} · {klineCount} 根</p></article>
                 </div>
               ) : (
                 <div className="research-decision-brief">
