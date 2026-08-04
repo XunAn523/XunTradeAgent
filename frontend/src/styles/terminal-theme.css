@@ -1,0 +1,556 @@
+/*
+ * Global terminal treatment
+ *
+ * The trading terminal is the visual source of truth: compact dark surfaces,
+ * square controls and one-pixel seams between neighbouring work areas.  This
+ * file deliberately sits after every feature stylesheet so a new feature
+ * inherits the same terminal language without duplicating visual primitives.
+ */
+
+:root {
+  --color-bg-page: #08090b;
+  --color-bg-card: #0d0f12;
+  --color-bg-elevated: #171a1f;
+  --color-bg-hover: rgba(143, 166, 211, .09);
+  --color-bg-subtle: #0a0c0f;
+  --color-border-muted: rgba(222, 231, 245, .12);
+  --color-border-default: #252a32;
+  --color-text-primary: #edf2fb;
+  --color-text-secondary: #8993a2;
+  --color-text-tertiary: #c0c8d5;
+  --color-accent-primary: #395b9a;
+  --color-accent-soft: rgba(78, 113, 178, .19);
+  --color-accent-light: #9bb8ef;
+  --radius: 0;
+  --radius-lg: 0;
+}
+
+html,
+body,
+#root {
+  background: var(--color-bg-page);
+}
+
+body {
+  font-size: 13px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 0;
+  background: #39404b;
+}
+
+::-webkit-scrollbar-track {
+  background: #090b0e;
+}
+
+/* Application frame ----------------------------------------------------- */
+.app-shell,
+.app-main {
+  background: #08090b;
+}
+
+.reference-rail {
+  background: #0b0d10;
+  border-right-color: var(--color-border-muted);
+}
+
+.reference-logo {
+  margin: 12px 0 16px;
+  border: 1px solid rgba(155, 184, 239, .58);
+  border-radius: 0;
+  background: #172c4d;
+  box-shadow: none;
+  color: #dce8ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.reference-nav {
+  gap: 0;
+  padding: 0 10px;
+}
+
+.reference-nav__item {
+  width: 58px;
+  height: 42px;
+  border-radius: 0;
+}
+
+.reference-nav__item:hover {
+  background: #141820;
+}
+
+.reference-nav__item.is-active {
+  background: #15233a;
+}
+
+.reference-nav__item.is-active::before {
+  left: -10px;
+  height: 100%;
+  border-radius: 0;
+}
+
+.reference-nav__group {
+  margin: 7px 4px;
+  background: var(--color-border-muted);
+}
+
+.reference-rail:hover {
+  width: 196px;
+  box-shadow: 1px 0 0 var(--color-border-muted), 14px 0 28px rgba(0, 0, 0, .28);
+}
+
+.reference-rail:hover .reference-logo {
+  margin-left: 18px;
+}
+
+.reference-rail:hover .reference-nav {
+  padding-inline: 10px;
+}
+
+.reference-rail:hover .reference-nav__item {
+  padding-inline: 12px;
+}
+
+.app-main__topbar {
+  height: 34px;
+  padding: 0 14px;
+  border-bottom-color: var(--color-border-muted);
+  background: #0d0f12;
+  color: #778292;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: .025em;
+}
+
+/* Shared controls -------------------------------------------------------- */
+.app-main :is(button, input, select, textarea) {
+  border-radius: 0;
+}
+
+.app-main :is(.primary-button, .secondary-button, .toolbar-button) {
+  min-height: 32px;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 11px;
+}
+
+.app-main .primary-button {
+  background: #31548f;
+}
+
+.app-main .primary-button:hover:not(:disabled) {
+  background: #4167a7;
+}
+
+.app-main .secondary-button,
+.app-main .toolbar-button {
+  background: #0d0f12;
+}
+
+.app-main .demo-tag,
+.app-main .status-chip {
+  min-height: 22px;
+  border-radius: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+}
+
+.app-main .eyebrow,
+.app-main .section-label {
+  color: #738096;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: .1em;
+}
+
+/* A component is a terminal surface, never a floating rounded card. */
+.app-main :is(
+  [class*="-card"],
+  [class*="-panel"],
+  [class*="-hero"],
+  [class*="-tile"],
+  .factor-strategy-selector,
+  .paper-banner,
+  .audit-score,
+  .research-composer,
+  .market-search-suggestions,
+  .research-instrument-suggestions
+) {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.app-main :is(
+  .segmented-control,
+  .market-scope-switch,
+  .market-source-picker,
+  .market-search-bar label,
+  .watchlist-search,
+  .watchlist-group-form input,
+  .watchlist-group-select select,
+  .factor-strategy-selector select,
+  .research-source-select,
+  .research-model-select,
+  .research-instrument-input,
+  .research-timeframes,
+  .research-data-button,
+  .research-bar-count-input,
+  .terminal-field > input,
+  .terminal-stepper
+) {
+  border-radius: 0 !important;
+}
+
+.app-main :is(.segmented-control, .market-scope-switch, .research-timeframes) {
+  padding: 0;
+  background: #090b0e;
+}
+
+.app-main :is(.segmented-control button, .market-scope-switch button, .research-timeframes button) {
+  border-radius: 0;
+}
+
+/* Page headers ----------------------------------------------------------- */
+.page {
+  padding: 18px;
+  background: #08090b;
+}
+
+.page-header {
+  align-items: center;
+  min-height: 68px;
+  margin: 0 -18px 16px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.page-header h2,
+.market-header h2,
+.research-runbar h2 {
+  font-size: 20px;
+  letter-spacing: -.02em;
+}
+
+.page-header p,
+.market-header p {
+  font-size: 12px;
+}
+
+.market-header,
+.research-runbar {
+  background: #0d0f12;
+}
+
+.market-query-panel,
+.market-toolbar,
+.market-instrument-strip {
+  background: #090b0e;
+}
+
+/* Overview: full-height terminal modules joined by one-pixel seams. ----- */
+.overview-page {
+  gap: 0;
+}
+
+.overview-hero {
+  min-height: 126px;
+  margin: 0;
+  padding: 20px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 0;
+  background: linear-gradient(105deg, rgba(57, 91, 154, .22), transparent 47%), #0d0f12;
+}
+
+.overview-section {
+  margin: 0;
+  border: 1px solid var(--color-border-muted);
+  border-top: 0;
+  background: #0d0f12;
+}
+
+.overview-section .section-heading {
+  min-height: 42px;
+  margin: 0;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+
+.overview-module-grid,
+.overview-status-grid {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.overview-module-card,
+.overview-status-grid > article {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #0d0f12;
+  box-shadow: none !important;
+}
+
+.overview-module-card:hover {
+  transform: none;
+  background: #141a23;
+}
+
+/* Market and watchlist --------------------------------------------------- */
+.market-workspace,
+.market-data-layout {
+  background: var(--color-border-muted);
+  gap: 1px;
+}
+
+.market-workspace__main,
+.market-quick-jump,
+.market-chart-card {
+  border: 0;
+  background: #090b0e;
+}
+
+.market-quick-jump {
+  padding: 12px;
+}
+
+.market-quick-jump__item {
+  border-radius: 0;
+}
+
+.market-search-suggestions,
+.research-instrument-suggestions {
+  border-color: #46546a;
+  background: #101319;
+}
+
+.watchlist-page {
+  background: #08090b;
+}
+
+.watchlist-header,
+.watchlist-toolbar {
+  border-radius: 0;
+  background: #0d0f12;
+}
+
+.watchlist-summary,
+.watchlist-groups,
+.watchlist-table-card,
+.watchlist-detail {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.watchlist-summary,
+.watchlist-layout {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.watchlist-summary > *,
+.watchlist-table-card,
+.watchlist-detail {
+  border: 0 !important;
+  background: #0d0f12;
+}
+
+.watchlist-groups {
+  background: #0d0f12;
+}
+
+.watchlist-group-list {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.watchlist-group-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #0a0c0f;
+}
+
+.watchlist-group-card:hover,
+.watchlist-group-card.is-active {
+  background: #16233a;
+}
+
+.watchlist-table tr,
+.watchlist-table td,
+.watchlist-table th {
+  border-color: var(--color-border-muted);
+}
+
+/* Strategy, factor research and Paper audit ----------------------------- */
+.strategy-summary,
+.factor-overview,
+.metric-grid,
+.factor-layout,
+.paper-layout {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.strategy-summary {
+  border-radius: 0 !important;
+}
+
+.strategy-summary > *,
+.factor-overview > *,
+.metric-grid > *,
+.factor-layout > *,
+.paper-layout > * {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #0d0f12;
+  box-shadow: none !important;
+}
+
+.strategy-layout {
+  gap: 0;
+  border: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.strategy-registry,
+.strategy-detail {
+  border-radius: 0 !important;
+  background: #0d0f12;
+}
+
+.strategy-detail {
+  border-left: 1px solid var(--color-border-muted);
+}
+
+.strategy-list-item,
+.check-row {
+  border-radius: 0;
+}
+
+.strategy-signal-card,
+.trade-table-card,
+.paper-banner {
+  border-radius: 0;
+}
+
+.price-grid {
+  border-radius: 0;
+}
+
+.report-card,
+.strategy-card,
+.metric-card,
+.order-card,
+.paper-aside__card {
+  border-radius: 0 !important;
+}
+
+/* Agent workbench: charts, stages and event stream meet at a shared seam. */
+.research-layout--workbench {
+  background: var(--color-border-muted);
+  gap: 1px;
+}
+
+.research-analysis-pane,
+.decision-pane--workbench {
+  border: 0;
+  background: #090b0e;
+}
+
+.research-runbar--workbench {
+  min-height: 76px;
+}
+
+.research-stage-rail,
+.research-stream {
+  gap: 1px;
+}
+
+.research-stage-tab,
+.research-stage-card,
+.research-kline-card,
+.research-activity-card,
+.research-reasoning-card,
+.research-diagnosis-grid article,
+.research-decision-brief > div,
+.decision-score-card > div,
+.standard-signal-card__direction,
+.message__body--tool {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.research-stage-tab,
+.research-stage-card,
+.research-kline-card,
+.research-activity-card {
+  background: #0d0f12;
+}
+
+.research-stage-tab {
+  border-color: var(--color-border-muted);
+}
+
+.research-stage-tab__number,
+.research-tool-row__state,
+.research-stage-card__icon,
+.message__avatar {
+  border-radius: 0 !important;
+}
+
+.research-composer {
+  margin-bottom: 0;
+  background: #0d0f12;
+}
+
+.research-reasoning-list article {
+  border-radius: 0;
+  background: #090b0e;
+}
+
+/* The terminal itself retains its dense grid; these rules only align shared
+   primitives that appear in its dock with the global square treatment. */
+.terminal-page,
+.terminal-panel,
+.terminal-chart-panel,
+.terminal-ticket,
+.terminal-watchlist {
+  background: #090b0e;
+}
+
+@media (max-width: 1100px) {
+  .strategy-detail {
+    border-top: 1px solid var(--color-border-muted);
+    border-left: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .reference-rail,
+  .reference-rail:hover {
+    background: #0d0f12;
+  }
+
+  .reference-nav__item,
+  .reference-rail:hover .reference-nav__item,
+  .reference-nav__more {
+    border-radius: 0;
+  }
+
+  .reference-nav__item.is-active::before {
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 2px;
+    transform: none;
+  }
+
+  .page {
+    padding: 12px;
+  }
+
+  .page-header {
+    margin: 0 -12px 12px;
+    padding-inline: 12px;
+  }
+}

@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import './design-system/tokens.css';
 import './styles/globals.css';
+import './styles/terminal-theme.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
