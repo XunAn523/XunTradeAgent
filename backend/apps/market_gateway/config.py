@@ -26,12 +26,18 @@ _LOCAL_ENV_KEYS = frozenset({
 
 
 def _load_local_environment() -> None:
-    """Load optional ignored development overrides without replacing real process env."""
+    """Load local development overrides without replacing process environment.
+
+    On Windows, a long-lived PowerShell may predate a newly saved user
+    environment variable. Reading the explicitly allowlisted values from
+    ``HKCU\\Environment`` keeps local startup deterministic without requiring
+    a credential to be copied into a project file or Git.
+    """
     env_file = Path(__file__).resolve().parents[2] / ".env.local"
     try:
         lines = env_file.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
-        return
+        lines = []
     for raw_line in lines:
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -41,6 +47,24 @@ def _load_local_environment() -> None:
         if key not in _LOCAL_ENV_KEYS:
             continue
         os.environ.setdefault(key, value.strip().strip('"').strip("'"))
+    if os.name != "nt":
+        return
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as registry:
+            for key in _LOCAL_ENV_KEYS:
+                if os.environ.get(key):
+                    continue
+                try:
+                    value, _ = winreg.QueryValueEx(registry, key)
+                except FileNotFoundError:
+                    continue
+                if isinstance(value, str) and value.strip():
+                    os.environ.setdefault(key, value.strip())
+    except OSError:
+        # The backend remains portable to restricted Windows environments.
+        return
 
 
 @dataclass(frozen=True, slots=True)

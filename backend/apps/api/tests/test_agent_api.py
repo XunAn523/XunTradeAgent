@@ -14,6 +14,7 @@ def test_replay_snapshot_runs_two_stage_agent_and_replays_sse(monkeypatch) -> No
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
+    monkeypatch.setenv("AGENT_ANALYSIS_ENGINE", "deterministic")
     with TestClient(create_app()) as client:
         snapshot_response = client.post(
             "/v1/data/snapshots",
@@ -71,6 +72,7 @@ def test_capability_api_marks_eastmoney_as_observation_only(monkeypatch) -> None
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
+    monkeypatch.setenv("AGENT_ANALYSIS_ENGINE", "deterministic")
     with TestClient(create_app()) as client:
         response = client.get("/v1/capabilities")
 
@@ -85,6 +87,7 @@ def test_snapshot_survives_input_cache_clear_and_incremental_run_links_parent(mo
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
+    monkeypatch.setenv("AGENT_ANALYSIS_ENGINE", "deterministic")
     monkeypatch.setenv("AGENT_AUDIT_DIR", str(tmp_path / "agent-audit"))
     with TestClient(create_app()) as client:
         snapshot_response = client.post(
@@ -135,6 +138,7 @@ def test_openai_compatible_engine_executes_real_two_stage_contract(monkeypatch, 
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
+    monkeypatch.setenv("AGENT_ANALYSIS_ENGINE", "deterministic")
     monkeypatch.setenv("AGENT_AUDIT_DIR", str(tmp_path / "agent-audit"))
 
     def fake_completion(request: dict[str, object]) -> dict[str, object]:

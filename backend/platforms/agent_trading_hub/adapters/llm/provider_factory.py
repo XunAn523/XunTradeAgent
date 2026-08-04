@@ -79,7 +79,7 @@ class ModelProviderDefinition:
             "base_url": self.base_url,
             "model": self.model,
             "json_mode": self.json_mode,
-            "credential_configured": bool(os.getenv(self.api_key_env, "").strip()),
+            "credential_configured": bool(_credential_from_environment(self.api_key_env)),
         }
 
 
@@ -115,7 +115,7 @@ class ModelProviderEngineFactory:
         cached = self._engines.get(normalized)
         if cached is not None:
             return cached
-        key = os.getenv(definition.api_key_env, "").strip()
+        key = _credential_from_environment(definition.api_key_env)
         if not key:
             raise AgentModelProviderNotConfiguredError(
                 f"Model provider '{normalized}' has no credential in {definition.api_key_env}"
@@ -190,3 +190,23 @@ def provider_definitions_from_environment(
         )
         for item in records
     )
+
+
+def _credential_from_environment(name: str) -> str:
+    """Resolve a provider-specific key without persisting it in app config.
+
+    The registry intentionally permits arbitrary ``api_key_env`` names. On
+    Windows this fallback also supports a backend launched from an older shell
+    after the key was saved to the current user's environment registry.
+    """
+    value = os.getenv(name, "").strip()
+    if value or os.name != "nt":
+        return value
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as registry:
+            value, _ = winreg.QueryValueEx(registry, name)
+        return value.strip() if isinstance(value, str) else ""
+    except OSError:
+        return ""
