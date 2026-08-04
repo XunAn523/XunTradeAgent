@@ -133,5 +133,7 @@ async def capabilities(services: AgentServices = Depends(get_agent_services)) ->
             {"name": "market.snapshot", "creates_order": False},
             {"name": "factor.signal", "creates_order": False, "status": "reserved"},
             {"name": "trading.create_intent", "creates_order": False, "status": "reserved"},
+            {"name": "trading.precheck", "creates_order": False, "status": "reserved"},
+            {"name": "trading.submit_intent", "creates_order": True, "status": "reserved"},
         ],
     }

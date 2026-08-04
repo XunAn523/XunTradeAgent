@@ -84,6 +84,25 @@ export type AgentRun = {
   error: { code: string; message: string } | null;
 };
 
+export type AgentRunEvent = {
+  event_id: string;
+  run_id: string;
+  sequence: number;
+  timestamp: string;
+  type: string;
+  correlation_id: string;
+  payload: Record<string, unknown>;
+};
+
+export type AgentCapability = {
+  name: string;
+  kind?: 'skill';
+  allowed_tools?: string[];
+  output?: string;
+  creates_order: boolean;
+  status?: 'reserved';
+};
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
@@ -134,4 +153,32 @@ export function createAgentRun(workspaceId: string, payload: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+export function getAgentCapabilities(): Promise<{
+  sources: AgentSourceProfile[];
+  skills: AgentCapability[];
+  mcp: AgentCapability[];
+}> {
+  return request('/v1/capabilities');
+}
+
+export async function listAgentRunEvents(runId: string): Promise<AgentRunEvent[]> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events`, {
+      headers: { Accept: 'text/event-stream' },
+    });
+  } catch {
+    throw new AgentApiError('无法连接 Agent 事件流。', 0);
+  }
+  if (!response.ok) {
+    throw new AgentApiError(`Agent 事件流请求失败（HTTP ${response.status}）`, response.status);
+  }
+  const text = await response.text();
+  return text
+    .split(/\r?\n\r?\n/)
+    .map((block) => block.split(/\r?\n/).find((line) => line.startsWith('data: '))?.slice(6))
+    .filter((data): data is string => Boolean(data))
+    .map((data) => JSON.parse(data) as AgentRunEvent);
 }
