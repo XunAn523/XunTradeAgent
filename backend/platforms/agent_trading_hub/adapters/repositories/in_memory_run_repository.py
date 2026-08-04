@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from typing import Any
 
-from platforms.agent_trading_hub.domain.models import AnalysisRun, RunEvent
+from platforms.agent_trading_hub.domain.models import AnalysisRun, AnalysisSnapshot, RunEvent, RunState
 
 
 class InMemoryAgentRunRepository:
@@ -14,6 +15,8 @@ class InMemoryAgentRunRepository:
         self._idempotency: dict[tuple[str, str], str] = {}
         self._events: dict[str, list[RunEvent]] = {}
         self._messages: dict[str, list[tuple[str, str]]] = {}
+        self._snapshots: dict[str, AnalysisSnapshot] = {}
+        self._artifacts: dict[str, list[dict[str, Any]]] = {}
         self._lock = asyncio.Lock()
 
     async def find_by_idempotency(self, workspace_id: str, idempotency_key: str) -> AnalysisRun | None:
@@ -25,6 +28,42 @@ class InMemoryAgentRunRepository:
         async with self._lock:
             run = self._runs.get(run_id)
             return deepcopy(run) if run is not None else None
+
+    async def find_latest_completed(
+        self,
+        workspace_id: str,
+        snapshot: AnalysisSnapshot,
+    ) -> AnalysisRun | None:
+        recent = await self.find_recent_completed(workspace_id, snapshot, limit=1)
+        return recent[0] if recent else None
+
+    async def find_recent_completed(
+        self,
+        workspace_id: str,
+        snapshot: AnalysisSnapshot,
+        limit: int = 5,
+    ) -> list[AnalysisRun]:
+        async with self._lock:
+            matches = [
+                run
+                for run in self._runs.values()
+                if run.workspace_id == workspace_id
+                and run.state is RunState.COMPLETED
+                and run.snapshot.instrument_id == snapshot.instrument_id
+                and run.snapshot.timeframe == snapshot.timeframe
+                and run.snapshot.profile.provider_id == snapshot.profile.provider_id
+            ]
+            ordered = sorted(matches, key=lambda run: run.created_at, reverse=True)
+            return deepcopy(ordered[: max(1, limit)])
+
+    async def save_snapshot(self, snapshot: AnalysisSnapshot) -> None:
+        async with self._lock:
+            self._snapshots[snapshot.snapshot_id] = deepcopy(snapshot)
+
+    async def get_snapshot(self, snapshot_id: str) -> AnalysisSnapshot | None:
+        async with self._lock:
+            snapshot = self._snapshots.get(snapshot_id)
+            return deepcopy(snapshot) if snapshot is not None else None
 
     async def create(self, run: AnalysisRun) -> None:
         async with self._lock:
@@ -55,6 +94,22 @@ class InMemoryAgentRunRepository:
     async def append_message(self, run_id: str, role: str, content: str) -> None:
         async with self._lock:
             self._messages.setdefault(run_id, []).append((role, content))
+
+    async def append_artifact(
+        self,
+        run_id: str,
+        stage: str,
+        artifact_kind: str,
+        payload: dict[str, Any],
+    ) -> None:
+        async with self._lock:
+            self._artifacts.setdefault(run_id, []).append(
+                {
+                    "stage": stage,
+                    "artifact_kind": artifact_kind,
+                    "payload": deepcopy(payload),
+                }
+            )
 
     async def close(self) -> None:
         return None

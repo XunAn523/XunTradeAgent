@@ -64,3 +64,21 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 执行 `python -m scripts.migrate` 后，`CATALOG_BACKEND=postgres` 会默认启用 `WATCHLIST_BACKEND=postgres`，将自选写入 PostgreSQL。无 PostgreSQL 的本地启动仍使用进程内存回退，方便前端开发但重启后不保留收藏。
 
 东财数据仅用于展示；它不会写入 K 线数据库，也不能用于回测、Agent 信号或 Paper 交易。
+
+## Agent 两阶段分析与审计
+
+执行 `python -m scripts.migrate` 时必须包含 `0006_agent_analysis_artifacts.sql`。该迁移会持久化每份 Agent 输入快照的完整规范化 K 线，并以追加方式保存 Stage 1、Stage 2、策略路由、语义校验和模型审计记录。运行时也会在本地 `backend/var/agent_audit/` 生成 JSON 审计副本；该目录被 Git 忽略。
+
+默认 `AGENT_ANALYSIS_ENGINE=deterministic`，使用 PA 风格确定性回退引擎，但仍按独立 Stage 1/Stage 2 编排、校验和审计。接入任一 OpenAI 兼容模型服务时设置：
+
+```powershell
+$env:AGENT_ANALYSIS_ENGINE='openai_compatible'
+$env:AGENT_LLM_BASE_URL='https://<provider>/v1'
+$env:AGENT_LLM_API_KEY='<local-secret>'
+$env:AGENT_LLM_MODEL='<model-name>'
+# Optional: 45 seconds and two retries are defaults.
+$env:AGENT_LLM_TIMEOUT_SECONDS='45'
+$env:AGENT_LLM_MAX_RETRIES='2'
+```
+
+LLM 路径严格执行“市场诊断 → 策略文件路由与历史经验 → 交易决策”。所有输入均为数据中台的规范化闭合 K 线；Stage 2 的 JSON 会校验来源权限、K 线引用、止损字段（字段必须存在且可为 `null`）、可选止盈、方向价格关系与首个止盈的风险收益比。`POST /v1/workspaces/{workspace_id}/incremental-runs` 是数据中台在产生新闭合 K 线后调用的增量入口；未传 `parent_run_id` 时会自动绑定同数据源、同标的、同周期的最近完成运行。

@@ -1,0 +1,67 @@
+"""Provider-neutral, two-stage analysis engine contract.
+
+The contract deliberately accepts canonical Agent snapshots and returns only
+canonical diagnosis/decision payloads.  It lets a PA-style deterministic engine
+and an OpenAI-compatible LLM engine coexist without coupling the Agent hub to a
+desktop GUI, a raw provider payload, or a broker SDK.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from platforms.agent_trading_hub.domain.models import AnalysisSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class IncrementalAnalysisContext:
+    """Auditable context carried from the preceding completed run."""
+
+    parent_run_id: str | None = None
+    new_closed_bar_count: int = 0
+    previous_diagnosis: dict[str, Any] | None = None
+    previous_decision: dict[str, Any] | None = None
+    strategy_context: tuple[str, ...] = ()
+    strategy_definitions: tuple[dict[str, Any], ...] = ()
+    experience_entries: tuple[dict[str, Any], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "parent_run_id": self.parent_run_id,
+            "new_closed_bar_count": self.new_closed_bar_count,
+            "has_previous_diagnosis": self.previous_diagnosis is not None,
+            "has_previous_decision": self.previous_decision is not None,
+            "strategy_context": list(self.strategy_context),
+            "strategy_definitions": list(self.strategy_definitions),
+            "experience_entry_count": len(self.experience_entries),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class EngineStageResult:
+    """Normalized stage payload plus replayable engine audit artifacts."""
+
+    payload: dict[str, Any]
+    audit: dict[str, Any] = field(default_factory=dict)
+
+
+class TwoStageAnalysisEngine(Protocol):
+    """PA-compatible two-stage engine boundary used by ``RunAnalysis``."""
+
+    engine_id: str
+
+    async def diagnose(
+        self,
+        snapshot: AnalysisSnapshot,
+        objective: str,
+        context: IncrementalAnalysisContext,
+    ) -> EngineStageResult: ...
+
+    async def decide(
+        self,
+        snapshot: AnalysisSnapshot,
+        objective: str,
+        diagnosis: dict[str, Any],
+        context: IncrementalAnalysisContext,
+    ) -> EngineStageResult: ...

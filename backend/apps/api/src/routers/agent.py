@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -57,6 +57,7 @@ async def create_snapshot(
             refresh=payload.refresh,
         )
     )
+    await services.runs.register_snapshot(snapshot)
     return {"snapshot": snapshot.to_dict()}
 
 
@@ -70,9 +71,7 @@ async def snapshot_bars(
     The chart must show the same closed bars that flow into the Agent decision;
     an optional forming bar is visual context only and remains flagged as open.
     """
-    snapshot = services.inputs.get(snapshot_id)
-    if snapshot is None:
-        raise HTTPException(status_code=404, detail="Agent analysis snapshot was not found")
+    snapshot = await services.runs.snapshot(snapshot_id)
     bars = [*snapshot.closed_bars]
     if snapshot.forming_bar is not None:
         bars.append(snapshot.forming_bar)
@@ -101,6 +100,31 @@ async def create_run(
         idempotency_key=payload.idempotency_key,
     )
     return {"created": created, "run": run.to_dict()}
+
+
+@router.post("/workspaces/{workspace_id}/incremental-runs")
+async def create_incremental_run(
+    workspace_id: str,
+    payload: CreateRunRequest,
+    services: AgentServices = Depends(get_agent_services),
+) -> dict[str, object]:
+    """Data-platform trigger for a new closed K-line snapshot.
+
+    When ``parent_run_id`` is omitted, the Agent locates the latest completed
+    run for the same provider, canonical instrument, and timeframe, then passes
+    the exact closed-bar delta and compact historical experience to both stages.
+    """
+    run, created = await services.runs.start(
+        workspace_id=workspace_id,
+        thread_id=payload.thread_id,
+        mode=payload.mode,
+        snapshot_id=payload.snapshot_id,
+        snapshot_hash=payload.snapshot_hash,
+        objective=payload.objective,
+        parent_run_id=payload.parent_run_id,
+        idempotency_key=payload.idempotency_key,
+    )
+    return {"created": created, "run": run.to_dict(), "trigger": "new_closed_bar"}
 
 
 @router.get("/runs/{run_id}")
@@ -155,6 +179,7 @@ async def capabilities(services: AgentServices = Depends(get_agent_services)) ->
         ],
         "mcp": [
             {"name": "market.snapshot", "creates_order": False},
+            {"name": "agent.incremental_analysis", "creates_order": False},
             {"name": "factor.signal", "creates_order": False, "status": "reserved"},
             {"name": "trading.create_intent", "creates_order": False, "status": "reserved"},
             {"name": "trading.precheck", "creates_order": False, "status": "reserved"},

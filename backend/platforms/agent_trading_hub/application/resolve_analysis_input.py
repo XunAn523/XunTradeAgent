@@ -99,6 +99,14 @@ class AnalysisInputGateway:
     def get(self, snapshot_id: str) -> AnalysisSnapshot | None:
         return self._snapshots.get(snapshot_id)
 
+    def remember(self, snapshot: AnalysisSnapshot) -> None:
+        """Warm the process-local cache from the durable snapshot authority.
+
+        The in-process cache keeps the request path fast, but it is never the
+        only location in which an Agent input snapshot can be recovered.
+        """
+        self._snapshots[snapshot.snapshot_id] = snapshot
+
     async def _resolve_eastmoney(
         self, profile: AnalysisSourceProfile, request: AnalysisInputRequest
     ) -> AnalysisSnapshot:

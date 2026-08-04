@@ -117,3 +117,8 @@ class AgentSourceCapabilityError(DataHubError):
 class AgentTradeSignalInvalidError(DataHubError):
     code = "TRADE_SIGNAL_INVALID"
     status_code = 422
+
+
+class AgentModelUnavailableError(DataHubError):
+    code = "AGENT_MODEL_UNAVAILABLE"
+    status_code = 503

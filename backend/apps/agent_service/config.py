@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from apps.market_gateway.config import MarketGatewaySettings
 
@@ -10,6 +11,13 @@ from apps.market_gateway.config import MarketGatewaySettings
 class AgentSettings:
     run_backend: str
     database_url: str
+    analysis_engine: str
+    llm_base_url: str
+    llm_api_key: str
+    llm_model: str
+    llm_timeout_seconds: int
+    llm_max_retries: int
+    audit_dir: str
 
     @classmethod
     def from_environment(cls) -> "AgentSettings":
@@ -18,4 +26,14 @@ class AgentSettings:
         return cls(
             run_backend=os.getenv("AGENT_RUN_BACKEND", default_backend).casefold(),
             database_url=market.database_url,
+            analysis_engine=os.getenv("AGENT_ANALYSIS_ENGINE", "deterministic").casefold(),
+            llm_base_url=os.getenv("AGENT_LLM_BASE_URL", ""),
+            llm_api_key=os.getenv("AGENT_LLM_API_KEY", ""),
+            llm_model=os.getenv("AGENT_LLM_MODEL", ""),
+            llm_timeout_seconds=max(5, int(os.getenv("AGENT_LLM_TIMEOUT_SECONDS", "45"))),
+            llm_max_retries=max(0, int(os.getenv("AGENT_LLM_MAX_RETRIES", "2"))),
+            audit_dir=os.getenv(
+                "AGENT_AUDIT_DIR",
+                str(Path(__file__).resolve().parents[2] / "var" / "agent_audit"),
+            ),
         )

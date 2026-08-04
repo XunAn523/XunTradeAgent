@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from platforms.agent_trading_hub.domain.models import (
@@ -15,15 +17,15 @@ from platforms.agent_trading_hub.domain.models import (
     RunMode,
     RunState,
 )
+from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
+from platforms.data_hub.domain.quality import QualityStatus
+from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.shared.kernel.errors import AgentSnapshotHashMismatchError
 from platforms.shared.kernel.ids import new_uuid7
 
 
 class PostgresAgentRunRepository:
-    """PostgreSQL authority for Agent metadata, results, and SSE replay events.
-
-    Snapshot JSON deliberately excludes CanonicalMarketBar arrays.  Live market data
-    remains a data-hub cache concern, while this repository preserves provenance.
-    """
+    """PostgreSQL authority for Agent runs, input evidence, and audit artifacts."""
 
     def __init__(self, database_url: str) -> None:
         self._database_url = database_url
@@ -46,6 +48,100 @@ class PostgresAgentRunRepository:
         pool = await self._get_pool()
         record = await pool.fetchrow("select * from analysis_runs where run_id = $1", run_id)
         return self._run_from_record(record) if record is not None else None
+
+    async def find_latest_completed(
+        self,
+        workspace_id: str,
+        snapshot: AnalysisSnapshot,
+    ) -> AnalysisRun | None:
+        recent = await self.find_recent_completed(workspace_id, snapshot, limit=1)
+        return recent[0] if recent else None
+
+    async def find_recent_completed(
+        self,
+        workspace_id: str,
+        snapshot: AnalysisSnapshot,
+        limit: int = 5,
+    ) -> list[AnalysisRun]:
+        pool = await self._get_pool()
+        records = await pool.fetch(
+            """
+            select * from analysis_runs
+             where workspace_id = $1
+               and state = 'completed'
+               and snapshot ->> 'instrument_id' = $2
+               and snapshot ->> 'timeframe' = $3
+               and snapshot ->> 'provider_id' = $4
+             order by created_at desc
+             limit $5
+            """,
+            workspace_id,
+            snapshot.instrument_id,
+            snapshot.timeframe,
+            snapshot.profile.provider_id,
+            max(1, limit),
+        )
+        return [self._run_from_record(record) for record in records]
+
+    async def save_snapshot(self, snapshot: AnalysisSnapshot) -> None:
+        pool = await self._get_pool()
+        metadata = {
+            **snapshot.to_dict(),
+            "forming_bar": snapshot.forming_bar.to_dict() if snapshot.forming_bar is not None else None,
+        }
+        bars = [bar.to_dict() for bar in snapshot.closed_bars]
+        content = json.dumps(
+            {"metadata": metadata, "bars": bars},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        await pool.execute(
+            """
+            insert into agent_snapshot_artifacts (
+                snapshot_id, snapshot_hash, provider_id, source_profile, replayability,
+                metadata, bars, content_sha256
+            ) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)
+            on conflict (snapshot_id) do nothing
+            """,
+            snapshot.snapshot_id,
+            snapshot.snapshot_hash,
+            snapshot.profile.provider_id,
+            snapshot.profile.profile,
+            snapshot.profile.replayability.value,
+            json.dumps(metadata),
+            json.dumps(bars),
+            hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        )
+
+    async def get_snapshot(self, snapshot_id: str) -> AnalysisSnapshot | None:
+        pool = await self._get_pool()
+        record = await pool.fetchrow(
+            "select metadata, bars, content_sha256 from agent_snapshot_artifacts where snapshot_id = $1",
+            snapshot_id,
+        )
+        if record is None:
+            return None
+        metadata = self._decode_json(record["metadata"]) or {}
+        bars = self._decode_json_value(record["bars"])
+        content = json.dumps(
+            {"metadata": metadata, "bars": bars},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if hashlib.sha256(content.encode("utf-8")).hexdigest() != record["content_sha256"]:
+            raise AgentSnapshotHashMismatchError("Persisted snapshot artifact content hash does not match")
+        snapshot = self._snapshot_from_payload(metadata, bars)
+        canonical_bars = json.dumps(
+            [bar.to_dict() for bar in snapshot.closed_bars],
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if hashlib.sha256(canonical_bars.encode("utf-8")).hexdigest() != snapshot.snapshot_hash:
+            raise AgentSnapshotHashMismatchError("Persisted snapshot bar hash does not match")
+        return snapshot
 
     async def create(self, run: AnalysisRun) -> None:
         pool = await self._get_pool()
@@ -218,6 +314,26 @@ class PostgresAgentRunRepository:
             content,
         )
 
+    async def append_artifact(
+        self,
+        run_id: str,
+        stage: str,
+        artifact_kind: str,
+        payload: dict[str, Any],
+    ) -> None:
+        pool = await self._get_pool()
+        await pool.execute(
+            """
+            insert into agent_run_artifacts (artifact_id, run_id, stage, artifact_kind, payload)
+            values ($1, $2, $3, $4, $5::jsonb)
+            """,
+            new_uuid7(),
+            run_id,
+            stage,
+            artifact_kind,
+            json.dumps(payload),
+        )
+
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.close()
@@ -245,36 +361,7 @@ class PostgresAgentRunRepository:
     @classmethod
     def _run_from_record(cls, record: Any) -> AnalysisRun:
         snapshot_payload = cls._decode_json(record["snapshot"])
-        profile = AnalysisSourceProfile(
-            provider_id=snapshot_payload["provider_id"],
-            profile=snapshot_payload["source_profile"],
-            analysis_mode=AnalysisMode(snapshot_payload["analysis_mode"]),
-            replayability=Replayability(snapshot_payload["replayability"]),
-            allowed_run_modes=frozenset(RunMode(item) for item in snapshot_payload["allowed_run_modes"]),
-            allow_forming_context=bool(snapshot_payload["allow_forming_context"]),
-            allow_factor_signal=bool(snapshot_payload["allow_factor_signal"]),
-            allow_order_intent=bool(snapshot_payload["allow_order_intent"]),
-        )
-        snapshot = AnalysisSnapshot(
-            snapshot_id=snapshot_payload["snapshot_id"],
-            snapshot_hash=snapshot_payload["snapshot_hash"],
-            input_hash=snapshot_payload["input_hash"],
-            profile=profile,
-            instrument_id=snapshot_payload["instrument_id"],
-            asset_class=snapshot_payload["asset_class"],
-            venue_id=snapshot_payload["venue_id"],
-            timeframe=snapshot_payload["timeframe"],
-            as_of=datetime.fromisoformat(snapshot_payload["as_of"]),
-            observed_at=datetime.fromisoformat(snapshot_payload["observed_at"]),
-            cache_state=snapshot_payload["cache_state"],
-            quality_status=snapshot_payload["quality_status"],
-            symbol_mapping_version=snapshot_payload["symbol_mapping_version"],
-            transformer_version=snapshot_payload["transformer_version"],
-            closed_bars=(),
-            forming_bar=None,
-            fixture_version=snapshot_payload.get("fixture_version"),
-            artifact_sha256=snapshot_payload.get("artifact_sha256"),
-        )
+        snapshot = cls._snapshot_from_payload(snapshot_payload, [])
         return AnalysisRun(
             run_id=str(record["run_id"]),
             workspace_id=record["workspace_id"],
@@ -313,3 +400,78 @@ class PostgresAgentRunRepository:
         if isinstance(value, dict):
             return value
         return json.loads(value)
+
+    @staticmethod
+    def _decode_json_value(value: Any) -> Any:
+        if isinstance(value, (dict, list)):
+            return value
+        return json.loads(value)
+
+    @classmethod
+    def _snapshot_from_payload(
+        cls,
+        snapshot_payload: dict[str, Any],
+        bars_payload: Any,
+    ) -> AnalysisSnapshot:
+        profile = AnalysisSourceProfile(
+            provider_id=snapshot_payload["provider_id"],
+            profile=snapshot_payload["source_profile"],
+            analysis_mode=AnalysisMode(snapshot_payload["analysis_mode"]),
+            replayability=Replayability(snapshot_payload["replayability"]),
+            allowed_run_modes=frozenset(RunMode(item) for item in snapshot_payload["allowed_run_modes"]),
+            allow_forming_context=bool(snapshot_payload["allow_forming_context"]),
+            allow_factor_signal=bool(snapshot_payload["allow_factor_signal"]),
+            allow_order_intent=bool(snapshot_payload["allow_order_intent"]),
+        )
+        closed_bars = tuple(cls._bar_from_payload(item) for item in bars_payload)
+        forming_payload = snapshot_payload.get("forming_bar")
+        return AnalysisSnapshot(
+            snapshot_id=snapshot_payload["snapshot_id"],
+            snapshot_hash=snapshot_payload["snapshot_hash"],
+            input_hash=snapshot_payload["input_hash"],
+            profile=profile,
+            instrument_id=snapshot_payload["instrument_id"],
+            asset_class=snapshot_payload["asset_class"],
+            venue_id=snapshot_payload["venue_id"],
+            timeframe=snapshot_payload["timeframe"],
+            as_of=datetime.fromisoformat(snapshot_payload["as_of"]),
+            observed_at=datetime.fromisoformat(snapshot_payload["observed_at"]),
+            cache_state=snapshot_payload["cache_state"],
+            quality_status=snapshot_payload["quality_status"],
+            symbol_mapping_version=snapshot_payload["symbol_mapping_version"],
+            transformer_version=snapshot_payload["transformer_version"],
+            closed_bars=closed_bars,
+            forming_bar=cls._bar_from_payload(forming_payload) if forming_payload else None,
+            fixture_version=snapshot_payload.get("fixture_version"),
+            artifact_sha256=snapshot_payload.get("artifact_sha256"),
+        )
+
+    @staticmethod
+    def _bar_from_payload(payload: dict[str, Any]) -> CanonicalMarketBar:
+        source = payload["source"]
+        derived = payload.get("derived_from_timeframe")
+        return CanonicalMarketBar(
+            instrument_id=payload["instrument_id"],
+            timeframe=CanonicalTimeframe(payload["timeframe"]),
+            open_time=datetime.fromisoformat(payload["open_time"]),
+            close_time=datetime.fromisoformat(payload["close_time"]),
+            open=Decimal(payload["open"]),
+            high=Decimal(payload["high"]),
+            low=Decimal(payload["low"]),
+            close=Decimal(payload["close"]),
+            volume=Decimal(payload["volume"]) if payload.get("volume") is not None else None,
+            turnover=Decimal(payload["turnover"]) if payload.get("turnover") is not None else None,
+            price_currency=payload["price_currency"],
+            price_basis=payload["price_basis"],
+            volume_unit=payload["volume_unit"],
+            is_closed=bool(payload["is_closed"]),
+            source=BarSource(
+                provider_id=source["provider_id"],
+                provider_schema_version=source["provider_schema_version"],
+                mapping_version=source["mapping_version"],
+                transformer_version=source["transformer_version"],
+            ),
+            revision=int(payload.get("revision", 1)),
+            quality_status=QualityStatus(payload["quality_status"]),
+            derived_from_timeframe=CanonicalTimeframe(derived) if derived else None,
+        )

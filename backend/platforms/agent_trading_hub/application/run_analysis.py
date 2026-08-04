@@ -1,11 +1,24 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import hashlib
+import json
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from platforms.agent_trading_hub.adapters.pa_agent.price_action_adapter import PAAgentPriceActionAdapter
+from platforms.agent_trading_hub.adapters.pa_agent.deterministic_engine import DeterministicPAEngine
+from platforms.agent_trading_hub.application.analysis_validation import (
+    validate_decision,
+    validate_diagnosis,
+)
 from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputGateway
-from platforms.agent_trading_hub.domain.models import AnalysisRun, RunEvent, RunMode, RunState
+from platforms.agent_trading_hub.application.strategy_routing import StrategyRouter
+from platforms.agent_trading_hub.ports.audit_store import AgentAuditStore, NullAgentAuditStore
+from platforms.agent_trading_hub.domain.models import AnalysisRun, AnalysisSnapshot, RunEvent, RunMode, RunState
+from platforms.agent_trading_hub.ports.analysis_engine import (
+    IncrementalAnalysisContext,
+    TwoStageAnalysisEngine,
+)
 from platforms.agent_trading_hub.ports.run_repository import AgentRunRepository
 from platforms.shared.kernel.errors import (
     AgentRunNotFoundError,
@@ -19,7 +32,13 @@ from platforms.shared.kernel.ids import new_uuid7
 
 
 class RunAnalysis:
-    """Transactional two-stage Agent workflow with append-only frontend events."""
+    """Auditable two-stage Agent workflow over canonical data snapshots.
+
+    A run never hands a raw provider response to an engine.  Its input snapshot
+    is content-hashed, persisted before analysis, and reused as the sole Stage 1
+    / Stage 2 evidence source.  The engine can be a deterministic PA fallback
+    or a configured OpenAI-compatible two-stage LLM implementation.
+    """
 
     _terminal_states = frozenset({RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED})
 
@@ -27,11 +46,31 @@ class RunAnalysis:
         self,
         inputs: AnalysisInputGateway,
         repository: AgentRunRepository,
-        engine: PAAgentPriceActionAdapter | None = None,
+        engine: TwoStageAnalysisEngine | None = None,
+        strategy_router: StrategyRouter | None = None,
+        audit_store: AgentAuditStore | None = None,
     ) -> None:
         self._inputs = inputs
         self._repository = repository
-        self._engine = engine or PAAgentPriceActionAdapter()
+        self._engine = engine or DeterministicPAEngine()
+        self._strategy_router = strategy_router or StrategyRouter()
+        self._audit_store = audit_store or NullAgentAuditStore()
+
+    async def register_snapshot(self, snapshot: AnalysisSnapshot) -> None:
+        """Persist input evidence as soon as it is materialized by Data Hub."""
+        self._inputs.remember(snapshot)
+        await self._repository.save_snapshot(snapshot)
+        await self._audit_store.save_snapshot(snapshot)
+
+    async def snapshot(self, snapshot_id: str) -> AnalysisSnapshot:
+        cached = self._inputs.get(snapshot_id)
+        if cached is not None:
+            return cached
+        snapshot = await self._repository.get_snapshot(snapshot_id)
+        if snapshot is None:
+            raise AgentSnapshotNotFoundError(f"Snapshot '{snapshot_id}' does not exist")
+        self._inputs.remember(snapshot)
+        return snapshot
 
     async def start(
         self,
@@ -48,15 +87,20 @@ class RunAnalysis:
         existing = await self._repository.find_by_idempotency(workspace_id, idempotency_key)
         if existing is not None:
             return existing, False
-        snapshot = self._inputs.get(snapshot_id)
-        if snapshot is None:
-            raise AgentSnapshotNotFoundError("Snapshot is not available in the active Agent session")
+        snapshot = await self.snapshot(snapshot_id)
         if snapshot.snapshot_hash != snapshot_hash:
             raise AgentSnapshotHashMismatchError("Snapshot hash does not match the validated snapshot")
         if mode not in snapshot.profile.allowed_run_modes:
             raise AgentSourceCapabilityError(
                 f"Source profile '{snapshot.profile.profile}' does not allow '{mode.value}' runs"
             )
+
+        recent_runs = await self._repository.find_recent_completed(workspace_id, snapshot, limit=5)
+        parent = await self._resolve_parent(workspace_id, parent_run_id, recent_runs)
+        incremental = await self._incremental_context(snapshot, parent, recent_runs)
+        await self._repository.save_snapshot(snapshot)
+        await self._audit_store.save_snapshot(snapshot)
+
         now = datetime.now(timezone.utc)
         run = AnalysisRun(
             run_id=new_uuid7(),
@@ -70,10 +114,26 @@ class RunAnalysis:
             state=RunState.CREATED,
             created_at=now,
             updated_at=now,
-            parent_run_id=parent_run_id,
+            parent_run_id=incremental.parent_run_id,
         )
         await self._repository.create(run)
-        await self._emit(run, "plan_updated", {"objective": run.objective})
+        await self._record_artifact(
+            run,
+            "input",
+            "snapshot_reference",
+            {
+                "snapshot_id": snapshot.snapshot_id,
+                "snapshot_hash": snapshot.snapshot_hash,
+                "closed_bar_count": len(snapshot.closed_bars),
+                "profile": snapshot.profile.to_dict(),
+            },
+        )
+        await self._record_artifact(run, "incremental", "context", incremental.to_dict())
+        await self._emit(
+            run,
+            "plan_updated",
+            {"objective": run.objective, "incremental": incremental.to_dict(), "engine_id": self._engine.engine_id},
+        )
         try:
             await self._transition(run, RunState.QUEUED)
             await self._transition(run, RunState.LOADING_SNAPSHOT)
@@ -83,20 +143,40 @@ class RunAnalysis:
                 "tool_completed",
                 {"tool": "market.snapshot", "snapshot": snapshot.to_dict()},
             )
+
             await self._transition(run, RunState.DIAGNOSING)
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage1"})
-            outcome = self._engine.evaluate(snapshot, run.objective)
-            run.diagnosis = outcome.diagnosis
+            stage1 = await self._engine.diagnose(snapshot, run.objective, incremental)
+            diagnosis_validation = validate_diagnosis(snapshot, stage1.payload)
+            run.diagnosis = stage1.payload
             run.updated_at = datetime.now(timezone.utc)
             await self._repository.save(run)
+            await self._record_artifact(run, "stage1", "engine_audit", stage1.audit)
+            await self._record_artifact(run, "validation", "stage1", diagnosis_validation)
             await self._emit(run, "decision_updated", {"stage": "stage1", "diagnosis": run.diagnosis})
             await self._emit(run, "tool_completed", {"tool": "price-action-decision.stage1"})
+
+            route = self._strategy_router.route(snapshot, run.diagnosis)
+            incremental = replace(
+                incremental,
+                strategy_context=route.strategy_ids,
+                strategy_definitions=route.definitions,
+            )
+            await self._record_artifact(run, "stage2", "strategy_route", route.to_dict())
             await self._transition(run, RunState.DECIDING)
             await self._emit(run, "tool_started", {"tool": "price-action-decision.stage2"})
-            run.decision = outcome.decision
-            run.signal = self._signal_for_run(run, outcome.signal_draft)
+            stage2 = await self._engine.decide(snapshot, run.objective, run.diagnosis, incremental)
+            decision_validation = validate_decision(snapshot, run.diagnosis, stage2.payload)
+            run.decision = {
+                **stage2.payload,
+                "strategy_ids": list(route.strategy_ids),
+                "decision_trace_hash": self._decision_trace_hash(stage2.payload),
+            }
+            run.signal = self._signal_for_run(run, run.decision)
             run.updated_at = datetime.now(timezone.utc)
             await self._repository.save(run)
+            await self._record_artifact(run, "stage2", "engine_audit", stage2.audit)
+            await self._record_artifact(run, "validation", "stage2", decision_validation)
             await self._emit(run, "decision_updated", {"stage": "stage2", "decision": run.decision})
             await self._emit(run, "artifact_created", {"kind": "trade_signal", "signal": run.signal})
             await self._emit(run, "tool_completed", {"tool": "price-action-decision.stage2"})
@@ -131,11 +211,75 @@ class RunAnalysis:
         await self._emit(run, "plan_updated", {"steering": content})
         return run
 
+    async def _resolve_parent(
+        self,
+        workspace_id: str,
+        requested_parent_run_id: str | None,
+        recent_runs: list[AnalysisRun],
+    ) -> AnalysisRun | None:
+        if requested_parent_run_id is None:
+            return recent_runs[0] if recent_runs else None
+        parent = await self._repository.get(requested_parent_run_id)
+        if parent is None or parent.workspace_id != workspace_id:
+            raise AgentRunNotFoundError(f"Parent run '{requested_parent_run_id}' does not exist in this workspace")
+        if parent.state is not RunState.COMPLETED:
+            raise AgentRunStateConflictError("An incremental parent run must be completed")
+        return parent
+
+    async def _incremental_context(
+        self,
+        snapshot: AnalysisSnapshot,
+        parent: AnalysisRun | None,
+        recent_runs: list[AnalysisRun],
+    ) -> IncrementalAnalysisContext:
+        parent_snapshot = await self._repository.get_snapshot(parent.snapshot.snapshot_id) if parent else None
+        new_closed_bar_count = 0
+        if parent_snapshot and parent_snapshot.closed_bars:
+            anchor = parent_snapshot.closed_bars[-1].close_time
+            new_closed_bar_count = sum(bar.close_time > anchor for bar in snapshot.closed_bars)
+        elif parent and parent.snapshot.snapshot_hash != snapshot.snapshot_hash:
+            # A legacy run without a durable bar artifact is still a useful audit
+            # parent, but cannot prove an exact delta.
+            new_closed_bar_count = len(snapshot.closed_bars)
+
+        experiences = tuple(self._experience_entry(item) for item in recent_runs)
+        return IncrementalAnalysisContext(
+            parent_run_id=parent.run_id if parent else None,
+            new_closed_bar_count=new_closed_bar_count,
+            previous_diagnosis=parent.diagnosis if parent else None,
+            previous_decision=parent.decision if parent else None,
+            experience_entries=experiences,
+        )
+
+    @staticmethod
+    def _experience_entry(run: AnalysisRun) -> dict[str, Any]:
+        decision = run.decision or {}
+        diagnosis = run.diagnosis or {}
+        trend = diagnosis.get("trend") if isinstance(diagnosis.get("trend"), dict) else {}
+        return {
+            "run_id": run.run_id,
+            "snapshot_hash": run.snapshot.snapshot_hash,
+            "as_of": run.snapshot.as_of.isoformat(),
+            "trend": trend.get("direction"),
+            "trade_action": decision.get("trade_action"),
+            "confidence": decision.get("confidence"),
+        }
+
     async def _transition(self, run: AnalysisRun, state: RunState) -> None:
         run.state = state
         run.updated_at = datetime.now(timezone.utc)
         await self._repository.save(run)
         await self._emit(run, "phase_changed", {"state": state.value})
+
+    async def _record_artifact(
+        self,
+        run: AnalysisRun,
+        stage: str,
+        artifact_kind: str,
+        payload: dict[str, Any],
+    ) -> None:
+        await self._repository.append_artifact(run.run_id, stage, artifact_kind, payload)
+        await self._audit_store.append_artifact(run.run_id, stage, artifact_kind, payload)
 
     async def _emit(self, run: AnalysisRun, event_type: str, payload: dict[str, Any]) -> None:
         previous = await self._repository.list_events(run.run_id)
@@ -151,14 +295,31 @@ class RunAnalysis:
             )
         )
 
-    @staticmethod
-    def _signal_for_run(run: AnalysisRun, draft: dict[str, Any]) -> dict[str, Any]:
+    def _signal_for_run(self, run: AnalysisRun, decision: dict[str, Any]) -> dict[str, Any]:
         if run.snapshot.profile.profile == "LIVE_OBSERVATION":
             status = "observation_only"
         elif run.mode is RunMode.PAPER:
             status = "paper_candidate"
         else:
             status = "research_only"
+        signal_fields = (
+            "trade_action",
+            "side",
+            "position_effect",
+            "order_kind",
+            "entry_price",
+            "stop_loss_price",
+            "protection_mode",
+            "take_profits",
+            "confidence",
+            "decision_trace_hash",
+            "expires_at",
+        )
+        signal = {field: decision.get(field) for field in signal_fields}
+        signal["decision_trace_hash"] = signal["decision_trace_hash"] or self._decision_trace_hash(decision)
+        signal["expires_at"] = signal["expires_at"] or (
+            run.snapshot.as_of + self._expiry(run.snapshot.timeframe)
+        ).isoformat()
         return {
             "signal_id": new_uuid7(),
             "run_id": run.run_id,
@@ -168,12 +329,34 @@ class RunAnalysis:
             "replayability": run.snapshot.profile.replayability.value,
             "instrument_id": run.snapshot.instrument_id,
             "instrument_spec_version": "unresolved-mvp",
-            "decision_policy_version": "pa-price-action-mvp-v1",
-            "strategy_version": None,
+            "decision_policy_version": self._engine.engine_id,
+            "strategy_version": (decision.get("strategy_ids") or [None])[0],
             "risk_budget": {"amount": "2000.00", "currency": "CNY"},
             "status": status,
-            **draft,
+            **signal,
         }
+
+    @staticmethod
+    def _decision_trace_hash(decision: dict[str, Any]) -> str:
+        value = decision.get("decision_trace_hash")
+        if isinstance(value, str) and value:
+            return value
+        trace = decision.get("decision_trace", [])
+        encoded = json.dumps(trace, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _expiry(timeframe: str) -> timedelta:
+        return {
+            "1m": timedelta(minutes=5),
+            "5m": timedelta(minutes=20),
+            "15m": timedelta(hours=1),
+            "30m": timedelta(hours=2),
+            "1h": timedelta(hours=4),
+            "4h": timedelta(hours=12),
+            "1d": timedelta(days=2),
+            "1month": timedelta(days=35),
+        }.get(timeframe, timedelta(days=1))
 
     @staticmethod
     def _error_payload(error: Exception) -> dict[str, str]:
