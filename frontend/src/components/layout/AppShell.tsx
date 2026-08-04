@@ -82,10 +82,10 @@ export default function AppShell({ children }: AppShellProps) {
             </button>
           ))}
         </div>
-        <div className="workspace-panel__footer"><ShieldCheck size={15} /> 本地 fixture · 无服务端连接</div>
+        <div className="workspace-panel__footer"><ShieldCheck size={15} /> 研究来源与运行状态按页面显示</div>
       </aside>}
 
-      <main className={`app-main${usesResearchPanels ? '' : ' app-main--full'}`}><div className="app-main__topbar">{usesResearchPanels && <button type="button" className="topbar-toggle" onClick={() => setWorkspaceOpen((value) => !value)} aria-label="切换工作区面板">{workspaceOpen ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}</button>}<span>XunTrade Agent · 本地演示环境</span>{usesResearchPanels && <button type="button" className="topbar-toggle context-toggle" onClick={() => setContextOpen((value) => !value)} aria-label="切换上下文面板"><PanelRightOpen size={18} /></button>}</div>{children}</main>
+      <main className={`app-main${usesResearchPanels ? '' : ' app-main--full'}`}><div className="app-main__topbar">{usesResearchPanels && <button type="button" className="topbar-toggle" onClick={() => setWorkspaceOpen((value) => !value)} aria-label="切换工作区面板">{workspaceOpen ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}</button>}<span>XunTrade Agent · 本地开发环境</span>{usesResearchPanels && <button type="button" className="topbar-toggle context-toggle" onClick={() => setContextOpen((value) => !value)} aria-label="切换上下文面板"><PanelRightOpen size={18} /></button>}</div>{children}</main>
 
       {usesResearchPanels && <aside className="context-panel" aria-label="研究上下文">
         <div className="context-panel__header"><span>运行上下文</span><Settings2 size={17} /></div>

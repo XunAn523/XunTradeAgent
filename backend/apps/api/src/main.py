@@ -8,8 +8,10 @@ from fastapi.responses import JSONResponse
 
 from apps.api.src.config import ApiSettings
 from apps.api.src.routers.health import router as health_router
+from apps.api.src.routers.agent import router as agent_router
 from apps.api.src.routers.market import router as market_router
 from apps.api.src.routers.watchlist import router as watchlist_router
+from apps.agent_service.bootstrap import build_agent_services
 from apps.market_gateway.bootstrap import build_services
 from platforms.shared.kernel.errors import DataHubError
 
@@ -20,9 +22,11 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.market_services = build_services()
+        app.state.agent_services = build_agent_services(app.state.market_services)
         try:
             yield
         finally:
+            await app.state.agent_services.close()
             await app.state.market_services.close()
 
     app = FastAPI(title=settings.title, version=settings.version, lifespan=lifespan)
@@ -43,6 +47,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(health_router)
+    app.include_router(agent_router)
     app.include_router(market_router)
     app.include_router(watchlist_router)
     return app

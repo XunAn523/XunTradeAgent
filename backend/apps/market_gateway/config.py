@@ -11,6 +11,7 @@ _LOCAL_ENV_KEYS = frozenset({
     "DATABASE_URL",
     "MARKET_CACHE_BACKEND",
     "REDIS_URL",
+    "AGENT_RUN_BACKEND",
 })
 
 

@@ -10,3 +10,13 @@
 - Target location: `frontend/`.
 - Adaptation: stage-one static visual baseline. All reference server integration, authentication, Supabase, SSE, WebSocket, Sandbox, MCP and market-data calls are excluded; pages use only local fixtures.
 - Maintenance responsibility: XunTradeAgent frontend maintainers.
+
+## PA_Agent Research Logic
+
+- Source project: `D:\荨安\XunTardeAgent\参考\PA_Agent`.
+- Source snapshot: local reference copy inspected on 2026-08-04; the supplied reference directory does not contain Git revision metadata.
+- License: source project `LICENSE`; the project owner confirmed author authorization for reuse in this workspace.
+- Reused/adapted scope: the Stage 1 market-diagnosis → Stage 2 decision separation and EMA/ATR evidence approach from `pa_agent/orchestrator/two_stage.py`, `pa_agent/indicators/ema.py`, `pa_agent/indicators/atr.py`, and the Stage 2 protection-field conventions from `pa_agent/ai/stage2_normalizer.py`.
+- Target location: `backend/platforms/agent_trading_hub/adapters/pa_agent/price_action_adapter.py`.
+- Adaptation: rewritten against canonical Decimal market bars; no PA_Agent Provider, desktop UI, record writer, LLM credential, notification, Broker, or direct order code is imported.
+- Maintenance responsibility: XunTradeAgent backend maintainers.

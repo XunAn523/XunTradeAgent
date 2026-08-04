@@ -1,0 +1,137 @@
+import type { CanonicalTimeframe } from './marketApi';
+
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+
+type ApiErrorPayload = { error?: { code?: string; message?: string } };
+
+export class AgentApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+    this.name = 'AgentApiError';
+  }
+}
+
+export type AgentSourceProfile = {
+  provider_id: string;
+  source_profile: 'REPLAY_DECISION' | 'LIVE_OBSERVATION' | 'LIVE_VERIFIED';
+  analysis_mode: string;
+  replayability: 'REPLAYABLE' | 'EPHEMERAL';
+  allowed_run_modes: Array<'research' | 'paper'>;
+  allow_forming_context: boolean;
+  allow_factor_signal: boolean;
+  allow_order_intent: boolean;
+};
+
+export type AnalysisSnapshot = AgentSourceProfile & {
+  snapshot_id: string;
+  snapshot_hash: string;
+  input_hash: string;
+  instrument_id: string;
+  asset_class: string;
+  venue_id: string;
+  timeframe: CanonicalTimeframe;
+  as_of: string;
+  observed_at: string;
+  cache_state: string;
+  quality_status: string;
+  symbol_mapping_version: string;
+  transformer_version: string;
+  closed_bar_count: number;
+  has_forming_context: boolean;
+  fixture_version: string | null;
+  artifact_sha256: string | null;
+};
+
+export type AgentDiagnosis = {
+  trend: { direction: string; label: string; ema_fast: string; ema_slow: string };
+  market_structure: string;
+  volatility: { label: string; atr_14: string };
+  key_levels: { support: string; resistance: string };
+  confidence: number;
+  quality: string;
+};
+
+export type AgentDecision = {
+  stance: string;
+  trade_action: string;
+  confidence: number;
+  decision_trace: Array<{ node_id: string; question: string; answer: string; reason: string }>;
+};
+
+export type AgentTradeSignal = {
+  signal_id: string;
+  status: 'observation_only' | 'research_only' | 'paper_candidate';
+  instrument_id: string;
+  trade_action: string;
+  entry_price: string | null;
+  stop_loss_price: string | null;
+  protection_mode: 'PRICE' | 'NO_STOP';
+  take_profits: string[];
+  risk_budget: { amount: string; currency: string };
+  confidence: number;
+};
+
+export type AgentRun = {
+  run_id: string;
+  workspace_id: string;
+  mode: 'research' | 'paper';
+  state: string;
+  parent_run_id: string | null;
+  snapshot: AnalysisSnapshot;
+  diagnosis: AgentDiagnosis | null;
+  decision: AgentDecision | null;
+  signal: AgentTradeSignal | null;
+  error: { code: string; message: string } | null;
+};
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      ...init,
+      headers: { Accept: 'application/json', ...init.headers },
+    });
+  } catch {
+    throw new AgentApiError('无法连接 Agent API。请确认后端已在 http://127.0.0.1:8000 启动。', 0);
+  }
+  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
+  if (!response.ok) {
+    throw new AgentApiError(
+      payload.error?.message ?? `Agent API 请求失败（HTTP ${response.status}）`,
+      response.status,
+      payload.error?.code,
+    );
+  }
+  return payload;
+}
+
+export function createAnalysisSnapshot(payload: {
+  provider_id: string;
+  instrument_id: string;
+  timeframe: CanonicalTimeframe;
+  bar_limit: number;
+  include_forming_context: boolean;
+  refresh: boolean;
+}): Promise<{ snapshot: AnalysisSnapshot }> {
+  return request('/v1/data/snapshots', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createAgentRun(workspaceId: string, payload: {
+  mode: 'research' | 'paper';
+  thread_id: string;
+  snapshot_id: string;
+  snapshot_hash: string;
+  objective: string;
+  parent_run_id?: string | null;
+  idempotency_key: string;
+}): Promise<{ created: boolean; run: AgentRun }> {
+  return request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

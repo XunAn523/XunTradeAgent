@@ -77,3 +77,43 @@ class RefreshNotAllowedError(DataHubError):
 class InvalidMarketDataError(DataHubError):
     code = "INVALID_MARKET_DATA"
     status_code = 422
+
+
+class AgentRunNotFoundError(DataHubError):
+    code = "RUN_NOT_FOUND"
+    status_code = 404
+
+
+class AgentRunStateConflictError(DataHubError):
+    code = "RUN_STATE_CONFLICT"
+    status_code = 409
+
+
+class AgentSnapshotNotFoundError(DataHubError):
+    code = "SNAPSHOT_NOT_FOUND"
+    status_code = 404
+
+
+class AgentSnapshotHashMismatchError(DataHubError):
+    code = "SNAPSHOT_HASH_MISMATCH"
+    status_code = 409
+
+
+class AgentSnapshotProviderNotAllowedError(DataHubError):
+    code = "SNAPSHOT_PROVIDER_NOT_ALLOWED"
+    status_code = 422
+
+
+class AgentSnapshotNotClosedError(DataHubError):
+    code = "SNAPSHOT_NOT_CLOSED"
+    status_code = 422
+
+
+class AgentSourceCapabilityError(DataHubError):
+    code = "ANALYSIS_SOURCE_CAPABILITY_MISMATCH"
+    status_code = 422
+
+
+class AgentTradeSignalInvalidError(DataHubError):
+    code = "TRADE_SIGNAL_INVALID"
+    status_code = 422

@@ -18,6 +18,12 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { demoStages } from '../demo/data';
+import {
+  type AgentRun,
+  type AnalysisSnapshot,
+  createAgentRun,
+  createAnalysisSnapshot,
+} from '../services/agentApi';
 import './pages.css';
 import './research-workbench.css';
 import './research-data-actions.css';
@@ -50,22 +56,26 @@ export default function ResearchRunPage() {
   const [runningStage, setRunningStage] = useState<number | null>(null);
   const [activeStage, setActiveStage] = useState<StageKey>('decision');
   const [openTool, setOpenTool] = useState<number | null>(null);
-  const [source, setSource] = useState('eastmoney');
+  const [source, setSource] = useState('eastmoney_public');
   const [timeframe, setTimeframe] = useState('1d');
   const [klineCount, setKlineCount] = useState('300');
-  const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('validated');
+  const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('ready');
+  const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
+  const [run, setRun] = useState<AgentRun | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const isRunning = runningStage !== null;
   const parsedKlineCount = Number(klineCount);
-  const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 5000;
+  const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 500;
   const klineCountLabel = hasValidKlineCount ? `${klineCount} 根` : '数量待填写';
   const stageStatuses = useMemo(() => demoStages.map((_, index) => {
-    if (runningStage === null) return 'completed';
+    if (run?.state === 'completed') return 'completed';
+    if (runningStage === null) return 'pending';
     if (index < runningStage) return 'completed';
     if (index === runningStage) return 'running';
     return 'pending';
-  }), [runningStage]);
+  }), [run?.state, runningStage]);
   const groupStatus = (group: typeof stageGroups[number]) => {
     const statuses = group.steps.map((index) => stageStatuses[index]);
     if (statuses.every((status) => status === 'completed')) return 'completed';
@@ -73,9 +83,9 @@ export default function ResearchRunPage() {
     return 'pending';
   };
 
-  const playDemo = () => {
+  const runAnalysis = async () => {
     if (isRunning) return;
-    if (dataSnapshotState !== 'validated') {
+    if (dataSnapshotState !== 'validated' || !snapshot) {
       setActiveStage('diagnosis');
       setMessages((current) => [...current, {
         role: 'agent',
@@ -86,61 +96,95 @@ export default function ResearchRunPage() {
     }
     setRunningStage(0);
     setActiveStage('diagnosis');
-    demoStages.forEach((stage, index) => {
-      window.setTimeout(() => {
-        setRunningStage(index + 1 < demoStages.length ? index + 1 : null);
-        if (index === 2) setActiveStage('decision');
-        setMessages((current) => [...current, {
-          role: 'agent',
-          text: `${stage.tool} 已完成：${stage.detail}`,
-          type: 'tool',
-        }]);
-      }, 740 * (index + 1));
-    });
-    window.setTimeout(() => setMessages((current) => [...current, {
-      role: 'agent',
-      text: '本地演示结论：趋势仍偏上行，但只有止损边界、风险预算与人工审批均满足时，才可生成 Paper 交易意图。',
-      type: 'summary',
-    }]), 740 * (demoStages.length + 1));
+    setApiError(null);
+    try {
+      const response = await createAgentRun('local-default', {
+        mode: 'research',
+        thread_id: 'agent-research-01',
+        snapshot_id: snapshot.snapshot_id,
+        snapshot_hash: snapshot.snapshot_hash,
+        objective: messages.find((message) => message.role === 'user')?.text ?? '评估趋势、关键风险位和可观察条件。',
+        parent_run_id: run?.run_id ?? null,
+        idempotency_key: crypto.randomUUID(),
+      });
+      setRunningStage(2);
+      setActiveStage('decision');
+      setRun(response.run);
+      const signal = response.run.signal;
+      setMessages((current) => [...current,
+        { role: 'agent', text: 'market.snapshot、Stage 1 市场诊断与 Stage 2 交易决策已由后端执行并归档。', type: 'tool' },
+        { role: 'agent', text: signal?.status === 'observation_only'
+          ? '东财实时增量分析已完成：结论为观察性信号，不会创建 Paper 意图或订单。'
+          : '受控回放研究已完成：结果为非可执行研究信号，仍未连接 Broker。', type: 'summary' },
+      ]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Agent 分析请求失败。';
+      setApiError(message);
+      setMessages((current) => [...current, { role: 'agent', text: message, type: 'summary' }]);
+    } finally {
+      setRunningStage(null);
+    }
   };
 
-  const sourceLabel = source === 'eastmoney' ? '东方财富 A股 Provider' : source === 'fixture' ? '本地 fixture Provider' : '多市场 Provider 抽象';
-  const validateSnapshot = () => {
+  const sourceLabel = source === 'eastmoney_public' ? '东方财富 A股实时观察源' : source === 'parquet_replay' ? 'Parquet 回放 fixture' : '多市场 Provider 抽象';
+  const validateSnapshot = async () => {
     if (dataSnapshotState === 'loading') return;
     if (!hasValidKlineCount) {
       setActiveStage('diagnosis');
       setMessages((current) => [...current, {
         role: 'agent',
-        text: '请填写 1–5000 的整数作为需要获取的 K 线数量，再执行数据获取 / 验证。',
+        text: '请填写 1–500 的整数作为需要获取的 K 线数量，再执行数据获取 / 验证。',
         type: 'summary',
       }]);
       return;
     }
     setDataSnapshotState('loading');
     setActiveStage('diagnosis');
-    window.setTimeout(() => {
+    setApiError(null);
+    try {
+      const response = await createAnalysisSnapshot({
+        provider_id: source,
+        instrument_id: 'EQUITY:CN.SSE:600519',
+        timeframe: timeframe as AnalysisSnapshot['timeframe'],
+        bar_limit: parsedKlineCount,
+        include_forming_context: true,
+        refresh: source === 'eastmoney_public',
+      });
+      setSnapshot(response.snapshot);
+      setRun(null);
       setDataSnapshotState('validated');
       setMessages((current) => [...current, {
         role: 'agent',
-        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe} · ${klineCountLabel}。已检查标的标识、周期、OHLCV 字段与快照时间。`,
+        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe} · ${response.snapshot.closed_bar_count} 根已闭合 K线 · ${response.snapshot.source_profile}。`,
         type: 'tool',
       }]);
-    }, 820);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '数据获取或验证失败。';
+      setApiError(message);
+      setDataSnapshotState('ready');
+      setMessages((current) => [...current, { role: 'agent', text: message, type: 'summary' }]);
+    }
   };
 
   const changeSource = (nextSource: string) => {
     setSource(nextSource);
     setDataSnapshotState('ready');
+    setSnapshot(null);
+    setRun(null);
   };
 
   const changeTimeframe = (nextTimeframe: string) => {
     setTimeframe(nextTimeframe);
     setDataSnapshotState('ready');
+    setSnapshot(null);
+    setRun(null);
   };
 
   const changeKlineCount = (nextCount: string) => {
     setKlineCount(nextCount);
     setDataSnapshotState('ready');
+    setSnapshot(null);
+    setRun(null);
   };
 
   const sendMessage = (event: FormEvent) => {
@@ -164,9 +208,8 @@ export default function ResearchRunPage() {
           <label className="research-source-select">
             <Database size={14} />
             <select value={source} onChange={(event) => changeSource(event.target.value)} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
-              <option value="eastmoney">东财</option>
-              <option value="fixture">本地演示快照</option>
-              <option value="reserved">其他市场 · Provider 预留</option>
+              <option value="eastmoney_public">东财 · 实时观察</option>
+              <option value="parquet_replay">Parquet 回放 · 可重放</option>
             </select>
           </label>
           <button type="button" className={`research-data-button${dataSnapshotState === 'validated' ? ' is-validated' : ''}`} onClick={validateSnapshot} disabled={dataSnapshotState === 'loading'} title="获取并验证当前数据快照">
@@ -176,12 +219,12 @@ export default function ResearchRunPage() {
           <div className="research-timeframes" aria-label="K线周期">
             {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => changeTimeframe(item)} disabled={dataSnapshotState === 'loading'}>{item}</button>)}
           </div>
-          <label className={`research-bar-count-input${hasValidKlineCount ? '' : ' is-invalid'}`} title="输入需要获取的K线根数（1–5000）">
+          <label className={`research-bar-count-input${hasValidKlineCount ? '' : ' is-invalid'}`} title="输入需要获取的K线根数（1–500）">
             <span>K线</span>
-            <input type="number" min="1" max="5000" step="1" inputMode="numeric" value={klineCount} onChange={(event) => changeKlineCount(event.target.value)} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
+            <input type="number" min="1" max="500" step="1" inputMode="numeric" value={klineCount} onChange={(event) => changeKlineCount(event.target.value)} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
             <span>根</span>
           </label>
-          <button type="button" className="primary-button research-run-button" onClick={playDemo} disabled={isRunning || dataSnapshotState === 'loading'} title={dataSnapshotState === 'ready' ? '请先获取并验证数据' : undefined}>
+          <button type="button" className="primary-button research-run-button" onClick={runAnalysis} disabled={isRunning || dataSnapshotState === 'loading'} title={dataSnapshotState === 'ready' ? '请先获取并验证数据' : undefined}>
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
             {isRunning ? '分析中' : '开始分析'}
           </button>
@@ -235,14 +278,14 @@ export default function ResearchRunPage() {
 
               {selectedGroup.id === 'diagnosis' ? (
                 <div className="research-diagnosis-grid">
-                  <article><span>趋势结构</span><strong>高低点抬升</strong><p>EMA 6 高于 EMA 20，日线结构仍完整。</p></article>
-                  <article><span>波动状态</span><strong>中等偏低</strong><p>ATR 收敛，价格在近期成交密集区上沿。</p></article>
-                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? '已验证 · 可追溯' : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe} · {klineCountLabel}</p></article>
+                  <article><span>趋势结构</span><strong>{run?.diagnosis?.trend.label ?? '等待后端诊断'}</strong><p>{run?.diagnosis?.market_structure ?? '完成快照验证后，将由 PA 两阶段引擎计算 EMA 结构。'}</p></article>
+                  <article><span>波动状态</span><strong>{run?.diagnosis?.volatility.label ?? '等待计算'}</strong><p>{run?.diagnosis ? `ATR 14：${run.diagnosis.volatility.atr_14}` : '仅使用已闭合 K 线计算正式诊断。'}</p></article>
+                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? `${snapshot?.source_profile ?? '已验证'} · ${snapshot?.replayability ?? ''}` : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe} · {snapshot?.closed_bar_count ? `${snapshot.closed_bar_count} 根已闭合` : klineCountLabel}</p></article>
                 </div>
               ) : (
                 <div className="research-decision-brief">
-                  <div><span>策略立场</span><strong>观察后偏多</strong><p>未满足条件时保持空仓，不产生真实下单请求。</p></div>
-                  <div><span>风险前置条件</span><strong>止损必须存在</strong><p>止盈可选；所有字段仅映射到标准 Paper 信号。</p></div>
+                  <div><span>策略立场</span><strong>{run?.decision?.stance ?? '等待 Stage 1 完成'}</strong><p>后端只生成非可执行信号，不产生真实下单请求。</p></div>
+                  <div><span>风险前置条件</span><strong>{run?.signal?.protection_mode === 'NO_STOP' ? '无保护止损' : '止损字段已具备'}</strong><p>止损字段必有且可为空；止盈可选，均由后端标准信号输出。</p></div>
                 </div>
               )}
 
@@ -259,7 +302,7 @@ export default function ResearchRunPage() {
                         <span className="research-tool-row__label">{stage.label}</span>
                         <ChevronDown size={15} className={isOpen ? 'is-rotated' : ''} />
                       </button>
-                      {isOpen && <p>{stage.detail} 此处仅展示工具输入与返回摘要的承载位置，不调用后端服务。</p>}
+                      {isOpen && <p>{stage.detail} 后端会将工具、阶段和结果摘要写入可重放事件流。</p>}
                     </article>
                   );
                 })}
@@ -267,7 +310,7 @@ export default function ResearchRunPage() {
             </section>
 
             <section className="research-activity-card">
-              <header><span><Bot size={15} /> 本回合记录</span><small>{messages.length} 条本地消息</small></header>
+              <header><span><Bot size={15} /> 本回合记录</span><small>{messages.length} 条研究消息</small></header>
               <div className="research-activity-card__messages">
                 {messages.slice(-4).map((message, index) => <article className={`message message--${message.role}`} key={`${message.role}-${index}`}>
                   <div className="message__avatar">{message.role === 'agent' ? <Bot size={15} /> : 'YU'}</div>
@@ -276,43 +319,47 @@ export default function ResearchRunPage() {
                     <p>{message.text}</p>
                   </div>
                 </article>)}
-                {isRunning && <article className="message message--agent"><div className="message__avatar"><Bot size={15} /></div><div className="message__body message__body--loading"><span /><span /><span /> 正在播放本地分析过程</div></article>}
+                {isRunning && <article className="message message--agent"><div className="message__avatar"><Bot size={15} /></div><div className="message__body message__body--loading"><span /><span /><span /> 正在执行后端两阶段分析</div></article>}
               </div>
             </section>
           </div>
 
           <form className="research-composer" onSubmit={sendMessage}>
-            <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="补充研究条件（仅添加本地记录）" rows={2} />
-            <div><span>不会发送到服务端，也不会创建订单</span><button type="submit" className="send-button" aria-label="添加本地研究记录"><SendHorizontal size={16} /></button></div>
+            <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="补充研究条件（将用于下一次增量研究）" rows={2} />
+            <div><span>当前回合已归档；补充内容不会创建订单</span><button type="submit" className="send-button" aria-label="添加研究记录"><SendHorizontal size={16} /></button></div>
           </form>
         </main>
 
         <aside className="decision-pane decision-pane--workbench">
           <header className="decision-pane__header">
             <div><span className="eyebrow">DECISION REVIEW</span><strong>决策审阅</strong></div>
-            <span className="status-chip status-chip--success"><Check size={13} /> 可审阅</span>
+            <span className="status-chip status-chip--success"><Check size={13} /> {run?.signal?.status === 'observation_only' ? '观察性' : run ? '可审阅' : '待分析'}</span>
           </header>
           <section className="decision-score-card">
-            <div><span>市场诊断置信度</span><strong>72<small>/100</small></strong></div>
-            <div><span>交易决策置信度</span><strong>68<small>/100</small></strong></div>
+            <div><span>市场诊断置信度</span><strong>{run?.diagnosis?.confidence ?? '—'}<small>/100</small></strong></div>
+            <div><span>交易决策置信度</span><strong>{run?.decision?.confidence ?? '—'}<small>/100</small></strong></div>
           </section>
           <section className="decision-diagnosis-card">
             <header><Gauge size={15} /><span>市场诊断摘要</span></header>
-            <dl><div><dt>方向</dt><dd className="is-profit">偏多</dd></div><div><dt>周期位置</dt><dd>趋势延续</dd></div><div><dt>市场状态</dt><dd>正常波动</dd></div></dl>
+            <dl><div><dt>方向</dt><dd className={run?.diagnosis?.trend.direction === 'BEARISH' ? 'is-loss' : 'is-profit'}>{run?.diagnosis?.trend.label ?? '—'}</dd></div><div><dt>支撑</dt><dd>{run?.diagnosis?.key_levels.support ?? '—'}</dd></div><div><dt>波动</dt><dd>{run?.diagnosis?.volatility.label ?? '—'}</dd></div></dl>
           </section>
           <section className="decision-trace-card">
             <header><Workflow size={15} /><span>准入路径</span></header>
-            {['结构成立', '因子确认', '风控可计算', '生成 Paper 意图'].map((node, index) => <div className="decision-trace-node" key={node}><span>{index + 1}</span><strong>{node}</strong>{index < 3 && <i />}</div>)}
+            {(run?.decision?.decision_trace ?? [
+              { node_id: '1', question: '等待快照验证', answer: '—', reason: '' },
+              { node_id: '2', question: '等待 Stage 1 市场诊断', answer: '—', reason: '' },
+              { node_id: '3', question: '等待 Stage 2 交易决策', answer: '—', reason: '' },
+            ]).slice(-4).map((node, index, nodes) => <div className="decision-trace-node" key={`${node.node_id}-${index}`}><span>{node.node_id}</span><strong>{node.question} · {node.answer}</strong>{index < nodes.length - 1 && <i />}</div>)}
           </section>
           <section className="standard-signal-card">
-            <header><span><Sparkles size={14} /> 标准 TradeSignal</span><small>Paper only</small></header>
-            <div className="standard-signal-card__direction"><span>倾向</span><strong>ENTER_LONG</strong></div>
+            <header><span><Sparkles size={14} /> 标准 TradeSignal</span><small>{run?.signal?.status === 'observation_only' ? 'Observation only' : 'Research only'}</small></header>
+            <div className="standard-signal-card__direction"><span>倾向</span><strong>{run?.signal?.trade_action ?? 'NO_TRADE'}</strong></div>
             <dl>
-              <div><dt>标的</dt><dd>600519.SH</dd></div><div><dt>入场参考</dt><dd>778.03</dd></div>
-              <div><dt>止损价格</dt><dd className="is-loss">748.00</dd></div><div><dt>止盈价格</dt><dd>790.00 <small>可选</small></dd></div>
+              <div><dt>标的</dt><dd>{run?.signal?.instrument_id ?? '600519.SH'}</dd></div><div><dt>入场参考</dt><dd>{run?.signal?.entry_price ?? '—'}</dd></div>
+              <div><dt>止损价格</dt><dd className="is-loss">{run?.signal?.stop_loss_price ?? '无保护止损'}</dd></div><div><dt>止盈价格</dt><dd>{run?.signal?.take_profits?.[0] ?? '—'} <small>可选</small></dd></div>
             </dl>
           </section>
-          <div className="audit-card"><ShieldAlert size={17} /><div><strong>风险预算 ¥2,000</strong><p>止损字段已具备；仍需人工审批，未连接 Broker。</p></div></div>
+          <div className="audit-card"><ShieldAlert size={17} /><div><strong>风险预算 {run?.signal ? `${run.signal.risk_budget.currency} ${run.signal.risk_budget.amount}` : '—'}</strong><p>{apiError ?? (run?.signal?.status === 'observation_only' ? '东财结果仅用于实时观察，不会创建 Paper 意图。' : '信号仍需交易中台预检；未连接 Broker。')}</p></div></div>
           <button type="button" className="secondary-button secondary-button--wide" onClick={() => navigate('/paper')}>查看 Paper 审计 <ArrowRight size={15} /></button>
         </aside>
       </div>
