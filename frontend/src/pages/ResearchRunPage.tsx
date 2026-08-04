@@ -10,6 +10,7 @@ import {
   FileSearch2,
   Gauge,
   Play,
+  RefreshCw,
   SendHorizontal,
   ShieldAlert,
   Sparkles,
@@ -19,9 +20,11 @@ import { useNavigate } from 'react-router-dom';
 import { demoStages } from '../demo/data';
 import './pages.css';
 import './research-workbench.css';
+import './research-data-actions.css';
 
 type Message = { role: 'user' | 'agent'; text: string; type?: 'tool' | 'summary' };
 type StageKey = 'diagnosis' | 'decision';
+type DataSnapshotState = 'ready' | 'loading' | 'validated';
 
 const stageGroups: Array<{
   id: StageKey;
@@ -49,6 +52,7 @@ export default function ResearchRunPage() {
   const [openTool, setOpenTool] = useState<number | null>(null);
   const [source, setSource] = useState('eastmoney');
   const [timeframe, setTimeframe] = useState('1d');
+  const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('validated');
   const navigate = useNavigate();
 
   const isRunning = runningStage !== null;
@@ -67,6 +71,15 @@ export default function ResearchRunPage() {
 
   const playDemo = () => {
     if (isRunning) return;
+    if (dataSnapshotState !== 'validated') {
+      setActiveStage('diagnosis');
+      setMessages((current) => [...current, {
+        role: 'agent',
+        text: '开始研究前，请先完成当前数据源、标的与周期的获取和验证。',
+        type: 'summary',
+      }]);
+      return;
+    }
     setRunningStage(0);
     setActiveStage('diagnosis');
     demoStages.forEach((stage, index) => {
@@ -85,6 +98,31 @@ export default function ResearchRunPage() {
       text: '本地演示结论：趋势仍偏上行，但只有止损边界、风险预算与人工审批均满足时，才可生成 Paper 交易意图。',
       type: 'summary',
     }]), 740 * (demoStages.length + 1));
+  };
+
+  const sourceLabel = source === 'eastmoney' ? '东方财富 A股 Provider' : source === 'fixture' ? '本地 fixture Provider' : '多市场 Provider 抽象';
+  const validateSnapshot = () => {
+    if (dataSnapshotState === 'loading') return;
+    setDataSnapshotState('loading');
+    setActiveStage('diagnosis');
+    window.setTimeout(() => {
+      setDataSnapshotState('validated');
+      setMessages((current) => [...current, {
+        role: 'agent',
+        text: `market.snapshot 已获取并验证：${sourceLabel} · 600519.SH · ${timeframe}。已检查标的标识、周期、OHLCV 字段与快照时间。`,
+        type: 'tool',
+      }]);
+    }, 820);
+  };
+
+  const changeSource = (nextSource: string) => {
+    setSource(nextSource);
+    setDataSnapshotState('ready');
+  };
+
+  const changeTimeframe = (nextTimeframe: string) => {
+    setTimeframe(nextTimeframe);
+    setDataSnapshotState('ready');
   };
 
   const sendMessage = (event: FormEvent) => {
@@ -107,18 +145,22 @@ export default function ResearchRunPage() {
         <div className="research-controlbar" aria-label="研究分析控制">
           <label className="research-source-select">
             <Database size={14} />
-            <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="研究数据来源">
-              <option value="eastmoney">A股 · 东方财富</option>
+            <select value={source} onChange={(event) => changeSource(event.target.value)} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
+              <option value="eastmoney">A股 · 东财</option>
               <option value="fixture">本地演示快照</option>
               <option value="reserved">其他市场 · Provider 预留</option>
             </select>
           </label>
+          <button type="button" className={`research-data-button${dataSnapshotState === 'validated' ? ' is-validated' : ''}`} onClick={validateSnapshot} disabled={dataSnapshotState === 'loading'} title="获取并验证当前数据快照">
+            {dataSnapshotState === 'validated' ? <Check size={14} /> : <RefreshCw size={14} className={dataSnapshotState === 'loading' ? 'is-spinning' : ''} />}
+            {dataSnapshotState === 'loading' ? '验证中' : dataSnapshotState === 'validated' ? '数据已验证' : '获取 / 验证'}
+          </button>
           <div className="research-timeframes" aria-label="K线周期">
-            {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => setTimeframe(item)}>{item}</button>)}
+            {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => changeTimeframe(item)} disabled={dataSnapshotState === 'loading'}>{item}</button>)}
           </div>
-          <button type="button" className="primary-button research-run-button" onClick={playDemo} disabled={isRunning}>
+          <button type="button" className="primary-button research-run-button" onClick={playDemo} disabled={isRunning || dataSnapshotState === 'loading'} title={dataSnapshotState === 'ready' ? '请先获取并验证数据' : undefined}>
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
-            {isRunning ? '分析中' : '开始两阶段分析'}
+            {isRunning ? '分析中' : '开始分析'}
           </button>
         </div>
       </header>
@@ -172,7 +214,7 @@ export default function ResearchRunPage() {
                 <div className="research-diagnosis-grid">
                   <article><span>趋势结构</span><strong>高低点抬升</strong><p>EMA 6 高于 EMA 20，日线结构仍完整。</p></article>
                   <article><span>波动状态</span><strong>中等偏低</strong><p>ATR 收敛，价格在近期成交密集区上沿。</p></article>
-                  <article><span>数据快照</span><strong>已收盘 · 可追溯</strong><p>{source === 'eastmoney' ? '东方财富 A股 Provider' : '本地 fixture Provider'} · {timeframe}</p></article>
+                  <article><span>数据快照</span><strong>{dataSnapshotState === 'validated' ? '已验证 · 可追溯' : dataSnapshotState === 'loading' ? '正在验证' : '等待获取 / 验证'}</strong><p>{sourceLabel} · {timeframe}</p></article>
                 </div>
               ) : (
                 <div className="research-decision-brief">
