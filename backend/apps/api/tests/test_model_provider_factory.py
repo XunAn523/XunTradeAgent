@@ -50,6 +50,12 @@ def test_provider_factory_supports_multiple_credential_references(monkeypatch) -
 
     summaries = {item["provider_id"]: item for item in factory.summaries()}
     assert summaries["pa_deepseek_flash"]["credential_configured"] is True
+    assert summaries["pa_deepseek_flash"]["request_profile"] == "workbuddy_agent"
+    assert summaries["pa_deepseek_flash"]["capabilities"] == {
+        "streaming": "REQUIRED",
+        "tool_loop": "AVAILABLE",
+        "visible_output": "STREAMED",
+    }
     assert summaries["local_openai"]["credential_configured"] is False
 
     pa_engine = factory.resolve("pa_deepseek_flash")
@@ -59,7 +65,7 @@ def test_provider_factory_supports_multiple_credential_references(monkeypatch) -
     assert pa_engine._api_model == "deepseek-v4-flash"
     workbuddy_payload = pa_engine._payload([{"role": "user", "content": "{}"}], stream=True)
     assert workbuddy_payload["stream"] is True
-    assert workbuddy_payload["tool_choice"] == "none"
+    assert "tool_choice" not in workbuddy_payload
     assert workbuddy_payload["model"] == "deepseek-v4-flash"
     with pytest.raises(AgentModelProviderNotConfiguredError):
         factory.resolve("local_openai")

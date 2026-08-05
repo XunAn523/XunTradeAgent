@@ -185,6 +185,11 @@ async def capabilities(services: AgentServices = Depends(get_agent_services)) ->
         {
             "provider_id": "deterministic",
             "adapter": "pa_deterministic",
+            "capabilities": {
+                "streaming": "NONE",
+                "tool_loop": "SERVER_ORCHESTRATED",
+                "visible_output": "FINAL_ONLY",
+            },
             "credential_configured": True,
         }
     ]

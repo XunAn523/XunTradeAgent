@@ -325,11 +325,6 @@ class OpenAICompatibleTwoStageEngine:
             payload["stream"] = True
         if self._use_json_object:
             payload["response_format"] = {"type": "json_object"}
-        if self._request_profile == "workbuddy_agent":
-            # PA_Agent uses WorkBuddy as an in-chat model route.  Without this
-            # flag its gateway can attempt an interactive tool loop instead of
-            # returning the requested structured response.
-            payload["tool_choice"] = "none"
         return payload
 
     @staticmethod

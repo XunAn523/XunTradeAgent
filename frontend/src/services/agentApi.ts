@@ -125,6 +125,11 @@ export type AgentModelProvider = {
   base_url?: string;
   model?: string;
   json_mode?: 'auto' | 'json_object' | 'prompt_only';
+  capabilities?: {
+    streaming: 'REQUIRED' | 'SUPPORTED' | 'NONE';
+    tool_loop: 'AVAILABLE' | 'SERVER_ORCHESTRATED';
+    visible_output: 'STREAMED' | 'FINAL_ONLY';
+  };
   credential_configured: boolean;
 };
 

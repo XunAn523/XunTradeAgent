@@ -98,6 +98,12 @@ def test_capability_api_marks_eastmoney_as_observation_only(monkeypatch) -> None
     assert sources["eastmoney_public"]["source_profile"] == "LIVE_OBSERVATION"
     assert sources["eastmoney_public"]["allow_order_intent"] is False
     assert sources["parquet_replay"]["source_profile"] == "REPLAY_DECISION"
+    models = {item["provider_id"]: item for item in response.json()["model_providers"]}
+    assert models["deterministic"]["capabilities"] == {
+        "streaming": "NONE",
+        "tool_loop": "SERVER_ORCHESTRATED",
+        "visible_output": "FINAL_ONLY",
+    }
 
 
 def test_snapshot_survives_input_cache_clear_and_incremental_run_links_parent(monkeypatch, tmp_path) -> None:

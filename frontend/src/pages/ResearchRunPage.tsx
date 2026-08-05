@@ -76,6 +76,32 @@ const timeframes: CanonicalTimeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 const terminalRunStates = new Set(['completed', 'failed', 'cancelled']);
 const pollIntervalMs = 650;
 
+function modelCapabilityBadges(provider: AgentModelProvider | null): Array<{ label: string; title: string; tone: string }> {
+  if (!provider?.capabilities) return [];
+  const { streaming, tool_loop, visible_output } = provider.capabilities;
+  return [
+    {
+      label: streaming === 'REQUIRED' ? 'SSE：必需' : streaming === 'SUPPORTED' ? 'SSE：支持' : '非流式',
+      title: streaming === 'REQUIRED'
+        ? '该模型网关只接受 SSE 流式请求；这不影响当前 API Token 的有效性。'
+        : streaming === 'SUPPORTED' ? '该模型网关支持 SSE 流式输出。' : '该本地规则引擎不发起模型流式请求。',
+      tone: streaming === 'REQUIRED' ? 'required' : streaming === 'NONE' ? 'muted' : 'supported',
+    },
+    {
+      label: tool_loop === 'AVAILABLE' ? '工具循环：可用' : '工具：后端编排',
+      title: tool_loop === 'AVAILABLE'
+        ? '请求未强制 tool_choice:none。当前 MVP 的 market.snapshot 等工具仍由后端受审计编排执行。'
+        : '当前规则引擎的工具调用由后端受审计编排执行。',
+      tone: tool_loop === 'AVAILABLE' ? 'available' : 'muted',
+    },
+    {
+      label: visible_output === 'STREAMED' ? '输出：流式' : '输出：完成后',
+      title: visible_output === 'STREAMED' ? '模型可见的结构化输出会实时写入研究过程。' : '规则引擎在计算结束后写入可审计结果。',
+      tone: visible_output === 'STREAMED' ? 'supported' : 'muted',
+    },
+  ];
+}
+
 function displayInstrument(instrumentId: string): string {
   const parts = instrumentId.split(':');
   if (parts.length < 3) return instrumentId;
@@ -202,6 +228,9 @@ export default function ResearchRunPage() {
 
   const sourceProfile = sourceProfiles.find((profile) => profile.provider_id === source) ?? null;
   const selectedModelProvider = modelProviders.find((provider) => provider.provider_id === selectedModelProviderId) ?? null;
+  const displayedModelProvider = modelProviders.find((provider) => provider.provider_id === run?.model_provider_id)
+    ?? selectedModelProvider;
+  const displayedModelCapabilities = modelCapabilityBadges(displayedModelProvider);
   const instrumentSearchProvider = marketProviders.find((provider) => (
     provider.provider_id === source
     && provider.status === 'ENABLED'
@@ -491,10 +520,19 @@ export default function ResearchRunPage() {
               ))}
             </select>
           </label>
-          <span className={`research-model-status${selectedModelProvider?.provider_id === 'deterministic' ? ' is-local' : ''}`} title={selectedModelProvider?.base_url ?? '后端模型状态'}>
+          <span className={`research-model-status${displayedModelProvider?.provider_id === 'deterministic' ? ' is-local' : ''}`} title={displayedModelProvider?.base_url ?? '后端模型状态'}>
             <i />
-            {run?.model_provider_id ? `本次：${run.model_provider_id}` : selectedModelProvider ? `当前：${selectedModelProvider.provider_id}` : '模型目录加载中'}
+            {run?.model_provider_id ? `本次：${run.model_provider_id}` : displayedModelProvider ? `当前：${displayedModelProvider.provider_id}` : '模型目录加载中'}
           </span>
+          {displayedModelCapabilities.length > 0 && (
+            <div className="research-model-capabilities" aria-label="当前模型能力">
+              {displayedModelCapabilities.map((capability) => (
+                <span key={capability.label} className={`research-model-capability research-model-capability--${capability.tone}`} title={capability.title}>
+                  {capability.label}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="research-instrument-picker">
             <label className="research-instrument-input" title="搜索并选择可由当前数据源检索的股票标的">
               <Search size={14} />

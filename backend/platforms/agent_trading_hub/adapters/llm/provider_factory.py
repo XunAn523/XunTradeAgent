@@ -81,14 +81,43 @@ class ModelProviderDefinition:
         )
 
     def summary(self) -> dict[str, object]:
+        request_profile = self.effective_request_profile()
         return {
             "provider_id": self.provider_id,
             "adapter": self.adapter,
             "base_url": self.base_url,
             "model": self.model,
             "json_mode": self.json_mode,
-            "request_profile": self.request_profile,
+            "request_profile": request_profile,
+            "capabilities": self.capabilities(),
             "credential_configured": bool(_credential_from_environment(self.api_key_env)),
+        }
+
+    def effective_request_profile(self) -> str:
+        """Resolve the profile once for both the engine and the public catalog."""
+        if self.request_profile != "auto":
+            return self.request_profile
+        normalized_endpoint = self.base_url.casefold()
+        normalized_model = self.model.casefold().strip()
+        if "copilot.tencent.com" in normalized_endpoint and (
+            normalized_model == "openclaw_wb" or normalized_model.startswith("openclaw_wb/")
+        ):
+            return "workbuddy_agent"
+        return "standard"
+
+    def capabilities(self) -> dict[str, str]:
+        """A stable, non-secret capability contract consumed by the Agent UI.
+
+        ``REQUIRED`` means a gateway requires that request mode; it does not
+        describe credential validity. ``AVAILABLE`` means the adapter does not
+        force a tool choice. Registered market and trading tools continue to
+        run under the server's audited orchestration until a provider-specific
+        tool-call adapter is introduced.
+        """
+        return {
+            "streaming": "REQUIRED" if self.effective_request_profile() == "workbuddy_agent" else "SUPPORTED",
+            "tool_loop": "AVAILABLE",
+            "visible_output": "STREAMED",
         }
 
 
@@ -153,7 +182,7 @@ class ModelProviderEngineFactory:
             timeout_seconds=definition.timeout_seconds,
             max_retries=definition.max_retries,
             json_mode=definition.json_mode,
-            request_profile=definition.request_profile,
+            request_profile=definition.effective_request_profile(),
         )
 
 
