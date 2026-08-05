@@ -10,6 +10,8 @@ from platforms.data_hub.adapters.cache.redis_market_cache import RedisMarketCach
 from platforms.data_hub.adapters.cache.redis_singleflight_coordinator import RedisSingleFlightCoordinator
 from platforms.data_hub.adapters.providers.eastmoney_public.client import EastMoneyHttpClient
 from platforms.data_hub.adapters.providers.eastmoney_public.provider import EastMoneyProvider
+from platforms.data_hub.adapters.providers.sina_public.provider import SinaPublicProvider
+from platforms.data_hub.adapters.providers.tencent_public.provider import TencentUsPublicProvider
 from platforms.data_hub.adapters.rate_limit.in_memory_provider_limiter import InMemoryProviderLimiter
 from platforms.data_hub.adapters.rate_limit.redis_provider_limiter import RedisProviderLimiter
 from platforms.data_hub.adapters.repositories.postgres.market_calendar_repository import ChinaEquityCalendarReader
@@ -23,6 +25,8 @@ from platforms.data_hub.adapters.repositories.postgres.postgres_market_calendar_
     PostgresMarketCalendarReader,
 )
 from platforms.data_hub.adapters.repositories.postgres.seeded_catalog_repository import SeededInstrumentCatalogRepository
+from platforms.data_hub.adapters.repositories.multi_market_calendar_reader import MultiMarketCalendarReader
+from platforms.data_hub.adapters.repositories.public_market_catalog_repository import PublicMarketCatalogRepository
 from platforms.data_hub.adapters.repositories.in_memory_watchlist_repository import (
     InMemoryWatchlistRepository,
 )
@@ -36,6 +40,7 @@ from platforms.data_hub.factories.format_transformer_factory import (
 )
 from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
 from platforms.data_hub.transformers.eastmoney_kline_v1 import EastMoneyKlineV1Transformer
+from platforms.data_hub.transformers.delimited_ohlcv_v1 import DelimitedOhlcvV1Transformer
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.market_data_kind import MarketDataKind
 
@@ -59,14 +64,31 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
     settings = settings or MarketGatewaySettings.from_environment()
     timeframe_mapping = TimeframeMappingFactory()
     provider = EastMoneyProvider(EastMoneyHttpClient(), timeframe_mapping)
-    providers = DataSourceFactory([provider])
+    sina_provider = SinaPublicProvider()
+    tencent_us_provider = TencentUsPublicProvider()
+    providers = DataSourceFactory([provider, sina_provider, tencent_us_provider])
     transformers = FormatTransformerFactory(
         [
             TransformerRegistration(
                 asset_class=AssetClass.EQUITY,
                 data_kind=MarketDataKind.BAR,
                 transformer=EastMoneyKlineV1Transformer(),
-            )
+            ),
+            TransformerRegistration(
+                asset_class=AssetClass.EQUITY,
+                data_kind=MarketDataKind.BAR,
+                transformer=DelimitedOhlcvV1Transformer("tencent_us_public", "tencent-us-kline-v1"),
+            ),
+            TransformerRegistration(
+                asset_class=AssetClass.FUTURE,
+                data_kind=MarketDataKind.BAR,
+                transformer=DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v1"),
+            ),
+            TransformerRegistration(
+                asset_class=AssetClass.FX_SPOT,
+                data_kind=MarketDataKind.BAR,
+                transformer=DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v1"),
+            ),
         ]
     )
     close_callbacks: list[Callable[[], Awaitable[None]]] = []
@@ -110,6 +132,8 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         watchlist_repository = InMemoryWatchlistRepository()
     else:
         raise ValueError("WATCHLIST_BACKEND must be 'memory' or 'postgres'")
+    catalog = PublicMarketCatalogRepository(catalog)
+    calendars = MultiMarketCalendarReader(calendars)
     return MarketGatewayServices(
         query_bars=MarketQueryService(
             catalog,

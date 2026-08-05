@@ -18,6 +18,7 @@ class MarketCalendar:
     morning_close: time = time(11, 30)
     afternoon_open: time = time(13, 0)
     afternoon_close: time = time(15, 0)
+    apply_china_equity_lunch_break: bool = True
 
     def is_weekday(self, value: date) -> bool:
         return value.weekday() < 5
@@ -34,7 +35,7 @@ class MarketCalendar:
             CanonicalTimeframe.H1: 60,
         }[timeframe]
         candidate = close_local - timedelta(minutes=minutes)
-        if candidate.time() == time(12, 0):
+        if self.apply_china_equity_lunch_break and candidate.time() == time(12, 0):
             candidate = candidate.replace(hour=11, minute=30)
         return candidate
 
