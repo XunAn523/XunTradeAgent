@@ -39,6 +39,11 @@ _US_NAMES = {
     "AMZN": "Amazon", "GOOGL": "Alphabet A", "META": "Meta Platforms", "AMD": "AMD",
     "NFLX": "Netflix", "BABA": "Alibaba ADR", "PLTR": "Palantir",
 }
+_US_TENCENT_EXCHANGE_SUFFIXES = {
+    "AAPL": "OQ", "MSFT": "OQ", "NVDA": "OQ", "TSLA": "OQ", "AMZN": "OQ",
+    "GOOGL": "OQ", "META": "OQ", "AMD": "OQ", "NFLX": "OQ", "BABA": "N",
+    "PLTR": "N",
+}
 
 
 class PublicMarketCatalogRepository:
@@ -115,7 +120,10 @@ class PublicMarketCatalogRepository:
     @staticmethod
     def _provider_symbol(provider_id: str, symbol: str) -> str:
         if provider_id == "tencent_us_public":
-            return f"us{symbol}"
+            # Tencent's historical endpoint requires the exchange suffix; the
+            # quote endpoint accepts a bare ticker, but using it for K-lines
+            # returns a sparse oldest/latest fallback series.
+            return f"us{symbol}.{_US_TENCENT_EXCHANGE_SUFFIXES.get(symbol, 'OQ')}"
         if provider_id == "sina_public" and symbol in _FX_PAIRS:
             return f"fx_s{symbol.lower()}"
         return symbol

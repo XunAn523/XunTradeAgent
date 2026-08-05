@@ -29,7 +29,7 @@ async def test_public_catalog_generates_non_persistent_provider_mappings() -> No
     assert us[0].instrument_id == "EQUITY:US.NASDAQ:AAPL"
     assert fx[0].instrument_id == "FX_SPOT:OTC.FX:USDJPY"
     assert future[0].instrument_id == "FUTURE:CN.SHF:RB0"
-    assert (await catalog.get_mapping(us[0].instrument_id, "tencent_us_public", datetime.now(timezone.utc))).provider_symbol == "usAAPL"
+    assert (await catalog.get_mapping(us[0].instrument_id, "tencent_us_public", datetime.now(timezone.utc))).provider_symbol == "usAAPL.OQ"
     assert (await catalog.get_mapping(fx[0].instrument_id, "sina_public", datetime.now(timezone.utc))).provider_symbol == "fx_susdjpy"
 
 

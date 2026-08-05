@@ -77,7 +77,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
             TransformerRegistration(
                 asset_class=AssetClass.EQUITY,
                 data_kind=MarketDataKind.BAR,
-                transformer=DelimitedOhlcvV1Transformer("tencent_us_public", "tencent-us-kline-v1"),
+                transformer=DelimitedOhlcvV1Transformer("tencent_us_public", "tencent-us-kline-v2"),
             ),
             TransformerRegistration(
                 asset_class=AssetClass.FUTURE,

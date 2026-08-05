@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import pytest
+
+from platforms.data_hub.adapters.providers.tencent_public.provider import TencentUsPublicProvider
+from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.shared.kernel.errors import UpstreamSchemaInvalidError
+
+
+class _Response:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self) -> _Response:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self, _: int) -> bytes:
+        return self._body
+
+
+def _daily_payload(rows: list[list[str]]) -> dict[str, object]:
+    return {"code": 0, "data": {"usAAPL.OQ": {"day": rows}}}
+
+
+def test_tencent_us_daily_request_uses_qualified_symbol_and_date_range() -> None:
+    provider = TencentUsPublicProvider()
+    payload = _daily_payload(
+        [
+            ["2026-08-01", "300", "301", "302", "299", "100"],
+            ["2026-08-04", "301", "303", "304", "300", "110"],
+            ["2026-08-05", "303", "302", "305", "301", "120"],
+        ]
+    )
+    captured_url = ""
+
+    def fake_urlopen(request: object, timeout: int) -> _Response:
+        nonlocal captured_url
+        captured_url = request.full_url  # type: ignore[attr-defined]
+        assert timeout == 6
+        return _Response(payload)
+
+    with patch("platforms.data_hub.adapters.providers.tencent_public.provider.urlopen", fake_urlopen):
+        page = provider._fetch_sync("usAAPL.OQ", "day", CanonicalTimeframe.D1, 120)
+
+    assert page.rows == (
+        "2026-08-01,300,301,302,299,100,",
+        "2026-08-04,301,303,304,300,110,",
+        "2026-08-05,303,302,305,301,120,",
+    )
+    assert "param=usAAPL.OQ,day," in captured_url
+    assert ",,," not in captured_url
+    assert provider.capabilities().native_timeframes == frozenset({CanonicalTimeframe.D1, CanonicalTimeframe.MONTH1})
+
+
+def test_tencent_us_provider_rejects_sparse_oldest_latest_fallback() -> None:
+    provider = TencentUsPublicProvider()
+    payload = _daily_payload(
+        [
+            ["2011-06-02", "346.220", "346.220", "347.840", "344.530", "16780815"],
+            ["2026-08-04", "302.73", "309.38", "310.42", "301.32", "68000969"],
+        ]
+    )
+
+    with patch(
+        "platforms.data_hub.adapters.providers.tencent_public.provider.urlopen",
+        return_value=_Response(payload),
+    ), pytest.raises(UpstreamSchemaInvalidError, match="too sparse"):
+        provider._fetch_sync("usAAPL.OQ", "day", CanonicalTimeframe.D1, 120)
