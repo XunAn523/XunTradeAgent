@@ -441,12 +441,14 @@ export default function WatchlistPage() {
       </div>
       <div className="watchlist-header__actions">
         <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
-        <button type="button" className="secondary-button" onClick={() => void loadWatchlist()} disabled={loading}>
-          <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /> 刷新
-        </button>
-        <button type="button" className="primary-button" onClick={() => navigate('/market')}>
-          <CirclePlus size={16} /> 添加品种
-        </button>
+        <div className="watchlist-header__button-group">
+          <button type="button" className="toolbar-button watchlist-header__refresh" onClick={() => void loadWatchlist()} disabled={loading} title="刷新自选与报价">
+            <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /><span>刷新</span>
+          </button>
+          <button type="button" className="primary-button" onClick={() => navigate('/market')}>
+            <CirclePlus size={16} /> 添加品种
+          </button>
+        </div>
       </div>
     </header>
 
