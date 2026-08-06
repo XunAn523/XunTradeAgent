@@ -44,7 +44,7 @@ def test_public_delimited_transformer_preserves_missing_fx_volume() -> None:
     )
     page = ProviderBarPage(
         provider_id="sina_public",
-        provider_schema_version="sina-public-kline-v1",
+        provider_schema_version="sina-public-kline-v2",
         canonical_timeframe=CanonicalTimeframe.M5,
         rows=("2026-08-05 15:00,157.4,157.5,157.6,157.3,,",),
         fetched_at=datetime.now(timezone.utc),
@@ -53,7 +53,7 @@ def test_public_delimited_transformer_preserves_missing_fx_volume() -> None:
         raw_response="[]",
     )
     calendar = MarketCalendar(calendar_id="FX", apply_china_equity_lunch_break=False)
-    transformer = DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v1")
+    transformer = DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v2")
 
     bars = transformer.to_canonical(page, instrument, mapping, calendar)
 

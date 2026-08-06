@@ -34,7 +34,7 @@ class SinaPublicProvider:
             provider_id=self.provider_id, status=ProviderStatus.ENABLED, source_kind=SourceKind.CRAWLER_HTTP,
             quality_tier=QualityTier.DISPLAY_ONLY, asset_classes=frozenset({AssetClass.FUTURE, AssetClass.FX_SPOT}),
             native_timeframes=frozenset({*self._minute_scales, CanonicalTimeframe.D1}), derived_timeframes=frozenset(),
-            provider_schema_version="sina-public-kline-v1", supports_instrument_search=True,
+            provider_schema_version="sina-public-kline-v2", supports_instrument_search=True,
         )
 
     def capabilities(self) -> ProviderCapabilities:
@@ -59,7 +59,9 @@ class SinaPublicProvider:
             for item in raw.split("|"):
                 fields = [part.strip() for part in item.split(",")]
                 if len(fields) >= 5 and fields[0]:
-                    rows.append(",".join((fields[0], fields[1], fields[4], fields[2], fields[3], "", "")))
+                    # Sina FX daily rows are ``date, open, low, high, close``.
+                    # The canonical bridge expects ``date, open, close, high, low``.
+                    rows.append(",".join((fields[0], fields[1], fields[4], fields[3], fields[2], "", "")))
         else:
             raw, raw_response, latency_ms = self._get_json("https://vip.stock.finance.sina.com.cn/forex/api/json.php/NewForexService.getMinKline", {"symbol": symbol, "scale": self._minute_scales[timeframe], "datalen": str(min(500, max(5, limit)))})
             rows = [self._row_from_mapping(item, fx=True) for item in raw if isinstance(raw, list) and isinstance(item, dict)]

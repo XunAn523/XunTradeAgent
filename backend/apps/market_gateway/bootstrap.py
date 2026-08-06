@@ -82,12 +82,12 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
             TransformerRegistration(
                 asset_class=AssetClass.FUTURE,
                 data_kind=MarketDataKind.BAR,
-                transformer=DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v1"),
+                transformer=DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v2"),
             ),
             TransformerRegistration(
                 asset_class=AssetClass.FX_SPOT,
                 data_kind=MarketDataKind.BAR,
-                transformer=DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v1"),
+                transformer=DelimitedOhlcvV1Transformer("sina_public", "sina-public-kline-v2"),
             ),
         ]
     )
