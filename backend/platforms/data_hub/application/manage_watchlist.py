@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from typing import Any, cast
 from uuid import UUID, uuid4
 
-from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import AshareWatchlistQuote
 from platforms.data_hub.domain.instrument import Instrument
 from platforms.data_hub.domain.watchlist import (
     LOCAL_WATCHLIST_OWNER_ID,
@@ -19,6 +18,7 @@ from platforms.data_hub.domain.watchlist import (
     WatchlistMarketScope,
     market_scope_for_instrument,
 )
+from platforms.data_hub.domain.watchlist_quote import WatchlistQuote
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
 from platforms.data_hub.ports.watchlist_repository import WatchlistRepository
@@ -200,7 +200,7 @@ class ManageWatchlist:
                 for batch in _chunks(list(normalized_symbols), 12):
                     try:
                         quotes = await cast(
-                            Callable[[tuple[str, ...]], Awaitable[tuple[AshareWatchlistQuote, ...]]],
+                            Callable[[tuple[str, ...]], Awaitable[tuple[WatchlistQuote, ...]]],
                             fetch_quotes,
                         )(batch)
                     except Exception:  # Quote failure must not hide persisted watchlist entries.

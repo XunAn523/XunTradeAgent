@@ -15,6 +15,20 @@ from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.transformers.delimited_ohlcv_v1 import DelimitedOhlcvV1Transformer
 
 
+class _TextResponse:
+    def __init__(self, body: str) -> None:
+        self._body = body.encode("gbk")
+
+    def __enter__(self) -> _TextResponse:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self, _: int) -> bytes:
+        return self._body
+
+
 def test_sina_fx_daily_rows_use_low_high_source_order() -> None:
     provider = SinaPublicProvider()
     # Sina daily payload order is date, open, low, high, close.
@@ -48,3 +62,26 @@ def test_sina_fx_daily_rows_use_low_high_source_order() -> None:
     assert bars[-1].high == Decimal("157.87")
     assert bars[-1].low == Decimal("157.27")
     assert bars[-1].close == Decimal("157.74")
+
+
+def test_sina_watchlist_quotes_normalize_fx_and_future_payloads() -> None:
+    provider = SinaPublicProvider()
+    captured_url = ""
+    payload = (
+        'var hq_str_fx_susdjpy="16:21:48,157.860000,157.880000,157.740000,3500,157.740000,157.890000,157.540000,157.860000,美元兑日元即期汇率,0.080000,0.120000,0.002219,,163.980000,152.100000,,2026-08-06";\n'
+        'var hq_str_nf_RB0="螺纹钢连续,150000,2994.000,3023.000,2990.000,3014.000,3014.000,3015.000,3014.000,3006.000,2985.000,3,745,2308417.000,915819,沪,螺纹钢,2026-08-06,1";'
+    )
+
+    def fake_urlopen(request: object, timeout: int) -> _TextResponse:
+        nonlocal captured_url
+        captured_url = request.full_url  # type: ignore[attr-defined]
+        assert timeout == 6
+        return _TextResponse(payload)
+
+    with patch("platforms.data_hub.adapters.providers.sina_public.provider.urlopen", fake_urlopen):
+        quotes = provider._fetch_watchlist_quotes_sync(("fx_susdjpy", "RB0"))
+
+    assert "fx_susdjpy,nf_RB0" in captured_url
+    assert [quote.provider_symbol for quote in quotes] == ["fx_susdjpy", "RB0"]
+    assert quotes[0].to_dict()["last"] == "157.860000"
+    assert quotes[1].to_dict()["last"] == "3014.000"

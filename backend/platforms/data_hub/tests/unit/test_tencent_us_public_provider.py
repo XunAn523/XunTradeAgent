@@ -24,6 +24,20 @@ class _Response:
         return self._body
 
 
+class _TextResponse:
+    def __init__(self, body: str) -> None:
+        self._body = body.encode("gbk")
+
+    def __enter__(self) -> _TextResponse:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self, _: int) -> bytes:
+        return self._body
+
+
 def _daily_payload(rows: list[list[str]]) -> dict[str, object]:
     return {"code": 0, "data": {"usAAPL.OQ": {"day": rows}}}
 
@@ -72,3 +86,28 @@ def test_tencent_us_provider_rejects_sparse_oldest_latest_fallback() -> None:
         return_value=_Response(payload),
     ), pytest.raises(UpstreamSchemaInvalidError, match="too sparse"):
         provider._fetch_sync("usAAPL.OQ", "day", CanonicalTimeframe.D1, 120)
+
+
+def test_tencent_us_watchlist_quote_uses_bare_quote_ticker_and_preserves_mapping() -> None:
+    provider = TencentUsPublicProvider()
+    captured_url = ""
+    payload = (
+        'v_usNVDA="200~英伟达~NVDA.OQ~219.22~211.94~216.86~158187403~0~0~220.70~200~0~0~0~0~0~0~0~0~220.75~2000~0~0~0~0~0~0~0~0~~2026-08-05 16:00:01~7.28~3.43~222.22~216.40~USD~158187403~34839418722~0.65~33.57~~44.74~~2.75~50998.66732~53097.27620~Nvidia Corporation";'
+    )
+
+    def fake_urlopen(request: object, timeout: int) -> _TextResponse:
+        nonlocal captured_url
+        captured_url = request.full_url  # type: ignore[attr-defined]
+        assert timeout == 6
+        return _TextResponse(payload)
+
+    with patch("platforms.data_hub.adapters.providers.tencent_public.provider.urlopen", fake_urlopen):
+        quotes = provider._fetch_watchlist_quotes_sync(("usNVDA.OQ",))
+
+    assert "q=usNVDA" in captured_url
+    assert len(quotes) == 1
+    assert quotes[0].provider_symbol == "usNVDA.OQ"
+    assert quotes[0].to_dict()["last"] == "219.22"
+    assert quotes[0].to_dict()["change_percent"] == "3.43"
+    assert quotes[0].to_dict()["volume"] == "158187403"
+    assert quotes[0].to_dict()["turnover"] == "34839418722"

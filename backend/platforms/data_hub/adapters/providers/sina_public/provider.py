@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -11,6 +12,11 @@ from urllib.request import Request, urlopen
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.provider_capability import ProviderCapabilities, ProviderStatus, QualityTier, SourceKind
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.domain.watchlist_quote import (
+    WatchlistQuote,
+    decimal_or_none,
+    percent_change,
+)
 from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamSchemaInvalidError
 
@@ -28,6 +34,9 @@ class SinaPublicProvider:
         CanonicalTimeframe.M1: "1", CanonicalTimeframe.M5: "5", CanonicalTimeframe.M15: "15",
         CanonicalTimeframe.M30: "30", CanonicalTimeframe.H1: "60",
     }
+    _quote_endpoint = "https://hq.sinajs.cn/list="
+    _max_quote_symbols = 12
+    _cffex_symbols = frozenset({"IF0", "IC0", "IH0"})
 
     def __init__(self) -> None:
         self._capabilities = ProviderCapabilities(
@@ -49,6 +58,164 @@ class SinaPublicProvider:
         if request.provider_symbol.startswith("fx_s"):
             return await asyncio.to_thread(self._fetch_fx, request.provider_symbol, request.timeframe, request.limit)
         return await asyncio.to_thread(self._fetch_future, request.provider_symbol, request.timeframe, request.limit)
+
+    async def fetch_watchlist_quotes(
+        self, provider_symbols: tuple[str, ...]
+    ) -> tuple[WatchlistQuote, ...]:
+        if not provider_symbols or len(provider_symbols) > self._max_quote_symbols:
+            raise ValueError(
+                f"Sina public watchlist requires 1-{self._max_quote_symbols} symbols"
+            )
+        return await asyncio.to_thread(self._fetch_watchlist_quotes_sync, provider_symbols)
+
+    def _fetch_watchlist_quotes_sync(
+        self, provider_symbols: tuple[str, ...]
+    ) -> tuple[WatchlistQuote, ...]:
+        request_symbols = {
+            self._quote_symbol(provider_symbol): provider_symbol
+            for provider_symbol in provider_symbols
+        }
+        request = Request(
+            f"{self._quote_endpoint}{','.join(request_symbols)}",
+            headers={
+                "Accept": "text/javascript, */*; q=0.01",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+                "Referer": "https://finance.sina.com.cn/",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            },
+        )
+        try:
+            with urlopen(request, timeout=6) as response:  # noqa: S310 - fixed endpoint
+                raw = response.read(500_001)
+        except OSError as exc:
+            raise ProviderUnavailableError("Sina public quote request failed") from exc
+        if len(raw) > 500_000:
+            raise UpstreamSchemaInvalidError("Sina public quote response exceeds the configured size limit")
+        try:
+            body = raw.decode("gbk")
+        except UnicodeDecodeError as exc:
+            raise UpstreamSchemaInvalidError("Sina public quote response is not GBK text") from exc
+        observed_at = datetime.now(timezone.utc)
+        payloads = {
+            key: value
+            for key, value in re.findall(r'var hq_str_([^=]+)="([^"]*)";', body)
+            if value
+        }
+        quotes: dict[str, WatchlistQuote] = {}
+        for request_symbol, provider_symbol in request_symbols.items():
+            quote = self._watchlist_quote_from_payload(
+                provider_symbol,
+                request_symbol,
+                payloads.get(request_symbol, ""),
+                observed_at,
+            )
+            if quote is not None:
+                quotes[provider_symbol] = quote
+        return tuple(
+            quote for provider_symbol in provider_symbols
+            if (quote := quotes.get(provider_symbol)) is not None
+        )
+
+    @staticmethod
+    def _quote_symbol(provider_symbol: str) -> str:
+        normalized = provider_symbol.strip()
+        if normalized.startswith("fx_s"):
+            return normalized
+        return f"nf_{normalized.upper()}"
+
+    @classmethod
+    def _watchlist_quote_from_payload(
+        cls,
+        provider_symbol: str,
+        request_symbol: str,
+        payload: str,
+        observed_at: datetime,
+    ) -> WatchlistQuote | None:
+        fields = [field.strip() for field in payload.split(",")]
+        if not payload or not fields:
+            return None
+        if provider_symbol.startswith("fx_s"):
+            return cls._fx_watchlist_quote(provider_symbol, fields, observed_at)
+        return cls._future_watchlist_quote(provider_symbol, request_symbol, fields, observed_at)
+
+    @staticmethod
+    def _fx_watchlist_quote(
+        provider_symbol: str, fields: list[str], observed_at: datetime
+    ) -> WatchlistQuote | None:
+        # Sina FX compact quote order contains intraday open at 5, latest at 8
+        # and absolute change at 11.  Derive the percentage from those values
+        # rather than assuming an A-share percentage field.
+        if len(fields) <= 11:
+            return None
+        symbol = provider_symbol.removeprefix("fx_s").upper()
+        last = decimal_or_none(fields[8]) or decimal_or_none(fields[1])
+        previous_close = decimal_or_none(fields[5])
+        change = decimal_or_none(fields[11])
+        if change is None and last is not None and previous_close is not None:
+            change = last - previous_close
+        return WatchlistQuote(
+            instrument_id=f"FX_SPOT:OTC.FX:{symbol}",
+            provider_id=SinaPublicProvider.provider_id,
+            provider_symbol=provider_symbol,
+            venue_id="OTC.FX",
+            symbol=symbol,
+            display_name=fields[9] if len(fields) > 9 and fields[9] else symbol,
+            last=last,
+            change=change,
+            change_percent=percent_change(change, previous_close),
+            volume=decimal_or_none(fields[4]) if len(fields) > 4 else None,
+            turnover=None,
+            turnover_rate=None,
+            previous_close=previous_close,
+            observed_at=observed_at,
+        )
+
+    @classmethod
+    def _future_watchlist_quote(
+        cls,
+        provider_symbol: str,
+        request_symbol: str,
+        fields: list[str],
+        observed_at: datetime,
+    ) -> WatchlistQuote | None:
+        symbol = provider_symbol.upper()
+        if symbol in cls._cffex_symbols:
+            if len(fields) <= 13:
+                return None
+            last = decimal_or_none(fields[3])
+            previous_close = decimal_or_none(fields[13])
+            volume = decimal_or_none(fields[4])
+            turnover = decimal_or_none(fields[5])
+            display_name = fields[-1] if fields and fields[-1] else symbol
+            venue_id = "CN.CFFEX"
+        else:
+            if len(fields) <= 12:
+                return None
+            last = decimal_or_none(fields[5])
+            previous_close = decimal_or_none(fields[9])
+            volume = decimal_or_none(fields[12])
+            turnover = None
+            display_name = fields[0] or symbol
+            venue_id = "CN.FUTURES"
+        if last is None:
+            return None
+        change = last - previous_close if previous_close is not None else None
+        return WatchlistQuote(
+            instrument_id=f"FUTURE:{venue_id}:{symbol}",
+            provider_id=SinaPublicProvider.provider_id,
+            provider_symbol=provider_symbol,
+            venue_id=venue_id,
+            symbol=symbol,
+            display_name=display_name,
+            last=last,
+            change=change,
+            change_percent=percent_change(change, previous_close),
+            volume=volume,
+            turnover=turnover,
+            turnover_rate=None,
+            previous_close=previous_close,
+            observed_at=observed_at,
+        )
 
     def _fetch_fx(self, symbol: str, timeframe: CanonicalTimeframe, limit: int) -> ProviderBarPage:
         if timeframe is CanonicalTimeframe.D1:

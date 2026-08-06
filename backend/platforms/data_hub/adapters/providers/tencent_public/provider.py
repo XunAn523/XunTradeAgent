@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -11,6 +12,11 @@ from urllib.request import Request, urlopen
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.provider_capability import ProviderCapabilities, ProviderStatus, QualityTier, SourceKind
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.domain.watchlist_quote import (
+    WatchlistQuote,
+    decimal_or_none,
+    percent_change,
+)
 from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamSchemaInvalidError
 
@@ -20,6 +26,8 @@ class TencentUsPublicProvider:
 
     provider_id = "tencent_us_public"
     _endpoint = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+    _quote_endpoint = "https://qt.gtimg.cn/q="
+    _max_quote_symbols = 12
     _periods = {
         CanonicalTimeframe.D1: "day",
         CanonicalTimeframe.MONTH1: "month",
@@ -44,6 +52,99 @@ class TencentUsPublicProvider:
         if period is None:
             raise UpstreamSchemaInvalidError(f"Tencent public source does not support {request.timeframe.value}")
         return await asyncio.to_thread(self._fetch_sync, request.provider_symbol, period, request.timeframe, request.limit)
+
+    async def fetch_watchlist_quotes(
+        self, provider_symbols: tuple[str, ...]
+    ) -> tuple[WatchlistQuote, ...]:
+        if not provider_symbols or len(provider_symbols) > self._max_quote_symbols:
+            raise ValueError(
+                f"Tencent US watchlist requires 1-{self._max_quote_symbols} symbols"
+            )
+        return await asyncio.to_thread(self._fetch_watchlist_quotes_sync, provider_symbols)
+
+    def _fetch_watchlist_quotes_sync(
+        self, provider_symbols: tuple[str, ...]
+    ) -> tuple[WatchlistQuote, ...]:
+        # Tencent's K-line API needs ``usNVDA.OQ``, while its compact quote
+        # endpoint accepts the unqualified ``usNVDA`` ticker.
+        quote_symbols = {self._quote_symbol(symbol): symbol for symbol in provider_symbols}
+        request = Request(
+            f"{self._quote_endpoint}{quote(','.join(quote_symbols), safe=',')}",
+            headers={
+                "Accept": "text/plain, */*",
+                "Referer": "https://gu.qq.com/",
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+        try:
+            with urlopen(request, timeout=6) as response:  # noqa: S310 - fixed endpoint
+                raw = response.read(500_001)
+        except OSError as exc:
+            raise ProviderUnavailableError("Tencent public quote request failed") from exc
+        if len(raw) > 500_000:
+            raise UpstreamSchemaInvalidError("Tencent public quote response exceeds the configured size limit")
+        try:
+            body = raw.decode("gbk")
+        except UnicodeDecodeError as exc:
+            raise UpstreamSchemaInvalidError("Tencent public quote response is not GBK text") from exc
+        observed_at = datetime.now(timezone.utc)
+        payloads = {
+            key: value
+            for key, value in re.findall(r'v_([^=]+)="([^"]*)";', body)
+            if value
+        }
+        quotes: dict[str, WatchlistQuote] = {}
+        for quote_symbol, provider_symbol in quote_symbols.items():
+            parsed_quote = self._watchlist_quote_from_payload(
+                provider_symbol,
+                quote_symbol,
+                payloads.get(quote_symbol, ""),
+                observed_at,
+            )
+            if parsed_quote is not None:
+                quotes[provider_symbol] = parsed_quote
+        return tuple(
+            parsed_quote for provider_symbol in provider_symbols
+            if (parsed_quote := quotes.get(provider_symbol)) is not None
+        )
+
+    @staticmethod
+    def _quote_symbol(provider_symbol: str) -> str:
+        normalized = provider_symbol.strip()
+        return normalized.split(".", maxsplit=1)[0]
+
+    @staticmethod
+    def _watchlist_quote_from_payload(
+        provider_symbol: str,
+        quote_symbol: str,
+        payload: str,
+        observed_at: datetime,
+    ) -> WatchlistQuote | None:
+        fields = payload.split("~")
+        if len(fields) <= 38:
+            return None
+        symbol = fields[2].split(".", maxsplit=1)[0].strip() or quote_symbol.removeprefix("us")
+        last = decimal_or_none(fields[3])
+        previous_close = decimal_or_none(fields[4])
+        change = decimal_or_none(fields[31])
+        if change is None and last is not None and previous_close is not None:
+            change = last - previous_close
+        return WatchlistQuote(
+            instrument_id=f"EQUITY:US.NASDAQ:{symbol}",
+            provider_id=TencentUsPublicProvider.provider_id,
+            provider_symbol=provider_symbol,
+            venue_id="US.NASDAQ",
+            symbol=symbol,
+            display_name=fields[1].strip() or symbol,
+            last=last,
+            change=change,
+            change_percent=decimal_or_none(fields[32]) or percent_change(change, previous_close),
+            volume=decimal_or_none(fields[36]) or decimal_or_none(fields[6]),
+            turnover=decimal_or_none(fields[37]),
+            turnover_rate=None,
+            previous_close=previous_close,
+            observed_at=observed_at,
+        )
 
     def _fetch_sync(self, symbol: str, period: str, timeframe: CanonicalTimeframe, limit: int) -> ProviderBarPage:
         requested_limit = min(640, max(2, limit))

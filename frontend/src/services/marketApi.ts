@@ -79,7 +79,7 @@ export type MarketBarsRequestOptions = {
   cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
 };
 
-export type AshareWatchlistQuote = {
+export type WatchlistQuote = {
   instrument_id: string;
   provider_id: string;
   provider_symbol: string;
@@ -109,7 +109,7 @@ export type WatchlistItem = {
   sort_order: number;
   added_at: string;
   group_id: string | null;
-  quote: AshareWatchlistQuote | null;
+  quote: WatchlistQuote | null;
 };
 
 export type WatchlistGroup = {

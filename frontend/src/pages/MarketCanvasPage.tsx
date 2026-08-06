@@ -96,10 +96,13 @@ function formatPrice(value: number, precision: number) {
   return value.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision });
 }
 
-function formatWatchlistPrice(value: string | null, quoteCurrency: string) {
+function formatWatchlistPrice(item: WatchlistItem) {
+  const value = item.quote?.last ?? null;
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return '—';
-  const precision = quoteCurrency === 'CNY' ? 2 : 4;
+  const precision = item.asset_class === 'FX_SPOT'
+    ? (item.quote_currency === 'JPY' ? 3 : 5)
+    : 2;
   return numeric.toLocaleString('zh-CN', { minimumFractionDigits: precision, maximumFractionDigits: precision });
 }
 
@@ -522,7 +525,7 @@ export default function MarketCanvasPage() {
           const changePercent = Number(item.quote?.change_percent);
           const positive = Number.isFinite(changePercent) && changePercent >= 0;
           const providerAvailable = providers.some((provider) => provider.provider_id === item.provider_id && provider.status === 'ENABLED');
-          return <button key={item.instrument_id} type="button" className={`market-quick-jump__item${selected?.instrument_id === item.instrument_id ? ' is-active' : ''}`} onClick={() => void openWatchlistItem(item)} disabled={!providerAvailable} title={providerAvailable ? `查看 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 行情` : `${item.provider_id} 当前不可用`}><span><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></span><span className="market-quick-jump__quote"><strong>{formatWatchlistPrice(item.quote?.last ?? null, item.quote_currency)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(changePercent) ? `${positive ? '+' : ''}${changePercent.toFixed(2)}%` : '—'}</em></span></button>;
+          return <button key={item.instrument_id} type="button" className={`market-quick-jump__item${selected?.instrument_id === item.instrument_id ? ' is-active' : ''}`} onClick={() => void openWatchlistItem(item)} disabled={!providerAvailable} title={providerAvailable ? `查看 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 行情` : `${item.provider_id} 当前不可用`}><span><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></span><span className="market-quick-jump__quote"><strong>{formatWatchlistPrice(item)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(changePercent) ? `${positive ? '+' : ''}${changePercent.toFixed(2)}%` : '—'}</em></span></button>;
         }) : <p>暂无自选标的。可在行情页打开标的后点击“加入自选”。</p>}</div>
       </aside>
     </div>
