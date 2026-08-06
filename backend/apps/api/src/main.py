@@ -11,8 +11,10 @@ from apps.api.src.routers.health import router as health_router
 from apps.api.src.routers.agent import router as agent_router
 from apps.api.src.routers.market import router as market_router
 from apps.api.src.routers.watchlist import router as watchlist_router
+from apps.api.src.routers.trading import router as trading_router
 from apps.agent_service.bootstrap import build_agent_services
 from apps.market_gateway.bootstrap import build_services
+from apps.trading_service.bootstrap import build_trading_services
 from platforms.shared.kernel.errors import DataHubError
 
 
@@ -23,6 +25,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI):
         app.state.market_services = build_services()
         app.state.agent_services = build_agent_services(app.state.market_services)
+        app.state.trading_services = build_trading_services()
         try:
             yield
         finally:
@@ -50,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_router)
     app.include_router(market_router)
     app.include_router(watchlist_router)
+    app.include_router(trading_router)
     return app
 
 

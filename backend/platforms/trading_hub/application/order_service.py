@@ -1,0 +1,77 @@
+"""Application service that validates canonical orders before broker routing."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from platforms.shared.kernel.errors import TradingBrokerNotAvailableError, TradingOrderValidationError
+from platforms.trading_hub.domain.models import (
+    BrokerCapability,
+    BrokerStatus,
+    OrderIntent,
+    OrderSide,
+    OrderType,
+)
+from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitOrder:
+    broker_id: str
+    intent: OrderIntent
+
+
+class TradingOrderService:
+    def __init__(self, brokers: BrokerAdapterFactory) -> None:
+        self._brokers = brokers
+
+    def list_capabilities(self) -> list[dict[str, object]]:
+        return [capability.to_dict() for capability in self._brokers.capabilities()]
+
+    async def list_orders(self, broker_id: str) -> list[dict[str, object]]:
+        return [order.to_dict() for order in await self._brokers.create(broker_id).list_orders()]
+
+    async def submit(self, command: SubmitOrder) -> dict[str, object]:
+        adapter = self._brokers.create(command.broker_id)
+        capability = adapter.capability()
+        if capability.status is not BrokerStatus.ENABLED:
+            raise TradingBrokerNotAvailableError(f"Broker '{command.broker_id}' is not enabled")
+        self._validate(command.intent, capability)
+        order = await adapter.submit(command.intent)
+        return order.to_dict()
+
+    @staticmethod
+    def _validate(intent: OrderIntent, capability: BrokerCapability) -> None:
+        if intent.asset_class not in capability.asset_classes:
+            raise TradingOrderValidationError("The selected Broker does not support this asset class")
+        if not intent.quantity.is_finite() or intent.quantity <= Decimal("0"):
+            raise TradingOrderValidationError("quantity must be a positive decimal")
+        if not intent.quote.price.is_finite() or intent.quote.price <= Decimal("0"):
+            raise TradingOrderValidationError("the server-side market quote is invalid")
+        if intent.order_type is OrderType.LIMIT and (intent.limit_price is None or intent.limit_price <= 0):
+            raise TradingOrderValidationError("limit_price is required for LIMIT orders")
+        if intent.order_type is OrderType.MARKET and not capability.supports_market_orders:
+            raise TradingOrderValidationError("The selected Broker does not support MARKET orders")
+        if intent.order_type is OrderType.LIMIT and not capability.supports_limit_orders:
+            raise TradingOrderValidationError("The selected Broker does not support LIMIT orders")
+        if intent.limit_price is not None and (not intent.limit_price.is_finite() or intent.limit_price <= 0):
+            raise TradingOrderValidationError("limit_price must be a positive decimal when supplied")
+        if intent.stop_loss_price is not None:
+            if not capability.supports_stop_loss:
+                raise TradingOrderValidationError("The selected Broker does not support stop loss")
+            if not intent.stop_loss_price.is_finite() or intent.stop_loss_price <= 0:
+                raise TradingOrderValidationError("stop_loss_price must be positive or null")
+            if intent.side is OrderSide.BUY and intent.stop_loss_price >= intent.quote.price:
+                raise TradingOrderValidationError("BUY stop_loss_price must be below the server quote")
+            if intent.side is OrderSide.SELL and intent.stop_loss_price <= intent.quote.price:
+                raise TradingOrderValidationError("SELL stop_loss_price must be above the server quote")
+        if intent.take_profit_price is not None:
+            if not capability.supports_take_profit:
+                raise TradingOrderValidationError("The selected Broker does not support take profit")
+            if not intent.take_profit_price.is_finite() or intent.take_profit_price <= 0:
+                raise TradingOrderValidationError("take_profit_price must be positive when supplied")
+            if intent.side is OrderSide.BUY and intent.take_profit_price <= intent.quote.price:
+                raise TradingOrderValidationError("BUY take_profit_price must be above the server quote")
+            if intent.side is OrderSide.SELL and intent.take_profit_price >= intent.quote.price:
+                raise TradingOrderValidationError("SELL take_profit_price must be below the server quote")

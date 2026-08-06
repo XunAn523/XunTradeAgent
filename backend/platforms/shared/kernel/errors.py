@@ -132,3 +132,13 @@ class AgentModelProviderNotFoundError(DataHubError):
 class AgentModelProviderNotConfiguredError(DataHubError):
     code = "AGENT_MODEL_PROVIDER_NOT_CONFIGURED"
     status_code = 503
+
+
+class TradingOrderValidationError(DataHubError):
+    code = "TRADING_ORDER_INVALID"
+    status_code = 422
+
+
+class TradingBrokerNotAvailableError(DataHubError):
+    code = "TRADING_BROKER_NOT_AVAILABLE"
+    status_code = 422

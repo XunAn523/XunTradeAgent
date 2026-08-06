@@ -1,0 +1,105 @@
+import type { AssetClass, CanonicalTimeframe } from './marketApi';
+
+export type BrokerCapability = {
+  broker_id: string;
+  display_name: string;
+  status: 'ENABLED' | 'RESERVED' | 'DISABLED';
+  execution_mode: 'PAPER' | 'LIVE';
+  asset_classes: AssetClass[];
+  supports_market_orders: boolean;
+  supports_limit_orders: boolean;
+  supports_stop_loss: boolean;
+  supports_take_profit: boolean;
+  supports_positions: boolean;
+  connection_required: boolean;
+};
+
+export type TradingOrder = {
+  order_id: string;
+  broker_id: string;
+  status: 'ACCEPTED' | 'REJECTED' | 'FILLED' | 'CANCELLED';
+  instrument_id: string;
+  asset_class: AssetClass;
+  side: 'BUY' | 'SELL';
+  order_type: 'MARKET' | 'LIMIT';
+  quantity: string;
+  limit_price: string | null;
+  stop_loss_price: string | null;
+  take_profit_price: string | null;
+  time_in_force: 'DAY' | 'GTC';
+  quote: {
+    provider_id: string;
+    instrument_id: string;
+    timeframe: CanonicalTimeframe;
+    price: string;
+    observed_at: string;
+    source_hash: string;
+  };
+  submitted_at: string;
+  broker_order_id: string | null;
+  message: string;
+};
+
+export type SubmitTradingOrder = {
+  broker_id: string;
+  provider_id: string;
+  instrument_id: string;
+  asset_class: AssetClass;
+  side: 'BUY' | 'SELL';
+  order_type: 'MARKET' | 'LIMIT';
+  quantity: string;
+  limit_price?: string | null;
+  // Required key: the normalized contract accepts a null stop loss.
+  stop_loss_price: string | null;
+  take_profit_price?: string | null;
+  time_in_force: 'DAY' | 'GTC';
+  quote_timeframe: CanonicalTimeframe;
+};
+
+type ApiErrorPayload = { error?: { code?: string; message?: string } };
+
+export class TradingApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+    this.name = 'TradingApiError';
+  }
+}
+
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      ...init,
+      headers: { Accept: 'application/json', ...init.headers },
+    });
+  } catch {
+    throw new TradingApiError('无法连接交易 API。请确认后端已启动。', 0);
+  }
+  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
+  if (!response.ok) {
+    throw new TradingApiError(
+      payload.error?.message ?? `交易 API 请求失败（HTTP ${response.status}）。`,
+      response.status,
+      payload.error?.code,
+    );
+  }
+  return payload;
+}
+
+export function listTradingBrokers(): Promise<{ brokers: BrokerCapability[] }> {
+  return request('/v1/trading/brokers');
+}
+
+export function listTradingOrders(brokerId = 'paper_simulator'): Promise<{ orders: TradingOrder[] }> {
+  return request(`/v1/trading/orders?broker_id=${encodeURIComponent(brokerId)}`);
+}
+
+export function submitTradingOrder(order: SubmitTradingOrder): Promise<{ order: TradingOrder }> {
+  return request('/v1/trading/orders', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(order),
+  });
+}
