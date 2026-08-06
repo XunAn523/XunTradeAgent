@@ -10,6 +10,7 @@ export type AssetClass =
   | 'FX_FORWARD'
   | 'CFD'
   | 'COMMODITY';
+export type WatchlistMarketScope = 'CN_A_SHARE' | 'US_EQUITY' | 'FX' | 'FUTURE' | 'CRYPTO' | 'OTHER';
 export type CanonicalTimeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1month';
 export type MarketDataKind = 'BAR' | 'QUOTE' | 'TICK' | 'ORDER_BOOK' | 'CORPORATE_ACTION' | 'FUNDAMENTAL' | 'TRADING_SPEC';
 
@@ -115,6 +116,7 @@ export type WatchlistGroup = {
   group_id: string;
   name: string;
   asset_class: AssetClass | null;
+  market_scope: WatchlistMarketScope | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -219,12 +221,12 @@ export function listWatchlistGroups(): Promise<{ groups: WatchlistGroup[] }> {
 
 export function createWatchlistGroup(
   name: string,
-  assetClass: AssetClass,
+  marketScope: WatchlistMarketScope,
 ): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
   return request('/v1/watchlist/groups', {}, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, asset_class: assetClass }),
+    body: JSON.stringify({ name, market_scope: marketScope }),
   });
 }
 

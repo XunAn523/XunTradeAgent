@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from platforms.data_hub.domain.watchlist import WatchlistEntry, WatchlistGroup
+from platforms.data_hub.domain.watchlist import (
+    WatchlistEntry,
+    WatchlistGroup,
+    WatchlistMarketScope,
+)
 from platforms.data_hub.domain.instrument import AssetClass
 
 
@@ -22,7 +26,12 @@ class WatchlistRepository(Protocol):
     async def list_groups(self, owner_id: str) -> list[WatchlistGroup]: ...
 
     async def create_group(
-        self, owner_id: str, group_id: str, name: str, asset_class: AssetClass
+        self,
+        owner_id: str,
+        group_id: str,
+        name: str,
+        asset_class: AssetClass,
+        market_scope: WatchlistMarketScope,
     ) -> WatchlistGroup: ...
 
     async def rename_group(

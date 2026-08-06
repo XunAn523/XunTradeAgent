@@ -11,11 +11,13 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import AshareWatchlistQuote
-from platforms.data_hub.domain.instrument import AssetClass, Instrument
+from platforms.data_hub.domain.instrument import Instrument
 from platforms.data_hub.domain.watchlist import (
     LOCAL_WATCHLIST_OWNER_ID,
     WatchlistEntry,
     WatchlistGroup,
+    WatchlistMarketScope,
+    market_scope_for_instrument,
 )
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
@@ -23,6 +25,7 @@ from platforms.data_hub.ports.watchlist_repository import WatchlistRepository
 from platforms.shared.kernel.errors import (
     UnknownInstrumentMappingError,
     WatchlistGroupNameConflictError,
+    WatchlistGroupMarketScopeMismatchError,
     WatchlistGroupNotFoundError,
 )
 
@@ -79,15 +82,18 @@ class ManageWatchlist:
                 item_counts[entry.group_id] += 1
         return [self._group_to_dict(group, item_counts[group.group_id]) for group in groups]
 
-    async def create_group(self, name: str, asset_class: AssetClass) -> dict[str, object]:
+    async def create_group(
+        self, name: str, market_scope: WatchlistMarketScope
+    ) -> dict[str, object]:
         normalized_name = self._normalize_group_name(name)
         groups = await self._repository.list_groups(LOCAL_WATCHLIST_OWNER_ID)
-        self._ensure_name_available(groups, normalized_name, asset_class=asset_class)
+        self._ensure_name_available(groups, normalized_name, market_scope=market_scope)
         group = await self._repository.create_group(
             LOCAL_WATCHLIST_OWNER_ID,
             str(uuid4()),
             normalized_name,
-            asset_class,
+            market_scope.asset_class,
+            market_scope,
         )
         return self._group_to_dict(group, 0)
 
@@ -101,7 +107,7 @@ class ManageWatchlist:
         self._ensure_name_available(
             groups,
             normalized_name,
-            asset_class=existing.asset_class,
+            market_scope=existing.market_scope,
             excluded_group_id=normalized_group_id,
         )
         renamed = await self._repository.rename_group(
@@ -134,8 +140,15 @@ class ManageWatchlist:
             instrument = await self._catalog.get(instrument_id)
             if instrument is None:
                 raise UnknownInstrumentMappingError(f"Unknown watchlist item '{instrument_id}'")
-            if group.asset_class is not None and group.asset_class != instrument.asset_class:
-                raise WatchlistGroupNotFoundError("Watchlist group belongs to a different asset class")
+            if group.market_scope is not None:
+                if group.market_scope != market_scope_for_instrument(instrument):
+                    raise WatchlistGroupMarketScopeMismatchError(
+                        "Watchlist group belongs to a different market"
+                    )
+            elif group.asset_class is not None and group.asset_class != instrument.asset_class:
+                raise WatchlistGroupMarketScopeMismatchError(
+                    "Watchlist group belongs to a different asset class"
+                )
         if not await self._repository.set_entry_group(
             LOCAL_WATCHLIST_OWNER_ID,
             instrument_id,
@@ -253,6 +266,7 @@ class ManageWatchlist:
             "group_id": group.group_id,
             "name": group.name,
             "asset_class": group.asset_class.value if group.asset_class is not None else None,
+            "market_scope": group.market_scope.value if group.market_scope is not None else None,
             "sort_order": group.sort_order,
             "created_at": group.created_at.isoformat(),
             "updated_at": group.updated_at.isoformat(),
@@ -280,13 +294,13 @@ class ManageWatchlist:
         groups: Iterable[WatchlistGroup],
         name: str,
         *,
-        asset_class: AssetClass | None,
+        market_scope: WatchlistMarketScope | None,
         excluded_group_id: str | None = None,
     ) -> None:
         normalized_key = name.casefold()
         if any(
             group.group_id != excluded_group_id
-            and group.asset_class == asset_class
+            and group.market_scope == market_scope
             and group.name.casefold() == normalized_key
             for group in groups
         ):

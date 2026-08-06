@@ -34,6 +34,11 @@ class WatchlistGroupNameConflictError(DataHubError):
     status_code = 409
 
 
+class WatchlistGroupMarketScopeMismatchError(DataHubError):
+    code = "WATCHLIST_GROUP_MARKET_SCOPE_MISMATCH"
+    status_code = 422
+
+
 class TimeframeNotSupportedError(DataHubError):
     code = "TIMEFRAME_NOT_SUPPORTED"
     status_code = 422

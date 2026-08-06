@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 
 from apps.api.src.dependencies import get_market_services
 from apps.market_gateway.bootstrap import MarketGatewayServices
-from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.watchlist import WatchlistMarketScope
 
 
 router = APIRouter(prefix="/v1/watchlist", tags=["watchlist"])
@@ -21,7 +21,7 @@ class WatchlistGroupRequest(BaseModel):
 
 
 class CreateWatchlistGroupRequest(WatchlistGroupRequest):
-    asset_class: AssetClass
+    market_scope: WatchlistMarketScope
 
 
 class SetWatchlistItemGroupRequest(BaseModel):
@@ -40,7 +40,7 @@ async def create_watchlist_group(
     request: CreateWatchlistGroupRequest,
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object]:
-    group = await services.watchlist.create_group(request.name, request.asset_class)
+    group = await services.watchlist.create_group(request.name, request.market_scope)
     return {"group": group, "groups": await services.watchlist.list_groups()}
 
 
