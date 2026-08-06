@@ -74,8 +74,8 @@ class MarketGatewaySettings:
     catalog_backend: str = "seeded"
     watchlist_backend: str = "memory"
     database_url: str = "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
-    provider_rate_per_second: float = 1.0
-    provider_burst: float = 2.0
+    provider_rate_per_second: float = 2.0
+    provider_burst: float = 4.0
     provider_max_inflight: int = 4
     provider_failure_threshold: int = 5
     provider_circuit_break_seconds: int = 60
@@ -96,8 +96,8 @@ class MarketGatewaySettings:
                 "DATABASE_URL",
                 "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
             ),
-            provider_rate_per_second=float(os.getenv("PROVIDER_RATE_PER_SECOND", "1")),
-            provider_burst=float(os.getenv("PROVIDER_BURST", "2")),
+            provider_rate_per_second=float(os.getenv("PROVIDER_RATE_PER_SECOND", "2")),
+            provider_burst=float(os.getenv("PROVIDER_BURST", "4")),
             provider_max_inflight=int(os.getenv("PROVIDER_MAX_INFLIGHT", "4")),
             provider_failure_threshold=int(os.getenv("PROVIDER_FAILURE_THRESHOLD", "5")),
             provider_circuit_break_seconds=int(os.getenv("PROVIDER_CIRCUIT_BREAK_SECONDS", "60")),

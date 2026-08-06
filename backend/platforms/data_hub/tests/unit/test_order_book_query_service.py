@@ -19,6 +19,7 @@ from platforms.data_hub.ports.market_data_provider import (
     ProviderOrderBookPage,
     ProviderOrderBookRequest,
 )
+from platforms.shared.kernel.errors import UpstreamRateLimitedError
 
 
 class FakeOrderBookProvider:
@@ -61,6 +62,17 @@ class FakeOrderBookProvider:
         )
 
 
+class BudgetExhaustedLimiter:
+    async def acquire(self, provider_id: str) -> None:
+        raise UpstreamRateLimitedError("Local Provider request budget is exhausted")
+
+    async def record_success(self, provider_id: str) -> None:
+        return None
+
+    async def record_failure(self, provider_id: str) -> None:
+        return None
+
+
 class OrderBookQueryServiceTests(IsolatedAsyncioTestCase):
     async def test_empty_closed_source_response_reuses_last_valid_depth_frame(self) -> None:
         provider = FakeOrderBookProvider()
@@ -81,3 +93,22 @@ class OrderBookQueryServiceTests(IsolatedAsyncioTestCase):
         self.assertEqual(closed.bids, live.bids)
         self.assertEqual(closed.asks, live.asks)
         self.assertEqual(closed.observed_at, live.observed_at)
+
+    async def test_shared_budget_contention_reuses_last_valid_depth_frame(self) -> None:
+        provider = FakeOrderBookProvider()
+        service = OrderBookQueryService(
+            SeededInstrumentCatalogRepository(),
+            DataSourceFactory([provider]),
+            InMemoryProviderLimiter(rate_per_second=1000, burst=1000, max_inflight=20),
+            MemoryMarketCache(),
+        )
+        service._current_ttl_seconds = -1
+        service._budget_retry_attempts = 1
+
+        live = await service.execute("eastmoney_public", "EQUITY:CN.SSE:600519")
+        service._limiter = BudgetExhaustedLimiter()
+        fallback = await service.execute("eastmoney_public", "EQUITY:CN.SSE:600519")
+
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(fallback.snapshot_status, OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT)
+        self.assertEqual(fallback.bids, live.bids)

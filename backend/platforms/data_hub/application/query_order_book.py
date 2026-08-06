@@ -24,6 +24,7 @@ from platforms.data_hub.ports.provider_rate_limiter import ProviderRateLimiter
 from platforms.shared.kernel.errors import (
     MarketDataKindNotSupportedError,
     ProviderNotEnabledError,
+    UpstreamRateLimitedError,
     UnknownInstrumentMappingError,
 )
 
@@ -33,6 +34,8 @@ class OrderBookQueryService:
 
     _current_ttl_seconds = 2
     _last_valid_ttl_seconds = 14 * 24 * 60 * 60
+    _budget_retry_attempts = 8
+    _budget_retry_delay_seconds = 0.25
 
     def __init__(
         self,
@@ -80,7 +83,13 @@ class OrderBookQueryService:
             cached = await self._cache.get_order_book(current_cache_key)
             if cached is not None:
                 return cached.snapshot
-            await self._limiter.acquire(provider_id)
+            try:
+                await self._acquire_with_short_wait(provider_id)
+            except UpstreamRateLimitedError:
+                last_valid = await self._cache.get_order_book(last_valid_cache_key)
+                if last_valid is not None:
+                    return await self._serve_last_valid_snapshot(current_cache_key, last_valid)
+                raise
             try:
                 page = await provider.fetch_order_book(
                     ProviderOrderBookRequest(provider_symbol=mapping.provider_symbol)
@@ -119,17 +128,9 @@ class OrderBookQueryService:
                 else:
                     last_valid = await self._cache.get_order_book(last_valid_cache_key)
                     if last_valid is not None:
-                        snapshot = replace(
-                            last_valid.snapshot,
-                            snapshot_status=OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT,
-                        )
-                        await self._cache.set_order_book(
+                        snapshot = await self._serve_last_valid_snapshot(
                             current_cache_key,
-                            CachedOrderBook(
-                                snapshot=snapshot,
-                                created_at=datetime.now(timezone.utc),
-                            ),
-                            self._current_ttl_seconds,
+                            last_valid,
                         )
                     else:
                         await self._cache.set_order_book(
@@ -146,21 +147,40 @@ class OrderBookQueryService:
                 await self._limiter.record_failure(provider_id)
                 last_valid = await self._cache.get_order_book(last_valid_cache_key)
                 if last_valid is not None:
-                    snapshot = replace(
-                        last_valid.snapshot,
-                        snapshot_status=OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT,
-                    )
-                    await self._cache.set_order_book(
-                        current_cache_key,
-                        CachedOrderBook(
-                            snapshot=snapshot,
-                            created_at=datetime.now(timezone.utc),
-                        ),
-                        self._current_ttl_seconds,
-                    )
-                    return snapshot
+                    return await self._serve_last_valid_snapshot(current_cache_key, last_valid)
                 raise
 
     async def _lock_for(self, cache_key: str) -> asyncio.Lock:
         async with self._locks_guard:
             return self._locks.setdefault(cache_key, asyncio.Lock())
+
+    async def _acquire_with_short_wait(self, provider_id: str) -> None:
+        """Absorb short shared-budget contention from the terminal's parallel calls."""
+
+        for attempt in range(self._budget_retry_attempts):
+            try:
+                await self._limiter.acquire(provider_id)
+                return
+            except UpstreamRateLimitedError:
+                if attempt == self._budget_retry_attempts - 1:
+                    raise
+                await asyncio.sleep(self._budget_retry_delay_seconds)
+
+    async def _serve_last_valid_snapshot(
+        self,
+        current_cache_key: str,
+        last_valid: CachedOrderBook,
+    ) -> OrderBookSnapshot:
+        snapshot = replace(
+            last_valid.snapshot,
+            snapshot_status=OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT,
+        )
+        await self._cache.set_order_book(
+            current_cache_key,
+            CachedOrderBook(
+                snapshot=snapshot,
+                created_at=datetime.now(timezone.utc),
+            ),
+            self._current_ttl_seconds,
+        )
+        return snapshot
