@@ -18,10 +18,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   type AssetClass,
+  type CanonicalTimeframe,
+  type MarketBarsResult,
+  type MarketProvider,
   type WatchlistGroup,
   type WatchlistItem,
   createWatchlistGroup,
   deleteWatchlistGroup,
+  getMarketBars,
+  listMarketProviders,
   listWatchlistGroups,
   listWatchlistItems,
   removeWatchlistItem,
@@ -29,6 +34,7 @@ import {
   setWatchlistItemGroup,
 } from '../services/marketApi';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
+import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import {
   getRealtimePollingState,
   IDLE_MARKET_POLL_INTERVAL_MS,
@@ -38,6 +44,11 @@ import './pages.css';
 
 type WatchlistCategory = '全部' | AssetClass;
 type GroupFilter = 'all' | 'ungrouped' | string;
+type DetailChartState = {
+  result: MarketBarsResult | null;
+  loading: boolean;
+  error: string | null;
+};
 
 const categories: { id: WatchlistCategory; label: string }[] = [
   { id: '全部', label: '全部' },
@@ -76,6 +87,35 @@ function formatCompact(value: string | null | undefined) {
   return number.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
 }
 
+function DetailKlineCard({
+  title,
+  timeframe,
+  item,
+  state,
+}: {
+  title: string;
+  timeframe: CanonicalTimeframe;
+  item: WatchlistItem;
+  state: DetailChartState;
+}) {
+  return <section className="watchlist-detail-chart" aria-label={`${item.symbol} ${title}`}>
+    <header>
+      <span><CandlestickChart size={14} /> {title}</span>
+      <small>{state.loading ? '加载中' : state.result?.bars.length ? `${state.result.bars.length} 根` : '—'}</small>
+    </header>
+    {state.loading ? <div className="watchlist-detail-chart__state">正在读取真实行情 K 线…</div>
+      : state.error ? <div className="watchlist-detail-chart__state is-error">{state.error}</div>
+        : state.result?.bars.length ? <InteractiveCandlestickChart
+          compact
+          name={item.display_name}
+          symbol={formatInstrumentSymbol(item.symbol, item.venue_id)}
+          timeframe={timeframe}
+          bars={state.result.bars}
+          quoteCurrency={item.quote_currency}
+        /> : <div className="watchlist-detail-chart__state">暂无可展示的 K 线</div>}
+  </section>;
+}
+
 export default function WatchlistPage() {
   const [category, setCategory] = useState<WatchlistCategory>('EQUITY');
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
@@ -94,6 +134,9 @@ export default function WatchlistPage() {
   const [error, setError] = useState<string | null>(null);
   const [liveRefreshActive, setLiveRefreshActive] = useState(false);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
+  const [providers, setProviders] = useState<MarketProvider[]>([]);
+  const [minuteChart, setMinuteChart] = useState<DetailChartState>({ result: null, loading: false, error: null });
+  const [dailyChart, setDailyChart] = useState<DetailChartState>({ result: null, loading: false, error: null });
   const navigate = useNavigate();
 
   const applyItems = useCallback((nextItems: WatchlistItem[]) => {
@@ -130,6 +173,16 @@ export default function WatchlistPage() {
   useEffect(() => {
     void loadWatchlist();
   }, [loadWatchlist]);
+
+  useEffect(() => {
+    let active = true;
+    void listMarketProviders().then((response) => {
+      if (active) setProviders(response.providers.filter((provider) => provider.status === 'ENABLED'));
+    }).catch(() => {
+      if (active) setProviders([]);
+    });
+    return () => { active = false; };
+  }, []);
 
   const refreshWatchlistQuotes = useCallback(async () => {
     setRefreshingQuotes(true);
@@ -183,11 +236,91 @@ export default function WatchlistPage() {
     )) : [],
     [groups, items, selected],
   );
+  const selectedInstrumentId = selected?.instrument_id ?? null;
+  const selectedProviderId = selected?.provider_id ?? null;
+  const selectedProvider = useMemo(
+    () => providers.find((provider) => provider.provider_id === selectedProviderId) ?? null,
+    [providers, selectedProviderId],
+  );
   const watchlistHasLiveSession = useMemo(() => items.some((item) => getRealtimePollingState({
     providerId: item.provider_id,
     assetClass: item.asset_class,
     venueId: item.venue_id,
   }).isTradingSession), [items]);
+
+  useEffect(() => {
+    let active = true;
+    const update = (setter: (state: DetailChartState) => void, state: DetailChartState) => {
+      if (active) setter(state);
+    };
+    const loadFrame = async (
+      timeframe: CanonicalTimeframe,
+      setter: (state: DetailChartState) => void,
+      unavailableMessage: string,
+    ) => {
+      if (!selectedInstrumentId || !selectedProviderId || !selectedProvider) return;
+      const supported = [...selectedProvider.native_timeframes, ...selectedProvider.derived_timeframes].includes(timeframe);
+      if (!supported) {
+        update(setter, { result: null, loading: false, error: unavailableMessage });
+        return;
+      }
+      update(setter, { result: null, loading: true, error: null });
+      try {
+        const result = await getMarketBars(selectedProviderId, selectedInstrumentId, timeframe);
+        update(setter, { result, loading: false, error: null });
+      } catch (reason) {
+        update(setter, {
+          result: null,
+          loading: false,
+          error: reason instanceof Error ? reason.message : '读取 K 线失败。',
+        });
+      }
+    };
+
+    if (!selectedInstrumentId || !selectedProviderId) {
+      setMinuteChart({ result: null, loading: false, error: null });
+      setDailyChart({ result: null, loading: false, error: null });
+    } else if (!selectedProvider) {
+      setMinuteChart({ result: null, loading: true, error: null });
+      setDailyChart({ result: null, loading: true, error: null });
+    } else {
+      void loadFrame('1m', setMinuteChart, '当前数据源未提供 1m K 线。');
+      void loadFrame('1d', setDailyChart, '当前数据源未提供日 K 线。');
+    }
+    return () => { active = false; };
+  }, [selectedInstrumentId, selectedProvider, selectedProviderId]);
+
+  useEffect(() => {
+    if (!selected || !selectedInstrumentId || !selectedProviderId || !selectedProvider?.native_timeframes.includes('1m')) return undefined;
+    const polling = getRealtimePollingState({
+      providerId: selectedProviderId,
+      assetClass: selected.asset_class,
+      venueId: selected.venue_id,
+    });
+    if (!polling.isTradingSession) return undefined;
+
+    let disposed = false;
+    let timer: number | undefined;
+    const refreshMinute = async () => {
+      try {
+        const result = await getMarketBars(selectedProviderId, selectedInstrumentId, '1m', { cachePolicy: 'REFRESH' });
+        if (!disposed) setMinuteChart({ result, loading: false, error: null });
+      } catch {
+        // Retain the last good minute chart while a display-only public source recovers.
+      }
+    };
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === 'visible') void refreshMinute();
+        schedule();
+      }, polling.pollIntervalMs);
+    };
+    schedule();
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [selected?.asset_class, selected?.venue_id, selectedInstrumentId, selectedProvider, selectedProviderId]);
 
   useEffect(() => {
     let disposed = false;
@@ -368,9 +501,13 @@ export default function WatchlistPage() {
         })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>当前板块没有匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
       </section>
 
-      {selected ? <aside className="watchlist-detail">
+      {selected ? <aside className="watchlist-detail watchlist-detail--charts">
         <div className="watchlist-detail__title"><span>标的详情</span><span className="demo-tag">{selected.provider_id}</span></div>
         <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div></div>
+        <div className="watchlist-detail__chart-stack">
+          <DetailKlineCard title="当前分钟 K 线" timeframe="1m" item={selected} state={minuteChart} />
+          <DetailKlineCard title="日 K 线" timeframe="1d" item={selected} state={dailyChart} />
+        </div>
         <label className="watchlist-group-select"><span>所属板块（{assetLabels[selected.asset_class]}）</span><select value={selected.group_id ?? ''} disabled={movingId === selected.instrument_id} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未归入板块</option>{selectedItemGroups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
         <dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
         <div className="watchlist-detail__note"><Clock3 size={15} /><p>市场类型是一级归属，板块仅在同一市场内组织自选；不影响统一标的、Provider 映射、行情查询或后续交易信号。</p></div>

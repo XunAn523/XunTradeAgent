@@ -1,5 +1,5 @@
 import { Hand, Minus, RotateCcw, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/marketApi';
 
@@ -108,6 +108,9 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const chartInstanceId = useId().replaceAll(':', '');
+  const priceClipId = `interactive-candle-chart-price-clip-${chartInstanceId}`;
+  const volumeClipId = `interactive-candle-chart-volume-clip-${chartInstanceId}`;
 
   useEffect(() => {
     setViewport(defaultViewport(series.length));
@@ -303,15 +306,15 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         onPointerLeave={() => { if (!dragRef.current) setHover(null); }}
         onDoubleClick={() => setViewport(defaultViewport(count))}
       >
-        <defs><clipPath id="interactive-candle-chart-price-clip"><rect x={CHART.left} y={CHART.priceTop} width={plotWidth} height={CHART.priceHeight} /></clipPath><clipPath id="interactive-candle-chart-volume-clip"><rect x={CHART.left} y={CHART.volumeTop} width={plotWidth} height={CHART.volumeHeight} /></clipPath></defs>
+        <defs><clipPath id={priceClipId}><rect x={CHART.left} y={CHART.priceTop} width={plotWidth} height={CHART.priceHeight} /></clipPath><clipPath id={volumeClipId}><rect x={CHART.left} y={CHART.volumeTop} width={plotWidth} height={CHART.volumeHeight} /></clipPath></defs>
         <rect x="0" y="0" width={CHART.width} height={CHART.height} className="interactive-candle-chart__background" />
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={CHART.priceTop + CHART.priceHeight * fraction} y2={CHART.priceTop + CHART.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={CHART.priceTop + CHART.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         <line x1={CHART.left} x2={plotRight} y1={CHART.volumeTop - 15} y2={CHART.volumeTop - 15} className="interactive-candle-chart__separator" />
         <text x={CHART.left} y={CHART.volumeTop - 23} className="interactive-candle-chart__volume-label">成交量 {latest?.volumeUnit ?? ''}</text>
         <text x={plotRight + 10} y={CHART.volumeTop + 6} className="interactive-candle-chart__axis">{formatCompact(volumeMax)}</text>
         <text x={plotRight + 10} y={CHART.volumeTop + CHART.volumeHeight + 1} className="interactive-candle-chart__axis">0</text>
-        <g clipPath="url(#interactive-candle-chart-volume-clip)">{visible.map((bar) => { const up = bar.close >= bar.open; const y = yForVolume(bar.volume); return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'} />; })}</g>
-        <g clipPath="url(#interactive-candle-chart-price-clip)">
+        <g clipPath={`url(#${volumeClipId})`}>{visible.map((bar) => { const up = bar.close >= bar.open; const y = yForVolume(bar.volume); return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'} />; })}</g>
+        <g clipPath={`url(#${priceClipId})`}>
           {visible.map((bar) => {
             const up = bar.close >= bar.open;
             const bodyTop = yForPrice(Math.max(bar.open, bar.close));
