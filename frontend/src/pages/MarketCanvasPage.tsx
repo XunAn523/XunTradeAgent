@@ -55,9 +55,29 @@ function marketForInstrument(instrument: CatalogInstrument): Exclude<MarketFilte
 function defaultMarketFilter(provider: MarketProvider): MarketFilter {
   if (provider.provider_id === 'eastmoney_public') return 'A 股';
   if (provider.provider_id === 'tencent_us_public') return '美股';
-  if (provider.asset_classes.length === 1 && provider.asset_classes[0] === 'FUTURE') return '期货';
+  if (provider.asset_classes.includes('FUTURE')) return '期货';
   if (provider.asset_classes.length === 1 && provider.asset_classes[0] === 'FX_SPOT') return '外汇';
   return '全部';
+}
+
+function providerSupportsMarket(provider: MarketProvider, market: MarketFilter) {
+  if (market === '全部') return true;
+  if (market === 'A 股') return provider.provider_id === 'eastmoney_public';
+  if (market === '美股') return provider.provider_id === 'tencent_us_public';
+  if (market === '期货') return provider.asset_classes.includes('FUTURE');
+  return provider.asset_classes.includes('FX_SPOT');
+}
+
+function preferredProviderForMarket(providers: MarketProvider[], market: MarketFilter) {
+  const compatible = providers.filter((provider) => providerSupportsMarket(provider, market));
+  const preferredId = market === 'A 股'
+    ? 'eastmoney_public'
+    : market === '美股'
+      ? 'tencent_us_public'
+      : market === '期货' || market === '外汇'
+        ? 'sina_public'
+        : undefined;
+  return compatible.find((provider) => provider.provider_id === preferredId) ?? compatible[0] ?? null;
 }
 
 function searchPlaceholder(provider: MarketProvider | null, market: MarketFilter): string {
@@ -102,7 +122,7 @@ export default function MarketCanvasPage() {
   const autoOpenRequestRef = useRef<string | null>(null);
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [sourceId, setSourceId] = useState('');
-  const [marketFilter, setMarketFilter] = useState<MarketFilter>('全部');
+  const [marketFilter, setMarketFilter] = useState<MarketFilter>('A 股');
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<CatalogInstrument[]>([]);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -121,13 +141,10 @@ export default function MarketCanvasPage() {
 
   const source = providers.find((provider) => provider.provider_id === sourceId) ?? null;
   const instrumentAutocompleteEnabled = Boolean(source?.supports_instrument_search);
-  const visibleMarketFilters = useMemo(() => marketFilters.filter((filter) => {
-    if (filter === '全部') return true;
-    if (filter === 'A 股') return source?.provider_id === 'eastmoney_public';
-    if (filter === '美股') return source?.provider_id === 'tencent_us_public';
-    if (filter === '期货') return source?.provider_id === 'sina_public' && source.asset_classes.includes('FUTURE');
-    return source?.provider_id === 'sina_public' && source.asset_classes.includes('FX_SPOT');
-  }), [source]);
+  const availableMarketFilters = useMemo<Exclude<MarketFilter, '全部'>[]>(() => marketFilters.filter(
+    (filter): filter is Exclude<MarketFilter, '全部'> => filter !== '全部' && providers.some((provider) => providerSupportsMarket(provider, filter)),
+  ), [providers]);
+  const availableSources = useMemo(() => providers.filter((provider) => providerSupportsMarket(provider, marketFilter)), [marketFilter, providers]);
   const supportedTimeframes = useMemo(() => {
     if (!source) return [];
     const supported = new Set([...source.native_timeframes, ...source.derived_timeframes]);
@@ -208,13 +225,14 @@ export default function MarketCanvasPage() {
       if (!active) return;
       const enabled = result.providers.filter((provider) => provider.status === 'ENABLED');
       setProviders(enabled);
-      const initial = enabled.find((provider) => provider.provider_id === requestedProviderId)
-        ?? enabled.find((provider) => provider.provider_id === 'eastmoney_public')
-        ?? enabled[0];
+      const requestedProvider = enabled.find((provider) => provider.provider_id === requestedProviderId);
+      const initialMarket = requestedProvider ? defaultMarketFilter(requestedProvider) : 'A 股';
+      const initial = requestedProvider ?? preferredProviderForMarket(enabled, initialMarket);
       if (initial) {
+        setMarketFilter(initialMarket);
         setSourceId(initial.provider_id);
         setInterval(initial.native_timeframes.includes('1d') ? '1d' : initial.native_timeframes[0] ?? '1m');
-        setSearchMessage('请选择来源和市场范围，再输入 A 股代码、名称或交易所后缀进行搜索。');
+        setSearchMessage('请先选择市场分区；系统会自动匹配默认数据源，也可在兼容数据源中切换。');
       } else {
         setSearchMessage('后端没有返回已启用的数据来源。');
       }
@@ -361,6 +379,7 @@ export default function MarketCanvasPage() {
         }
         const providerTimeframes = new Set([...instrument.native_timeframes, ...instrument.derived_timeframes]);
         const nextTimeframe = providerTimeframes.has('1d') ? '1d' : instrument.native_timeframes[0] ?? '1m';
+        setMarketFilter(marketForInstrument(instrument));
         setQuery(instrument.symbol);
         setSelected(instrument);
         setInterval(nextTimeframe);
@@ -378,6 +397,29 @@ export default function MarketCanvasPage() {
     setBarsResult(null);
     setSuggestions([]);
     setSearchMessage(message);
+  };
+
+  const selectMarket = (market: Exclude<MarketFilter, '全部'>) => {
+    const next = preferredProviderForMarket(providers, market);
+    setMarketFilter(market);
+    setSuggestionsOpen(false);
+    if (next) {
+      setSourceId(next.provider_id);
+      setInterval(next.native_timeframes.includes('1d') ? '1d' : next.native_timeframes[0] ?? '1m');
+      clearSelection(`${market}分区已切换，已自动选择${displayProvider(next)}；可在数据源中手动切换。`);
+      return;
+    }
+    setSourceId('');
+    clearSelection(`${market}分区当前没有可用的数据源。`);
+  };
+
+  const selectSource = (providerId: string) => {
+    const next = availableSources.find((provider) => provider.provider_id === providerId);
+    if (!next) return;
+    setSourceId(next.provider_id);
+    setInterval(next.native_timeframes.includes('1d') ? '1d' : next.native_timeframes[0] ?? '1m');
+    setSuggestionsOpen(false);
+    clearSelection(`数据源已切换为${displayProvider(next)}；请重新搜索标的。`);
   };
 
   const searchInstrument = async () => {
@@ -460,8 +502,8 @@ export default function MarketCanvasPage() {
     </header>
 
     <section className="market-query-panel" aria-label="市场行情查询">
-      <label className="market-source-picker"><span><Database size={15} /> K 线数据来源</span><select value={sourceId} disabled={loadingProviders || !source} onChange={(event) => { const next = providers.find((provider) => provider.provider_id === event.target.value); setSourceId(event.target.value); setMarketFilter(next ? defaultMarketFilter(next) : '全部'); setInterval(next?.native_timeframes.includes('1d') ? '1d' : next?.native_timeframes[0] ?? '1m'); clearSelection('数据来源已切换；请重新搜索标的。'); }} aria-label="选择 K 线数据来源">{providers.map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{displayProvider(provider)} · {provider.quality_tier}</option>)}</select></label>
-      <div className="market-scope-switch" aria-label="市场范围筛选">{visibleMarketFilters.map((item) => <button key={item} type="button" className={marketFilter === item ? 'is-active' : ''} onClick={() => { setMarketFilter(item); setSuggestionsOpen(false); clearSelection('市场范围已切换；请重新搜索标的。'); }}>{item}</button>)}</div>
+      <div className="market-scope-switch" aria-label="先选择市场分区">{availableMarketFilters.map((item) => <button key={item} type="button" className={marketFilter === item ? 'is-active' : ''} onClick={() => selectMarket(item)}>{item}</button>)}</div>
+      <label className="market-source-picker"><span><Database size={15} /> 数据源</span><select value={sourceId} disabled={loadingProviders || !availableSources.length} onChange={(event) => selectSource(event.target.value)} aria-label="选择当前市场分区兼容的数据源">{availableSources.map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{displayProvider(provider)} · {provider.quality_tier}</option>)}</select></label>
       <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><div className="market-search-field"><label><Search size={17} /><input value={query} onFocus={() => setSuggestionsOpen(true)} onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 120)} onChange={(event) => { setQuery(event.target.value); setSuggestionsOpen(true); }} placeholder={searchPlaceholder(source, marketFilter)} aria-label="搜索市场标的" aria-autocomplete="list" aria-expanded={suggestionsOpen && instrumentAutocompleteEnabled} /></label>{suggestionsOpen && instrumentAutocompleteEnabled && query.trim() && <div className="market-search-suggestions" role="listbox" aria-label="市场标的模糊查询结果">{loadingSuggestions ? <p>正在查询当前来源的公开标的目录…</p> : suggestions.length ? suggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(instrument.symbol); setSuggestionsOpen(false); void openInstrument(instrument); }}><strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small></button>) : <p>未找到当前来源可用的匹配标的</p>}</div>}</div><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索</button></form>
     </section>
 
