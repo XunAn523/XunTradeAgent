@@ -71,3 +71,15 @@ async def bars(
         allow_refresh=cache_policy == CachePolicy.REFRESH,
     )
     return result.to_dict()
+
+
+@router.get("/order-book")
+async def order_book(
+    provider_id: str,
+    instrument_id: str,
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    """Read the provider's current display-only order book for one instrument."""
+    return (
+        await services.query_order_book.execute(provider_id, instrument_id)
+    ).to_dict()

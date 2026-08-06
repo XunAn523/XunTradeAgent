@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
 from platforms.data_hub.domain.market_query import Adjustment
@@ -37,6 +38,30 @@ class ProviderHealth:
     message: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ProviderOrderBookRequest:
+    provider_symbol: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderOrderBookLevel:
+    level: int
+    price: Decimal
+    quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderOrderBookPage:
+    provider_id: str
+    provider_schema_version: str
+    bids: tuple[ProviderOrderBookLevel, ...]
+    asks: tuple[ProviderOrderBookLevel, ...]
+    fetched_at: datetime
+    observed_at: datetime
+    provider_latency_ms: int
+    raw_response: str
+
+
 class MarketDataProvider(Protocol):
     """Base contract shared by every source, regardless of payload kinds."""
 
@@ -56,3 +81,12 @@ class BarMarketDataProvider(MarketDataProvider, Protocol):
     """
 
     async def fetch_bars(self, request: ProviderBarRequest) -> ProviderBarPage: ...
+
+
+@runtime_checkable
+class OrderBookMarketDataProvider(MarketDataProvider, Protocol):
+    """Optional canonical depth capability for a provider-specific L1/L2 adapter."""
+
+    async def fetch_order_book(
+        self, request: ProviderOrderBookRequest
+    ) -> ProviderOrderBookPage: ...

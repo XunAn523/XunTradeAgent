@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.provider_capability import (
     ProviderCapabilities,
     ProviderStatus,
@@ -31,4 +32,9 @@ def eastmoney_capabilities() -> ProviderCapabilities:
         derived_timeframes=frozenset({CanonicalTimeframe.H4}),
         provider_schema_version="eastmoney-kline-v1",
         supports_instrument_search=True,
+        supported_data_kinds=frozenset({
+            MarketDataKind.BAR,
+            MarketDataKind.QUOTE,
+            MarketDataKind.ORDER_BOOK,
+        }),
     )

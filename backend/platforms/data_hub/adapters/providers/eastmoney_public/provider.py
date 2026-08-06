@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 from platforms.data_hub.adapters.providers.eastmoney_public.capabilities import eastmoney_capabilities
 from platforms.data_hub.adapters.providers.eastmoney_public.client import EastMoneyHttpClient
+from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import ORDER_BOOK_ENDPOINTS
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import (
     AshareWatchlistQuote,
     EastMoneyWatchlistClient,
@@ -11,7 +13,14 @@ from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import (
 from platforms.data_hub.domain.market_query import Adjustment
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
-from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
+from platforms.data_hub.ports.market_data_provider import (
+    ProviderBarPage,
+    ProviderBarRequest,
+    ProviderHealth,
+    ProviderOrderBookLevel,
+    ProviderOrderBookPage,
+    ProviderOrderBookRequest,
+)
 from platforms.shared.kernel.errors import HistoryRangeNotAvailableError, UpstreamSchemaInvalidError
 
 
@@ -23,9 +32,11 @@ class EastMoneyProvider:
         client: EastMoneyHttpClient,
         timeframe_mapping: TimeframeMappingFactory,
         watchlist_client: EastMoneyWatchlistClient | None = None,
+        order_book_client: EastMoneyHttpClient | None = None,
     ) -> None:
         self._client = client
         self._watchlist_client = watchlist_client or EastMoneyWatchlistClient()
+        self._order_book_client = order_book_client or EastMoneyHttpClient(ORDER_BOOK_ENDPOINTS)
         self._timeframe_mapping = timeframe_mapping
         self._capabilities = eastmoney_capabilities()
 
@@ -77,6 +88,49 @@ class EastMoneyProvider:
     ) -> tuple[AshareWatchlistQuote, ...]:
         return await self._watchlist_client.fetch(provider_symbols)
 
+    async def fetch_order_book(
+        self, request: ProviderOrderBookRequest
+    ) -> ProviderOrderBookPage:
+        response = await self._order_book_client.fetch_stock_detail(
+            {
+                "secid": request.provider_symbol,
+                "fields": ",".join(str(field) for field in range(19, 41)),
+                # EastMoney sends stock-detail prices as scaled integers unless
+                # the public floating-point response flag is explicitly set.
+                "fltt": "2",
+                "invt": "2",
+            }
+        )
+        data = response.payload.get("data")
+        if not isinstance(data, dict):
+            raise UpstreamSchemaInvalidError("EastMoney order-book response has no data object")
+        now = datetime.now(timezone.utc)
+        return ProviderOrderBookPage(
+            provider_id=self.provider_id,
+            provider_schema_version=f"{self._capabilities.provider_schema_version}:order-book-v1",
+            bids=self._depth_levels(data, ((1, 39, 40), (2, 37, 38), (3, 35, 36), (4, 33, 34), (5, 31, 32))),
+            asks=self._depth_levels(data, ((1, 27, 28), (2, 25, 26), (3, 23, 24), (4, 21, 22), (5, 19, 20))),
+            fetched_at=now,
+            observed_at=now,
+            provider_latency_ms=response.latency_ms,
+            raw_response=response.raw_response,
+        )
+
+    @staticmethod
+    def _depth_levels(
+        data: dict[str, object], field_map: tuple[tuple[int, int, int], ...]
+    ) -> tuple[ProviderOrderBookLevel, ...]:
+        levels: list[ProviderOrderBookLevel] = []
+        for level, price_field, quantity_field in field_map:
+            price = _decimal_or_none(data.get(f"f{price_field}"))
+            quantity = _decimal_or_none(data.get(f"f{quantity_field}"))
+            # The public endpoint omits unavailable levels entirely; a zero
+            # level is not meaningful depth and must not be fabricated.
+            if price is None or quantity is None or price <= 0 or quantity <= 0:
+                continue
+            levels.append(ProviderOrderBookLevel(level, price, quantity))
+        return tuple(levels)
+
     @staticmethod
     def _adjustment_value(adjustment: Adjustment) -> str:
         return {
@@ -84,3 +138,13 @@ class EastMoneyProvider:
             Adjustment.FORWARD: "1",
             Adjustment.BACKWARD: "2",
         }[adjustment]
+
+
+def _decimal_or_none(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        text = str(value).strip()
+        return Decimal(text) if text else None
+    except (InvalidOperation, ValueError):
+        return None

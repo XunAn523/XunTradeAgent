@@ -4,9 +4,11 @@ import {
   type CanonicalMarketBar,
   type CanonicalTimeframe,
   type CatalogInstrument,
+  type MarketOrderBook,
   type MarketProvider,
   type WatchlistItem,
   getMarketBars,
+  getMarketOrderBook,
   listMarketProviders,
   listWatchlistItems,
   searchMarketInstruments,
@@ -48,6 +50,13 @@ function formatPrice(value: number | null) {
     minimumFractionDigits: pricePrecision(value),
     maximumFractionDigits: pricePrecision(value),
   });
+}
+
+function formatDepthQuantity(value: string) {
+  const quantity = Number(value);
+  return Number.isFinite(quantity)
+    ? quantity.toLocaleString('zh-CN', { maximumFractionDigits: 0 })
+    : '—';
 }
 
 function providerLabel(provider: MarketProvider | undefined) {
@@ -154,6 +163,26 @@ function TerminalChart({ bars, symbol, chartZoom, stopLoss, crosshair }: {
   </svg>;
 }
 
+function OrderBookPanel({
+  snapshot,
+  loading,
+  message,
+}: {
+  snapshot: MarketOrderBook | null;
+  loading: boolean;
+  message: string;
+}) {
+  const hasDepth = Boolean(snapshot && (snapshot.asks.length || snapshot.bids.length));
+  return <section className="terminal-order-book" aria-label="实时五档盘口">
+    <header><strong>盘口 · L1 五档</strong><span>{loading ? '同步中' : snapshot ? timestampLabel(snapshot.observed_at) : '不可用'}</span></header>
+    {hasDepth && snapshot ? <div className="terminal-order-book__depth">
+      <div className="terminal-order-book__side is-ask"><div className="terminal-order-book__columns"><span>卖盘</span><span>价格</span><span>量(手)</span></div>{[...snapshot.asks].sort((left, right) => right.level - left.level).map((level) => <div className="terminal-order-book__level" key={`ask-${level.level}`}><span>卖{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
+      <div className="terminal-order-book__side is-bid"><div className="terminal-order-book__columns"><span>买盘</span><span>价格</span><span>量(手)</span></div>{[...snapshot.bids].sort((left, right) => left.level - right.level).map((level) => <div className="terminal-order-book__level" key={`bid-${level.level}`}><span>买{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
+    </div> : <p className="terminal-order-book__state">{message}</p>}
+    <footer>{snapshot ? `来源延迟 ${snapshot.provider_latency_ms} ms · 仅展示` : '不使用模拟盘口数据'}</footer>
+  </section>;
+}
+
 export default function TradingTerminalPage() {
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
@@ -162,6 +191,7 @@ export default function TradingTerminalPage() {
   const [sourceId, setSourceId] = useState('');
   const [selected, setSelected] = useState<TerminalInstrument | null>(null);
   const [bars, setBars] = useState<CanonicalMarketBar[]>([]);
+  const [orderBook, setOrderBook] = useState<MarketOrderBook | null>(null);
   const [query, setQuery] = useState('600519');
   const [timeframe, setTimeframe] = useState<CanonicalTimeframe>('1m');
   const [quantity, setQuantity] = useState('100');
@@ -173,11 +203,14 @@ export default function TradingTerminalPage() {
   const [tab, setTab] = useState<TerminalTab>('orders');
   const [loading, setLoading] = useState(true);
   const [loadingBars, setLoadingBars] = useState(false);
+  const [loadingOrderBook, setLoadingOrderBook] = useState(false);
+  const [orderBookMessage, setOrderBookMessage] = useState('请选择 A 股标的以读取真实五档盘口。');
   const [refreshingWatchlist, setRefreshingWatchlist] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [marketMeta, setMarketMeta] = useState<{ observedAt: string; fetchedAt: string; cacheStatus: string; freshness: string } | null>(null);
   const [notice, setNotice] = useState('正在连接行情与交易服务…');
   const marketRequestId = useRef(0);
+  const orderBookRequestId = useRef(0);
 
   const source = providers.find((provider) => provider.provider_id === sourceId) ?? null;
   const activeBroker = brokers.find((broker) => broker.status === 'ENABLED') ?? null;
@@ -224,6 +257,35 @@ export default function TradingTerminalPage() {
       setNotice(errorMessage(error));
     } finally {
       if (requestId === marketRequestId.current) setLoadingBars(false);
+    }
+  }, []);
+
+  const loadOrderBook = useCallback(async (target: TerminalInstrument) => {
+    const requestId = ++orderBookRequestId.current;
+    if (!target.provider.supported_data_kinds.includes('ORDER_BOOK')) {
+      setOrderBook(null);
+      setOrderBookMessage('当前数据源暂未接入盘口；A 股东方财富公开行情已支持五档。');
+      return;
+    }
+    setLoadingOrderBook(true);
+    try {
+      const result = await getMarketOrderBook(
+        target.provider.provider_id,
+        target.instrument.instrument_id,
+      );
+      if (requestId !== orderBookRequestId.current) return;
+      setOrderBook(result);
+      setOrderBookMessage(
+        result.bids.length || result.asks.length
+          ? '公开 L1 五档盘口 · 仅供行情展示，不可作为执行报价。'
+          : '当前未返回盘口档位，通常发生在非交易时段、停牌或公共源延迟时。',
+      );
+    } catch (error) {
+      if (requestId !== orderBookRequestId.current) return;
+      setOrderBook(null);
+      setOrderBookMessage(errorMessage(error));
+    } finally {
+      if (requestId === orderBookRequestId.current) setLoadingOrderBook(false);
     }
   }, []);
 
@@ -291,6 +353,15 @@ export default function TradingTerminalPage() {
   }, [availableTimeframes, loadBars, selected, timeframe]);
 
   useEffect(() => {
+    if (!selected) {
+      setOrderBook(null);
+      setOrderBookMessage('请选择 A 股标的以读取真实五档盘口。');
+      return;
+    }
+    void loadOrderBook(selected);
+  }, [loadOrderBook, selected]);
+
+  useEffect(() => {
     if (!selected) return undefined;
     let disposed = false;
     let timer: number | undefined;
@@ -303,13 +374,14 @@ export default function TradingTerminalPage() {
       timer = window.setTimeout(() => {
         if (!disposed && document.visibilityState === 'visible') {
           void loadBars(selected, timeframe, true);
+          void loadOrderBook(selected);
         }
         if (!disposed) schedule();
       }, polling.isTradingSession ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
     };
     schedule();
     return () => { disposed = true; if (timer !== undefined) window.clearTimeout(timer); };
-  }, [loadBars, selected, timeframe]);
+  }, [loadBars, loadOrderBook, selected, timeframe]);
 
   const marketWatch = useMemo(() => {
     const entries: Array<{ target: TerminalInstrument; last: number | null; changePercent: number | null; observedAt: string | null }> = [];
@@ -391,10 +463,13 @@ export default function TradingTerminalPage() {
 
   const changeSource = (nextProviderId: string) => {
     marketRequestId.current += 1;
+    orderBookRequestId.current += 1;
     setSourceId(nextProviderId);
     setSelected(null);
     setBars([]);
     setMarketMeta(null);
+    setOrderBook(null);
+    setOrderBookMessage('请选择当前数据源下的标的。');
     setStopLoss('');
     setTakeProfit('');
     setLimitPrice('');
@@ -456,7 +531,7 @@ export default function TradingTerminalPage() {
     <div className="terminal-grid">
       <aside className="terminal-panel terminal-watchlist"><div className="terminal-panel__title"><span>Market Watch</span><span className={`terminal-market-state${marketWatchSessionOpen ? ' is-open' : ''}`} title="交易所时段状态，仅作只读显示">{marketWatchSessionOpen ? 'OPEN' : 'CLOSED'}</span></div><div className="terminal-watchlist__columns"><span>品种</span><span>最新</span><span>涨跌</span></div><div className="terminal-symbol-list">{marketWatch.length ? marketWatch.map(({ target, last, changePercent, observedAt }) => <button key={`${target.provider.provider_id}:${target.instrument.instrument_id}`} type="button" className={`terminal-symbol${target.instrument.instrument_id === selected?.instrument.instrument_id && target.provider.provider_id === selected?.provider.provider_id ? ' is-selected' : ''}${changePercent !== null && changePercent < 0 ? ' is-negative' : ''}`} onClick={() => selectMarketWatch(target)}><span><strong>{formatInstrumentSymbol(target.instrument.symbol, target.instrument.venue_id)}</strong><small>{target.instrument.display_name} · {observedAt ? timestampLabel(observedAt) : '数据源未提供即时报价'}</small></span><span>{formatPrice(last)}</span><span>{changePercent === null ? '—' : `${changePercent >= 0 ? '+' : ''}${changePercent.toFixed(2)}%`}</span></button>) : <p className="terminal-watchlist__empty">搜索标的或在自选页添加品种后，会显示服务端行情快照。</p>}</div><div className="terminal-watchlist__footer"><ShieldCheck size={14} /> {marketWatchSessionOpen ? '交易时段按数据源节流刷新；时间为服务端观测时间' : '非交易时段保留最后服务端快照'}</div></aside>
       <main className="terminal-chart-panel"><div className="terminal-chart-panel__header"><div><strong>{selected ? selected.instrument.display_name : '请选择交易标的'}</strong><span>{selected ? `${formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id)} · ${selected.instrument.venue_id} · ${providerLabel(selected.provider)}` : '等待市场数据连接'}</span></div><div className="terminal-timeframes">{availableTimeframes.map((item) => <button key={item} type="button" className={timeframe === item ? 'is-active' : ''} onClick={() => setTimeframe(item)}>{item}</button>)}</div></div><div className="terminal-quote-strip"><span>O <strong>{formatPrice(asNumber(latestBar?.open))}</strong></span><span>H <strong>{formatPrice(asNumber(latestBar?.high))}</strong></span><span>L <strong>{formatPrice(asNumber(latestBar?.low))}</strong></span><span>C <strong>{formatPrice(lastPrice)}</strong></span><span className={quoteClass}>{change === null ? '—' : `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`}</span></div>{bars.length && selected ? <InteractiveCandlestickChart bars={bars} name={selected.instrument.display_name} symbol={formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id)} timeframe={timeframe} quoteCurrency={selected.instrument.quote_currency} /> : <div className="terminal-chart-empty">{loadingBars ? <><LoaderCircle className="is-spinning" size={19} /> 正在读取服务端 K 线…</> : <><TriangleAlert size={19} /> {notice}</>}</div>}<div className="terminal-chart-panel__footer"><span><i /> EMA(6) 与成交量均基于服务端返回 K 线</span><span><i className="is-stop" /> 止损字段可空；提交时由后端重新取价并校验</span><span>服务端观测 {marketMeta ? timestampLabel(marketMeta.observedAt) : '—'} · {marketMeta ? `${marketMeta.freshness} / ${marketMeta.cacheStatus}` : '未获取'}</span></div></main>
-      <aside className="terminal-panel terminal-ticket"><div className="terminal-panel__title"><span>Order ticket</span><span className={`status-chip${activeBroker?.execution_mode === 'PAPER' ? ' status-chip--warning' : ' status-chip--success'}`}>{activeBroker?.execution_mode ?? '未连接'}</span></div><div className="terminal-ticket__symbol"><strong>{selected ? formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id) : '—'}</strong><label className="terminal-symbol-switch"><select value={orderType} onChange={(event) => setOrderType(event.target.value as 'MARKET' | 'LIMIT')} aria-label="选择订单类型"><option value="MARKET">市价</option><option value="LIMIT">限价</option></select><ChevronDown size={14} /></label></div><div className="terminal-ticket__quote"><span>服务器参考价 <strong>{formatPrice(lastPrice)}</strong></span><span>行情状态 <strong>{liveSession ? '实时' : '缓存'}</strong></span></div><label className="terminal-field"><span>数量（{selected?.instrument.volume_unit ?? '单位'}）</span><div className="terminal-stepper"><button type="button" onClick={() => adjustQuantity(-1)} aria-label="减少数量"><Minus size={14} /></button><input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" aria-label="订单数量" /><button type="button" onClick={() => adjustQuantity(1)} aria-label="增加数量"><Plus size={14} /></button></div></label>{orderType === 'LIMIT' && <label className="terminal-field"><span>限价 <b>必填</b></span><input value={limitPrice} onChange={(event) => setLimitPrice(event.target.value)} inputMode="decimal" aria-label="限价" /></label>}<label className="terminal-field"><span>止损价格 <small>字段必传 · 可为空</small></span><input value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} inputMode="decimal" aria-label="止损价格" /></label><label className="terminal-field"><span>止盈价格 <small>可选</small></span><input value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} inputMode="decimal" aria-label="止盈价格" /></label><div className="terminal-risk"><span>按服务器参考价估算的止损风险</span><strong>{risk === null ? '未设置止损' : formatPrice(risk)}</strong><small>{activeBroker?.execution_mode === 'PAPER' ? 'Paper Broker 会在后端重新取价与校验。' : 'Broker Adapter 将在后端重新取价与校验。'}</small></div><div className="terminal-ticket__actions"><button type="button" className="terminal-order terminal-order--sell" disabled={submitting || !selected || !lastPrice} onClick={() => void submitOrder('SELL')}>{submitting && side === 'SELL' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowDown size={16} />} SELL</button><button type="button" className="terminal-order terminal-order--buy" disabled={submitting || !selected || !lastPrice} onClick={() => void submitOrder('BUY')}>{submitting && side === 'BUY' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowUp size={16} />} BUY</button></div><p className="terminal-ticket__disclaimer"><X size={13} /> {activeBroker?.execution_mode === 'PAPER' ? '已接入 Paper Broker；不会发送到外部券商。' : '仅已启用的 Broker Adapter 可受理订单。'}</p></aside>
+      <aside className="terminal-panel terminal-ticket"><div className="terminal-panel__title"><span>Order ticket</span><span className={`status-chip${activeBroker?.execution_mode === 'PAPER' ? ' status-chip--warning' : ' status-chip--success'}`}>{activeBroker?.execution_mode ?? '未连接'}</span></div><div className="terminal-ticket__symbol"><strong>{selected ? formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id) : '—'}</strong><label className="terminal-symbol-switch"><select value={orderType} onChange={(event) => setOrderType(event.target.value as 'MARKET' | 'LIMIT')} aria-label="选择订单类型"><option value="MARKET">市价</option><option value="LIMIT">限价</option></select><ChevronDown size={14} /></label></div><div className="terminal-ticket__quote"><span>服务器参考价 <strong>{formatPrice(lastPrice)}</strong></span><span>行情状态 <strong>{liveSession ? '实时' : '缓存'}</strong></span></div><OrderBookPanel snapshot={orderBook} loading={loadingOrderBook} message={orderBookMessage} /><label className="terminal-field"><span>数量（{selected?.instrument.volume_unit ?? '单位'}）</span><div className="terminal-stepper"><button type="button" onClick={() => adjustQuantity(-1)} aria-label="减少数量"><Minus size={14} /></button><input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" aria-label="订单数量" /><button type="button" onClick={() => adjustQuantity(1)} aria-label="增加数量"><Plus size={14} /></button></div></label>{orderType === 'LIMIT' && <label className="terminal-field"><span>限价 <b>必填</b></span><input value={limitPrice} onChange={(event) => setLimitPrice(event.target.value)} inputMode="decimal" aria-label="限价" /></label>}<label className="terminal-field"><span>止损价格 <small>字段必传 · 可为空</small></span><input value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} inputMode="decimal" aria-label="止损价格" /></label><label className="terminal-field"><span>止盈价格 <small>可选</small></span><input value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} inputMode="decimal" aria-label="止盈价格" /></label><div className="terminal-risk"><span>按服务器参考价估算的止损风险</span><strong>{risk === null ? '未设置止损' : formatPrice(risk)}</strong><small>{activeBroker?.execution_mode === 'PAPER' ? 'Paper Broker 会在后端重新取价与校验。' : 'Broker Adapter 将在后端重新取价与校验。'}</small></div><div className="terminal-ticket__actions"><button type="button" className="terminal-order terminal-order--sell" disabled={submitting || !selected || !lastPrice} onClick={() => void submitOrder('SELL')}>{submitting && side === 'SELL' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowDown size={16} />} SELL</button><button type="button" className="terminal-order terminal-order--buy" disabled={submitting || !selected || !lastPrice} onClick={() => void submitOrder('BUY')}>{submitting && side === 'BUY' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowUp size={16} />} BUY</button></div><p className="terminal-ticket__disclaimer"><X size={13} /> {activeBroker?.execution_mode === 'PAPER' ? '已接入 Paper Broker；不会发送到外部券商。' : '仅已启用的 Broker Adapter 可受理订单。'}</p></aside>
     </div>
     <section className="terminal-dock"><div className="terminal-dock__tabs"><button type="button" className={tab === 'orders' ? 'is-active' : ''} onClick={() => setTab('orders')}>订单<span>{orders.length}</span></button><button type="button" className={tab === 'events' ? 'is-active' : ''} onClick={() => setTab('events')}>事件<span>{orders.length}</span></button></div><div className="terminal-dock__notice"><Check size={14} /> {notice}</div><div className="terminal-table-wrap">{tab === 'orders' ? <table className="terminal-table"><thead><tr><th>订单</th><th>标的</th><th>方向</th><th>类型</th><th>数量</th><th>服务器参考价</th><th>止损 / 止盈</th><th>状态</th></tr></thead><tbody>{orders.length ? orders.map((order) => <tr key={order.order_id}><td title={order.order_id}>{order.order_id.slice(0, 8)}</td><td>{order.instrument_id}</td><td className={order.side === 'BUY' ? 'is-positive' : 'is-negative'}>{order.side}</td><td>{order.order_type}</td><td>{order.quantity}</td><td>{order.quote.price}</td><td>{order.stop_loss_price ?? '—'} / {order.take_profit_price ?? '—'}</td><td><span className="terminal-state">{order.status}</span></td></tr>) : <tr><td colSpan={8} className="terminal-table__empty">尚无已受理订单。提交后会由后端 Broker Adapter 返回结果。</td></tr>}</tbody></table> : <table className="terminal-table"><thead><tr><th>时间</th><th>事件</th><th>订单</th><th>行情来源</th><th>行情快照</th><th>说明</th><th>状态</th></tr></thead><tbody>{orders.length ? orders.map((order) => <tr key={`event-${order.order_id}`}><td>{timestampLabel(order.submitted_at)}</td><td>trading.order.accepted</td><td>{order.order_id.slice(0, 8)}</td><td>{order.quote.provider_id}</td><td>{order.quote.source_hash}</td><td>{order.message}</td><td><span className="terminal-state">{order.status}</span></td></tr>) : <tr><td colSpan={7} className="terminal-table__empty">暂无后端交易事件。</td></tr>}</tbody></table>}</div></section>
   </section>;

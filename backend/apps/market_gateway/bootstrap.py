@@ -31,6 +31,7 @@ from platforms.data_hub.adapters.repositories.in_memory_watchlist_repository imp
     InMemoryWatchlistRepository,
 )
 from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.application.query_order_book import OrderBookQueryService
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
@@ -48,6 +49,7 @@ from platforms.data_hub.domain.market_data_kind import MarketDataKind
 @dataclass(frozen=True, slots=True)
 class MarketGatewayServices:
     query_bars: MarketQueryService
+    query_order_book: OrderBookQueryService
     watchlist: ManageWatchlist
     search_instruments: SearchCatalogInstruments
     providers: DataSourceFactory
@@ -144,6 +146,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
             limiter,
             singleflight,
         ),
+        query_order_book=OrderBookQueryService(catalog, providers, limiter),
         watchlist=ManageWatchlist(watchlist_repository, catalog, providers),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,

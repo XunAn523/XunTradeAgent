@@ -51,6 +51,10 @@ class EastMoneyHttpClient:
             except _TransientNetworkError as exc:
                 raise ProviderUnavailableError("EastMoney network request failed after one retry") from exc
 
+    async def fetch_stock_detail(self, params: dict[str, str]) -> EastMoneyHttpResponse:
+        """Fetch a bounded stock-detail payload, such as an A-share order book."""
+        return await self.fetch_kline(params)
+
     def _fetch_sync(self, params: dict[str, str]) -> EastMoneyHttpResponse:
         last_error: _TransientNetworkError | None = None
         for endpoint in self._endpoints:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import EastMoneyWatchlistClient
+from platforms.data_hub.adapters.providers.eastmoney_public.provider import EastMoneyProvider
 
 
 def test_watchlist_quote_parser_keeps_requested_order_and_normalizes_display_fields() -> None:
@@ -44,3 +45,31 @@ def test_watchlist_quote_parser_keeps_requested_order_and_normalizes_display_fie
     ]
     assert quotes[0].to_dict()["turnover"] == "906610397.3"
     assert quotes[1].to_dict()["change_percent"] == "-6.65"
+
+
+def test_eastmoney_order_book_parser_normalizes_five_public_levels() -> None:
+    data = {
+        "f27": 1308.60, "f28": 12,
+        "f25": 1308.61, "f26": 18,
+        "f23": 1308.62, "f24": 23,
+        "f21": 1308.63, "f22": 31,
+        "f19": 1308.64, "f20": 44,
+        "f39": 1308.55, "f40": 16,
+        "f37": 1308.54, "f38": 22,
+        "f35": 1308.53, "f36": 29,
+        "f33": 1308.52, "f34": 35,
+        "f31": 1308.51, "f32": 48,
+    }
+
+    asks = EastMoneyProvider._depth_levels(
+        data,
+        ((1, 27, 28), (2, 25, 26), (3, 23, 24), (4, 21, 22), (5, 19, 20)),
+    )
+    bids = EastMoneyProvider._depth_levels(
+        data,
+        ((1, 39, 40), (2, 37, 38), (3, 35, 36), (4, 33, 34), (5, 31, 32)),
+    )
+
+    assert [level.level for level in asks] == [1, 2, 3, 4, 5]
+    assert [str(level.price) for level in bids] == ["1308.55", "1308.54", "1308.53", "1308.52", "1308.51"]
+    assert [str(level.quantity) for level in asks] == ["12", "18", "23", "31", "44"]

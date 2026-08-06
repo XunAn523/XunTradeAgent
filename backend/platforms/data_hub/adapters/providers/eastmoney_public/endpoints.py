@@ -42,6 +42,14 @@ WATCHLIST_QUOTE_ENDPOINTS = (
     EastMoneyEndpoint("https://push2.eastmoney.com/api/qt/ulist.np/get"),
 )
 
+# Public A-share detail endpoint.  During the exchange session it exposes the
+# publicly visible five bid and five ask levels; outside the session the source
+# can legitimately return an empty depth object.
+ORDER_BOOK_ENDPOINTS = (
+    EastMoneyEndpoint("https://push2delay.eastmoney.com/api/qt/stock/get"),
+    EastMoneyEndpoint("https://push2.eastmoney.com/api/qt/stock/get"),
+)
+
 
 def eastmoney_headers(*, referer: str, logical_host: str | None = None) -> dict[str, str]:
     """Return bounded browser-compatible headers for public quote endpoints.

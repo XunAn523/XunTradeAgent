@@ -79,6 +79,23 @@ export type MarketBarsRequestOptions = {
   cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
 };
 
+export type OrderBookLevel = {
+  level: number;
+  price: string;
+  quantity: string;
+};
+
+export type MarketOrderBook = {
+  instrument_id: string;
+  provider_id: string;
+  provider_schema_version: string;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+  fetched_at: string;
+  observed_at: string;
+  provider_latency_ms: number;
+};
+
 export type WatchlistQuote = {
   instrument_id: string;
   provider_id: string;
@@ -259,5 +276,15 @@ export function getMarketBars(
     limit: 120,
     include_forming: 'true',
     cache_policy: options.cachePolicy ?? 'CACHE_FIRST',
+  });
+}
+
+export function getMarketOrderBook(
+  providerId: string,
+  instrumentId: string,
+): Promise<MarketOrderBook> {
+  return request('/v1/market/order-book', {
+    provider_id: providerId,
+    instrument_id: instrumentId,
   });
 }

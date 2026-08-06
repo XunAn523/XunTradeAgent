@@ -29,6 +29,17 @@ def test_market_catalog_api_does_not_expose_provider_private_parameters(client: 
     assert "klt" not in response.text
 
 
+def test_a_share_provider_declares_order_book_capability(client: TestClient) -> None:
+    response = client.get("/v1/market/providers")
+
+    assert response.status_code == 200
+    eastmoney = next(
+        provider for provider in response.json()["providers"]
+        if provider["provider_id"] == "eastmoney_public"
+    )
+    assert "ORDER_BOOK" in eastmoney["supported_data_kinds"]
+
+
 def test_market_api_allows_local_vite_origin_only(client: TestClient) -> None:
     response = client.options(
         "/v1/market/providers",
