@@ -63,7 +63,9 @@ class PublicMarketCatalogRepository:
         existing = await self._primary.search(query, provider_id, asset_class)
         if existing:
             return existing
-        return self._remember(self._public_matches(query, provider_id, asset_class), provider_id)
+        instruments = self._remember(self._public_matches(query, provider_id, asset_class), provider_id)
+        await self._persist_for_local_watchlist(instruments, provider_id)
+        return instruments
 
     async def get(self, instrument_id: str) -> Instrument | None:
         return self._instruments.get(instrument_id) or await self._primary.get(instrument_id)
@@ -87,6 +89,24 @@ class PublicMarketCatalogRepository:
                 effective_from=effective_from,
             )
         return instruments
+
+    async def _persist_for_local_watchlist(
+        self,
+        instruments: list[Instrument],
+        provider_id: str,
+    ) -> None:
+        """Optionally make runtime public symbols referencable by PostgreSQL.
+
+        The seeded catalog intentionally has no persistence hook.  The
+        PostgreSQL catalog provides one so ``local_watchlist_items`` can retain
+        its foreign-key invariant for every enabled public provider.
+        """
+        upsert = getattr(self._primary, "upsert_public_instrument_mapping", None)
+        if not callable(upsert):
+            return
+        for instrument in instruments:
+            mapping = self._mappings[(provider_id, instrument.instrument_id)]
+            await upsert(instrument, mapping)
 
     @staticmethod
     def _public_matches(query: str, provider_id: str, asset_class: AssetClass | None) -> list[Instrument]:

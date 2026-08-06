@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 from platforms.data_hub.domain.instrument import AssetClass, Instrument
 from platforms.data_hub.domain.symbol_mapping import SymbolMapping
@@ -98,6 +99,63 @@ class PostgresInstrumentCatalogRepository(InstrumentCatalogRepository):
             effective_from=record["effective_from"],
             effective_to=record["effective_to"],
         )
+
+    async def upsert_public_instrument_mapping(
+        self,
+        instrument: Instrument,
+        mapping: SymbolMapping,
+    ) -> None:
+        """Persist a discovered display-only instrument for local watchlists.
+
+        Public-web symbols are discovered at query time, but local watchlist
+        rows deliberately retain a foreign key to reference instruments.  This
+        bounded, idempotent registration bridges those two responsibilities
+        without turning market bars into persistent data.
+        """
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await connection.execute(
+                    """
+                    insert into instruments (
+                        instrument_id, asset_class, venue_id, symbol,
+                        display_name, quote_currency, volume_unit
+                    )
+                    values ($1, $2, $3, $4, $5, $6, $7)
+                    on conflict (instrument_id) do update
+                        set display_name = excluded.display_name,
+                            quote_currency = excluded.quote_currency,
+                            volume_unit = excluded.volume_unit
+                    """,
+                    instrument.instrument_id,
+                    instrument.asset_class.value,
+                    instrument.venue_id,
+                    instrument.symbol,
+                    instrument.display_name,
+                    instrument.quote_currency,
+                    instrument.volume_unit,
+                )
+                await connection.execute(
+                    """
+                    insert into symbol_mappings (
+                        mapping_id, provider_id, provider_symbol, provider_contract,
+                        instrument_id, mapping_version, effective_from, effective_to
+                    )
+                    values ($1, $2, $3, $4, $5, $6, $7, $8)
+                    on conflict (provider_id, provider_symbol, mapping_version, effective_from)
+                    do update set instrument_id = excluded.instrument_id,
+                                  provider_contract = excluded.provider_contract,
+                                  effective_to = excluded.effective_to
+                    """,
+                    str(uuid4()),
+                    mapping.provider_id,
+                    mapping.provider_symbol,
+                    mapping.provider_contract,
+                    mapping.instrument_id,
+                    mapping.mapping_version,
+                    mapping.effective_from,
+                    mapping.effective_to,
+                )
 
     async def fetch_calendar_row(self, instrument_id: str) -> Any | None:
         pool = await self._get_pool()
