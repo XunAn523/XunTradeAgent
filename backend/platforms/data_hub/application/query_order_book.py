@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-import time
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from platforms.data_hub.domain.canonical_order_book import (
     OrderBookLevel,
     OrderBookSnapshot,
+    OrderBookSnapshotStatus,
 )
 from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.provider_capability import ProviderStatus
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
+from platforms.data_hub.ports.market_cache import CachedOrderBook, MarketCache
 from platforms.data_hub.ports.market_data_provider import (
     OrderBookMarketDataProvider,
     ProviderOrderBookRequest,
@@ -29,18 +31,20 @@ from platforms.shared.kernel.errors import (
 class OrderBookQueryService:
     """Serves current depth without persisting or representing it as executable."""
 
-    _ttl_seconds = 2.0
+    _current_ttl_seconds = 2
+    _last_valid_ttl_seconds = 14 * 24 * 60 * 60
 
     def __init__(
         self,
         catalog: InstrumentCatalogRepository,
         providers: DataSourceFactory,
         limiter: ProviderRateLimiter,
+        cache: MarketCache,
     ) -> None:
         self._catalog = catalog
         self._providers = providers
         self._limiter = limiter
-        self._cache: dict[str, tuple[OrderBookSnapshot, float]] = {}
+        self._cache = cache
         self._locks: dict[str, asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
 
@@ -65,17 +69,17 @@ class OrderBookQueryService:
         )
         if mapping is None:
             raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
-        cache_key = f"market:order-book:v1:{provider_id}:{instrument_id}:{mapping.mapping_version}"
-        cached = self._cache.get(cache_key)
-        now = time.monotonic()
-        if cached is not None and now - cached[1] <= self._ttl_seconds:
-            return cached[0]
-        lock = await self._lock_for(cache_key)
+        cache_prefix = f"market:order-book:v1:{provider_id}:{instrument_id}:{mapping.mapping_version}"
+        current_cache_key = f"{cache_prefix}:current"
+        last_valid_cache_key = f"{cache_prefix}:last-valid"
+        cached = await self._cache.get_order_book(current_cache_key)
+        if cached is not None:
+            return cached.snapshot
+        lock = await self._lock_for(cache_prefix)
         async with lock:
-            cached = self._cache.get(cache_key)
-            now = time.monotonic()
-            if cached is not None and now - cached[1] <= self._ttl_seconds:
-                return cached[0]
+            cached = await self._cache.get_order_book(current_cache_key)
+            if cached is not None:
+                return cached.snapshot
             await self._limiter.acquire(provider_id)
             try:
                 page = await provider.fetch_order_book(
@@ -97,11 +101,64 @@ class OrderBookQueryService:
                     observed_at=page.observed_at,
                     provider_latency_ms=page.provider_latency_ms,
                 )
-                self._cache[cache_key] = (snapshot, time.monotonic())
+                if snapshot.bids or snapshot.asks:
+                    cached_snapshot = CachedOrderBook(
+                        snapshot=snapshot,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    await self._cache.set_order_book(
+                        current_cache_key,
+                        cached_snapshot,
+                        self._current_ttl_seconds,
+                    )
+                    await self._cache.set_order_book(
+                        last_valid_cache_key,
+                        cached_snapshot,
+                        self._last_valid_ttl_seconds,
+                    )
+                else:
+                    last_valid = await self._cache.get_order_book(last_valid_cache_key)
+                    if last_valid is not None:
+                        snapshot = replace(
+                            last_valid.snapshot,
+                            snapshot_status=OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT,
+                        )
+                        await self._cache.set_order_book(
+                            current_cache_key,
+                            CachedOrderBook(
+                                snapshot=snapshot,
+                                created_at=datetime.now(timezone.utc),
+                            ),
+                            self._current_ttl_seconds,
+                        )
+                    else:
+                        await self._cache.set_order_book(
+                            current_cache_key,
+                            CachedOrderBook(
+                                snapshot=snapshot,
+                                created_at=datetime.now(timezone.utc),
+                            ),
+                            self._current_ttl_seconds,
+                        )
                 await self._limiter.record_success(provider_id)
                 return snapshot
             except Exception:
                 await self._limiter.record_failure(provider_id)
+                last_valid = await self._cache.get_order_book(last_valid_cache_key)
+                if last_valid is not None:
+                    snapshot = replace(
+                        last_valid.snapshot,
+                        snapshot_status=OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT,
+                    )
+                    await self._cache.set_order_book(
+                        current_cache_key,
+                        CachedOrderBook(
+                            snapshot=snapshot,
+                            created_at=datetime.now(timezone.utc),
+                        ),
+                        self._current_ttl_seconds,
+                    )
+                    return snapshot
                 raise
 
     async def _lock_for(self, cache_key: str) -> asyncio.Lock:

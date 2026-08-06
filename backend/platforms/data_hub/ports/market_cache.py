@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Protocol
 
 from platforms.data_hub.domain.canonical_market_bar import CanonicalMarketBar
+from platforms.data_hub.domain.canonical_order_book import OrderBookSnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,9 +17,23 @@ class CachedBars:
     created_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class CachedOrderBook:
+    """A last-known valid display-only depth frame kept outside K-line storage."""
+
+    snapshot: OrderBookSnapshot
+    created_at: datetime
+
+
 class MarketCache(Protocol):
     async def get_bars(self, key: str) -> CachedBars | None: ...
 
     async def set_bars(self, key: str, value: CachedBars, ttl_seconds: int) -> None: ...
+
+    async def get_order_book(self, key: str) -> CachedOrderBook | None: ...
+
+    async def set_order_book(
+        self, key: str, value: CachedOrderBook, ttl_seconds: int
+    ) -> None: ...
 
     async def set_raw(self, key: str, value: str, ttl_seconds: int) -> None: ...

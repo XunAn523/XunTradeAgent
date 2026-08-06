@@ -5,6 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from enum import StrEnum
+
+
+class OrderBookSnapshotStatus(StrEnum):
+    """Whether the depth came from the current request or the last valid frame."""
+
+    LIVE = "LIVE"
+    LAST_VALID_SNAPSHOT = "LAST_VALID_SNAPSHOT"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +39,7 @@ class OrderBookSnapshot:
     fetched_at: datetime
     observed_at: datetime
     provider_latency_ms: int
+    snapshot_status: OrderBookSnapshotStatus = OrderBookSnapshotStatus.LIVE
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -42,4 +51,5 @@ class OrderBookSnapshot:
             "fetched_at": self.fetched_at.isoformat(),
             "observed_at": self.observed_at.isoformat(),
             "provider_latency_ms": self.provider_latency_ms,
+            "snapshot_status": self.snapshot_status.value,
         }

@@ -146,7 +146,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
             limiter,
             singleflight,
         ),
-        query_order_book=OrderBookQueryService(catalog, providers, limiter),
+        query_order_book=OrderBookQueryService(catalog, providers, limiter, cache),
         watchlist=ManageWatchlist(watchlist_repository, catalog, providers),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,

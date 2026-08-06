@@ -94,6 +94,7 @@ export type MarketOrderBook = {
   fetched_at: string;
   observed_at: string;
   provider_latency_ms: number;
+  snapshot_status: 'LIVE' | 'LAST_VALID_SNAPSHOT';
 };
 
 export type WatchlistQuote = {

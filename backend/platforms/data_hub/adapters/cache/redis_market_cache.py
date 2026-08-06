@@ -6,9 +6,14 @@ from decimal import Decimal
 from typing import Any
 
 from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
+from platforms.data_hub.domain.canonical_order_book import (
+    OrderBookLevel,
+    OrderBookSnapshot,
+    OrderBookSnapshotStatus,
+)
 from platforms.data_hub.domain.quality import QualityStatus
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
-from platforms.data_hub.ports.market_cache import CachedBars
+from platforms.data_hub.ports.market_cache import CachedBars, CachedOrderBook
 
 
 class RedisMarketCache:
@@ -53,6 +58,25 @@ class RedisMarketCache:
         }
         await self._client.set(key, json.dumps(payload, separators=(",", ":")), ex=ttl_seconds)
 
+    async def get_order_book(self, key: str) -> CachedOrderBook | None:
+        payload = await self._client.get(key)
+        if payload is None:
+            return None
+        data = json.loads(payload)
+        return CachedOrderBook(
+            snapshot=self._order_book_from_dict(data["snapshot"]),
+            created_at=datetime.fromisoformat(data["created_at"]),
+        )
+
+    async def set_order_book(
+        self, key: str, value: CachedOrderBook, ttl_seconds: int
+    ) -> None:
+        payload = {
+            "snapshot": value.snapshot.to_dict(),
+            "created_at": value.created_at.isoformat(),
+        }
+        await self._client.set(key, json.dumps(payload, separators=(",", ":")), ex=ttl_seconds)
+
     async def set_raw(self, key: str, value: str, ttl_seconds: int) -> None:
         await self._client.set(key, value, ex=ttl_seconds)
 
@@ -92,4 +116,31 @@ class RedisMarketCache:
                 if data.get("derived_from_timeframe")
                 else None
             ),
+        )
+
+    @staticmethod
+    def _order_book_from_dict(data: dict[str, object]) -> OrderBookSnapshot:
+        def levels(value: object) -> tuple[OrderBookLevel, ...]:
+            if not isinstance(value, list):
+                raise ValueError("cached order-book levels are invalid")
+            return tuple(
+                OrderBookLevel(
+                    level=int(item["level"]),
+                    price=Decimal(str(item["price"])),
+                    quantity=Decimal(str(item["quantity"])),
+                )
+                for item in value
+                if isinstance(item, dict)
+            )
+
+        return OrderBookSnapshot(
+            instrument_id=str(data["instrument_id"]),
+            provider_id=str(data["provider_id"]),
+            provider_schema_version=str(data["provider_schema_version"]),
+            bids=levels(data["bids"]),
+            asks=levels(data["asks"]),
+            fetched_at=datetime.fromisoformat(str(data["fetched_at"])),
+            observed_at=datetime.fromisoformat(str(data["observed_at"])),
+            provider_latency_ms=int(data["provider_latency_ms"]),
+            snapshot_status=OrderBookSnapshotStatus(str(data["snapshot_status"])),
         )
