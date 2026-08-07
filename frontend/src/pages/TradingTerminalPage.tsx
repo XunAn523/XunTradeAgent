@@ -176,7 +176,7 @@ function OrderBookPanel({
   const hasDepth = Boolean(snapshot && (snapshot.asks.length || snapshot.bids.length));
   const isLastValidSnapshot = snapshot?.snapshot_status === 'LAST_VALID_SNAPSHOT';
   return <section className="terminal-order-book" aria-label="实时五档盘口">
-    <header><strong>盘口 · L1 五档</strong><span className={isLastValidSnapshot ? 'is-snapshot' : ''}>{loading ? '同步中' : isLastValidSnapshot ? '收盘快照' : snapshot ? timestampLabel(snapshot.observed_at) : '不可用'}</span></header>
+    <header><strong>盘口 · L1 五档</strong><span className={isLastValidSnapshot ? 'is-snapshot' : ''}>{loading ? '同步中' : isLastValidSnapshot ? '最近有效快照' : snapshot ? timestampLabel(snapshot.observed_at) : '不可用'}</span></header>
     {hasDepth && snapshot ? <div className="terminal-order-book__depth">
       <div className="terminal-order-book__side is-ask"><div className="terminal-order-book__columns"><span>卖盘</span><span>价格</span><span>量(手)</span></div>{[...snapshot.asks].sort((left, right) => right.level - left.level).map((level) => <div className="terminal-order-book__level" key={`ask-${level.level}`}><span>卖{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
       <div className="terminal-order-book__side is-bid"><div className="terminal-order-book__columns"><span>买盘</span><span>价格</span><span>量(手)</span></div>{[...snapshot.bids].sort((left, right) => left.level - right.level).map((level) => <div className="terminal-order-book__level" key={`bid-${level.level}`}><span>买{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
@@ -281,14 +281,13 @@ export default function TradingTerminalPage() {
       );
       if (requestId !== orderBookRequestId.current) return;
       if (isMarketCollectionPending(result)) {
-        setOrderBook(null);
         setOrderBookMessage(result.message);
         return;
       }
       setOrderBook(result);
       setOrderBookMessage(
         result.snapshot_status === 'LAST_VALID_SNAPSHOT'
-          ? `当前为非交易时段的最后有效盘口快照（${timestampLabel(result.observed_at)}）。`
+          ? `当前展示最近有效盘口快照（${timestampLabel(result.observed_at)}）。`
           : result.bids.length || result.asks.length
           ? '公开 L1 五档盘口 · 仅供行情展示，不可作为执行报价。'
           : '当前未返回盘口档位，通常发生在非交易时段、停牌或公共源延迟时。',

@@ -24,6 +24,17 @@ from platforms.data_hub.ports.market_data_provider import (
 from platforms.shared.kernel.errors import HistoryRangeNotAvailableError, UpstreamSchemaInvalidError
 
 
+_ORDER_BOOK_FIELDS = ",".join(
+    (
+        "f43",  # Last price: keeps the public stock-detail profile active.
+        "f57",
+        "f58",
+        "f531",  # Detail-page profile sentinel required for the visible L1 ladder.
+        *(f"f{field}" for field in range(11, 41)),
+    )
+)
+
+
 class EastMoneyProvider:
     provider_id = "eastmoney_public"
 
@@ -94,11 +105,15 @@ class EastMoneyProvider:
         response = await self._order_book_client.fetch_stock_detail(
             {
                 "secid": request.provider_symbol,
-                "fields": ",".join(str(field) for field in range(19, 41)),
+                "fields": _ORDER_BOOK_FIELDS,
                 # EastMoney sends stock-detail prices as scaled integers unless
                 # the public floating-point response flag is explicitly set.
                 "fltt": "2",
                 "invt": "2",
+                # Match the public quote-detail page's response profile.  These
+                # values do not bypass authentication or access restrictions.
+                "wbp2u": "|0|0|0|web",
+                "dect": "1",
             }
         )
         data = response.payload.get("data")
@@ -108,8 +123,10 @@ class EastMoneyProvider:
         return ProviderOrderBookPage(
             provider_id=self.provider_id,
             provider_schema_version=f"{self._capabilities.provider_schema_version}:order-book-v1",
-            bids=self._depth_levels(data, ((1, 39, 40), (2, 37, 38), (3, 35, 36), (4, 33, 34), (5, 31, 32))),
-            asks=self._depth_levels(data, ((1, 27, 28), (2, 25, 26), (3, 23, 24), (4, 21, 22), (5, 19, 20))),
+            # EastMoney's A-share detail profile orders sell levels in f39..f31
+            # and buy levels in f11..f19, with each price followed by quantity.
+            bids=self._depth_levels(data, ((1, 11, 12), (2, 13, 14), (3, 15, 16), (4, 17, 18), (5, 19, 20))),
+            asks=self._depth_levels(data, ((1, 39, 40), (2, 37, 38), (3, 35, 36), (4, 33, 34), (5, 31, 32))),
             fetched_at=now,
             observed_at=now,
             provider_latency_ms=response.latency_ms,

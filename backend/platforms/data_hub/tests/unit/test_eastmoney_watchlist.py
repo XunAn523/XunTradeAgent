@@ -1,7 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+
+from platforms.data_hub.adapters.providers.eastmoney_public.client import (
+    EastMoneyHttpClient,
+    EastMoneyHttpResponse,
+)
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import EastMoneyWatchlistClient
 from platforms.data_hub.adapters.providers.eastmoney_public.provider import EastMoneyProvider
+from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
+from platforms.data_hub.ports.market_data_provider import ProviderOrderBookRequest
 
 
 def test_watchlist_quote_parser_keeps_requested_order_and_normalizes_display_fields() -> None:
@@ -49,27 +57,65 @@ def test_watchlist_quote_parser_keeps_requested_order_and_normalizes_display_fie
 
 def test_eastmoney_order_book_parser_normalizes_five_public_levels() -> None:
     data = {
-        "f27": 1308.60, "f28": 12,
-        "f25": 1308.61, "f26": 18,
-        "f23": 1308.62, "f24": 23,
-        "f21": 1308.63, "f22": 31,
-        "f19": 1308.64, "f20": 44,
-        "f39": 1308.55, "f40": 16,
-        "f37": 1308.54, "f38": 22,
-        "f35": 1308.53, "f36": 29,
-        "f33": 1308.52, "f34": 35,
-        "f31": 1308.51, "f32": 48,
+        "f39": 1308.60, "f40": 12,
+        "f37": 1308.61, "f38": 18,
+        "f35": 1308.62, "f36": 23,
+        "f33": 1308.63, "f34": 31,
+        "f31": 1308.64, "f32": 44,
+        "f11": 1308.55, "f12": 16,
+        "f13": 1308.54, "f14": 22,
+        "f15": 1308.53, "f16": 29,
+        "f17": 1308.52, "f18": 35,
+        "f19": 1308.51, "f20": 48,
     }
 
     asks = EastMoneyProvider._depth_levels(
         data,
-        ((1, 27, 28), (2, 25, 26), (3, 23, 24), (4, 21, 22), (5, 19, 20)),
+        ((1, 39, 40), (2, 37, 38), (3, 35, 36), (4, 33, 34), (5, 31, 32)),
     )
     bids = EastMoneyProvider._depth_levels(
         data,
-        ((1, 39, 40), (2, 37, 38), (3, 35, 36), (4, 33, 34), (5, 31, 32)),
+        ((1, 11, 12), (2, 13, 14), (3, 15, 16), (4, 17, 18), (5, 19, 20)),
     )
 
     assert [level.level for level in asks] == [1, 2, 3, 4, 5]
     assert [str(level.price) for level in bids] == ["1308.55", "1308.54", "1308.53", "1308.52", "1308.51"]
     assert [str(level.quantity) for level in asks] == ["12", "18", "23", "31", "44"]
+
+
+def test_eastmoney_order_book_request_uses_public_detail_profile_that_returns_l1_levels() -> None:
+    class CapturingOrderBookClient:
+        params: dict[str, str] | None = None
+
+        async def fetch_stock_detail(self, params: dict[str, str]) -> EastMoneyHttpResponse:
+            self.params = params
+            return EastMoneyHttpResponse(
+                {
+                    "data": {
+                        "f39": 1308.60,
+                        "f40": 12,
+                        "f11": 1308.55,
+                        "f12": 16,
+                    }
+                },
+                "{}",
+                8,
+            )
+
+    detail_client = CapturingOrderBookClient()
+    provider = EastMoneyProvider(
+        EastMoneyHttpClient(),
+        TimeframeMappingFactory(),
+        order_book_client=detail_client,  # type: ignore[arg-type]
+    )
+
+    page = asyncio.run(
+        provider.fetch_order_book(ProviderOrderBookRequest(provider_symbol="1.600519"))
+    )
+
+    assert detail_client.params is not None
+    assert "f531" in detail_client.params["fields"].split(",")
+    assert detail_client.params["wbp2u"] == "|0|0|0|web"
+    assert detail_client.params["dect"] == "1"
+    assert str(page.asks[0].price) == "1308.6"
+    assert str(page.bids[0].price) == "1308.55"
