@@ -5,11 +5,13 @@ import json
 import re
 import time
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.provider_capability import ProviderCapabilities, ProviderStatus, QualityTier, SourceKind
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.domain.watchlist_quote import (
@@ -17,7 +19,14 @@ from platforms.data_hub.domain.watchlist_quote import (
     decimal_or_none,
     percent_change,
 )
-from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
+from platforms.data_hub.ports.market_data_provider import (
+    ProviderBarPage,
+    ProviderBarRequest,
+    ProviderHealth,
+    ProviderOrderBookLevel,
+    ProviderOrderBookPage,
+    ProviderOrderBookRequest,
+)
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamSchemaInvalidError
 
 
@@ -44,6 +53,11 @@ class SinaPublicProvider:
             quality_tier=QualityTier.DISPLAY_ONLY, asset_classes=frozenset({AssetClass.FUTURE, AssetClass.FX_SPOT}),
             native_timeframes=frozenset({*self._minute_scales, CanonicalTimeframe.D1}), derived_timeframes=frozenset(),
             provider_schema_version="sina-public-kline-v2", supports_instrument_search=True,
+            supported_data_kinds=frozenset({
+                MarketDataKind.BAR,
+                MarketDataKind.QUOTE,
+                MarketDataKind.ORDER_BOOK,
+            }),
         )
 
     def capabilities(self) -> ProviderCapabilities:
@@ -67,6 +81,65 @@ class SinaPublicProvider:
                 f"Sina public watchlist requires 1-{self._max_quote_symbols} symbols"
             )
         return await asyncio.to_thread(self._fetch_watchlist_quotes_sync, provider_symbols)
+
+    async def fetch_order_book(
+        self, request: ProviderOrderBookRequest
+    ) -> ProviderOrderBookPage:
+        """Convert Sina's public FX/futures bid-ask quote into canonical L1."""
+
+        return await asyncio.to_thread(self._fetch_order_book_sync, request.provider_symbol)
+
+    def _fetch_order_book_sync(self, provider_symbol: str) -> ProviderOrderBookPage:
+        request_symbol = self._quote_symbol(provider_symbol)
+        request = Request(
+            f"{self._quote_endpoint}{request_symbol}",
+            headers={
+                "Accept": "text/javascript, */*; q=0.01",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+                "Referer": "https://finance.sina.com.cn/",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            },
+        )
+        started = time.perf_counter()
+        try:
+            with urlopen(request, timeout=6) as response:  # noqa: S310 - fixed endpoint
+                raw = response.read(500_001)
+        except OSError as exc:
+            raise ProviderUnavailableError("Sina public order-book request failed") from exc
+        if len(raw) > 500_000:
+            raise UpstreamSchemaInvalidError("Sina public order-book response exceeds the configured size limit")
+        try:
+            body = raw.decode("gbk")
+        except UnicodeDecodeError as exc:
+            raise UpstreamSchemaInvalidError("Sina public order-book response is not GBK text") from exc
+        match = re.search(r'var hq_str_[^=]+="([^"]*)";', body)
+        if match is None:
+            raise UpstreamSchemaInvalidError("Sina public order-book response has no quote payload")
+        fields = [field.strip() for field in match.group(1).split(",")]
+        if provider_symbol.startswith("fx_s"):
+            # The public FX quote supplies bid/ask prices but no resting size.
+            bids = self._top_level(fields, price_index=1, quantity_index=None)
+            asks = self._top_level(fields, price_index=2, quantity_index=None)
+        elif provider_symbol.upper() in self._cffex_symbols:
+            # CFFEX compact quote layout keeps bid one at 7/8 and ask one at
+            # 16/17.  A zero queue is preserved as a real reported value.
+            bids = self._top_level(fields, price_index=7, quantity_index=8)
+            asks = self._top_level(fields, price_index=16, quantity_index=17)
+        else:
+            # Domestic commodity futures: buy one 6/11, sell one 7/12.
+            bids = self._top_level(fields, price_index=6, quantity_index=11)
+            asks = self._top_level(fields, price_index=7, quantity_index=12)
+        now = datetime.now(timezone.utc)
+        return ProviderOrderBookPage(
+            provider_id=self.provider_id,
+            provider_schema_version=f"{self._capabilities.provider_schema_version}:order-book-l1-v1",
+            bids=bids,
+            asks=asks,
+            fetched_at=now,
+            observed_at=now,
+            provider_latency_ms=round((time.perf_counter() - started) * 1000),
+            raw_response=body,
+        )
 
     def _fetch_watchlist_quotes_sync(
         self, provider_symbols: tuple[str, ...]
@@ -122,6 +195,22 @@ class SinaPublicProvider:
         if normalized.startswith("fx_s"):
             return normalized
         return f"nf_{normalized.upper()}"
+
+    @staticmethod
+    def _top_level(
+        fields: list[str], *, price_index: int, quantity_index: int | None
+    ) -> tuple[ProviderOrderBookLevel, ...]:
+        price = _decimal_at(fields, price_index)
+        if price is None or price <= 0:
+            return ()
+        quantity = _decimal_at(fields, quantity_index) if quantity_index is not None else None
+        return (
+            ProviderOrderBookLevel(
+                level=1,
+                price=price,
+                quantity=quantity if quantity is not None and quantity >= 0 else None,
+            ),
+        )
 
     @classmethod
     def _watchlist_quote_from_payload(
@@ -274,3 +363,13 @@ class SinaPublicProvider:
             raise UpstreamSchemaInvalidError("Sina public response has no usable K-line rows")
         now = datetime.now(timezone.utc)
         return ProviderBarPage(self.provider_id, self._capabilities.provider_schema_version, timeframe, tuple(rows), now, now, latency_ms, raw_response)
+
+
+def _decimal_at(fields: list[str], index: int) -> Decimal | None:
+    if index >= len(fields):
+        return None
+    try:
+        value = fields[index].strip()
+        return Decimal(value) if value else None
+    except (InvalidOperation, ValueError):
+        return None

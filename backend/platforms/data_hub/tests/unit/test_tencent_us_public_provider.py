@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
 
 from platforms.data_hub.adapters.providers.tencent_public.provider import TencentUsPublicProvider
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.shared.kernel.errors import UpstreamSchemaInvalidError
 
@@ -111,3 +113,29 @@ def test_tencent_us_watchlist_quote_uses_bare_quote_ticker_and_preserves_mapping
     assert quotes[0].to_dict()["change_percent"] == "3.43"
     assert quotes[0].to_dict()["volume"] == "158187403"
     assert quotes[0].to_dict()["turnover"] == "34839418722"
+
+
+def test_tencent_us_order_book_normalizes_public_top_of_book() -> None:
+    provider = TencentUsPublicProvider()
+    captured_url = ""
+    payload = (
+        'v_usNVDA="200~Nvidia~NVDA.OQ~219.22~211.94~216.86~158187403~0~0~'
+        '220.70~200~0~0~0~0~0~0~0~0~220.75~2000~0~0~0~0~0~0~0~0~~'
+        '2026-08-05 16:00:01";'
+    )
+
+    def fake_urlopen(request: object, timeout: int) -> _TextResponse:
+        nonlocal captured_url
+        captured_url = request.full_url  # type: ignore[attr-defined]
+        assert timeout == 6
+        return _TextResponse(payload)
+
+    with patch("platforms.data_hub.adapters.providers.tencent_public.provider.urlopen", fake_urlopen):
+        page = provider._fetch_order_book_sync("usNVDA.OQ")
+
+    assert "q=usNVDA" in captured_url
+    assert MarketDataKind.ORDER_BOOK in provider.capabilities().supported_data_kinds
+    assert page.bids[0].price == Decimal("220.70")
+    assert page.bids[0].quantity == Decimal("200")
+    assert page.asks[0].price == Decimal("220.75")
+    assert page.asks[0].quantity == Decimal("2000")

@@ -94,7 +94,7 @@ export type MarketBarsRequestOptions = {
 export type OrderBookLevel = {
   level: number;
   price: string;
-  quantity: string;
+  quantity: string | null;
 };
 
 export type MarketOrderBook = {

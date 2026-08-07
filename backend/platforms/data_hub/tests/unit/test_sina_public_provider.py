@@ -5,6 +5,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from platforms.data_hub.adapters.providers.sina_public.provider import SinaPublicProvider
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.adapters.repositories.public_market_catalog_repository import (
     PublicMarketCatalogRepository,
 )
@@ -85,3 +86,29 @@ def test_sina_watchlist_quotes_normalize_fx_and_future_payloads() -> None:
     assert [quote.provider_symbol for quote in quotes] == ["fx_susdjpy", "RB0"]
     assert quotes[0].to_dict()["last"] == "157.860000"
     assert quotes[1].to_dict()["last"] == "3014.000"
+
+
+def test_sina_order_book_normalizes_fx_and_futures_top_of_book() -> None:
+    provider = SinaPublicProvider()
+    responses = iter((
+        'var hq_str_fx_susdjpy="16:21:48,157.860000,157.880000,157.740000,3500,157.740000";',
+        'var hq_str_nf_RB0="螺纹钢连续,150000,2994.000,3023.000,2990.000,3014.000,3014.000,3015.000,3014.000,3006.000,2985.000,3,745";',
+    ))
+
+    def fake_urlopen(_: object, timeout: int) -> _TextResponse:
+        assert timeout == 6
+        return _TextResponse(next(responses))
+
+    with patch("platforms.data_hub.adapters.providers.sina_public.provider.urlopen", fake_urlopen):
+        fx = provider._fetch_order_book_sync("fx_susdjpy")
+        futures = provider._fetch_order_book_sync("RB0")
+
+    assert MarketDataKind.ORDER_BOOK in provider.capabilities().supported_data_kinds
+    assert fx.bids[0].price == Decimal("157.860000")
+    assert fx.bids[0].quantity is None
+    assert fx.asks[0].price == Decimal("157.880000")
+    assert fx.asks[0].quantity is None
+    assert futures.bids[0].price == Decimal("3014.000")
+    assert futures.bids[0].quantity == Decimal("3")
+    assert futures.asks[0].price == Decimal("3015.000")
+    assert futures.asks[0].quantity == Decimal("745")

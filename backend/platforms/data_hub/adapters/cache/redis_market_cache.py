@@ -127,7 +127,11 @@ class RedisMarketCache:
                 OrderBookLevel(
                     level=int(item["level"]),
                     price=Decimal(str(item["price"])),
-                    quantity=Decimal(str(item["quantity"])),
+                    quantity=(
+                        Decimal(str(item["quantity"]))
+                        if item.get("quantity") is not None
+                        else None
+                    ),
                 )
                 for item in value
                 if isinstance(item, dict)

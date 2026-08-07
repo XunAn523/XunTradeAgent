@@ -61,7 +61,8 @@ function formatPrice(value: number | null) {
   });
 }
 
-function formatDepthQuantity(value: string) {
+function formatDepthQuantity(value: string | null) {
+  if (value === null || value.trim() === '') return '—';
   const quantity = Number(value);
   return Number.isFinite(quantity)
     ? quantity.toLocaleString('zh-CN', { maximumFractionDigits: 0 })
@@ -183,11 +184,16 @@ function OrderBookPanel({
 }) {
   const hasDepth = Boolean(snapshot && (snapshot.asks.length || snapshot.bids.length));
   const isLastValidSnapshot = snapshot?.snapshot_status === 'LAST_VALID_SNAPSHOT';
+  const maxDepth = Math.max(
+    snapshot?.asks.reduce((current, level) => Math.max(current, level.level), 0) ?? 0,
+    snapshot?.bids.reduce((current, level) => Math.max(current, level.level), 0) ?? 0,
+  );
+  const depthLabel = maxDepth > 1 ? `L1 ${maxDepth}档` : 'L1 买一 / 卖一';
   return <section className="terminal-order-book" aria-label="实时五档盘口">
-    <header><strong>盘口 · L1 五档</strong><span className={isLastValidSnapshot ? 'is-snapshot' : ''}>{loading ? '同步中' : isLastValidSnapshot ? '最近有效快照' : snapshot ? timestampLabel(snapshot.observed_at) : '不可用'}</span></header>
+    <header><strong>盘口 · {depthLabel}</strong><span className={isLastValidSnapshot ? 'is-snapshot' : ''}>{loading ? '同步中' : isLastValidSnapshot ? '最近有效快照' : snapshot ? timestampLabel(snapshot.observed_at) : '不可用'}</span></header>
     {hasDepth && snapshot ? <div className="terminal-order-book__depth">
-      <div className="terminal-order-book__side is-ask"><div className="terminal-order-book__columns"><span>卖盘</span><span>价格</span><span>量(手)</span></div>{[...snapshot.asks].sort((left, right) => right.level - left.level).map((level) => <div className="terminal-order-book__level" key={`ask-${level.level}`}><span>卖{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
-      <div className="terminal-order-book__side is-bid"><div className="terminal-order-book__columns"><span>买盘</span><span>价格</span><span>量(手)</span></div>{[...snapshot.bids].sort((left, right) => left.level - right.level).map((level) => <div className="terminal-order-book__level" key={`bid-${level.level}`}><span>买{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
+      <div className="terminal-order-book__side is-ask"><div className="terminal-order-book__columns"><span>卖盘</span><span>价格</span><span>数量</span></div>{[...snapshot.asks].sort((left, right) => right.level - left.level).map((level) => <div className="terminal-order-book__level" key={`ask-${level.level}`}><span>卖{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
+      <div className="terminal-order-book__side is-bid"><div className="terminal-order-book__columns"><span>买盘</span><span>价格</span><span>数量</span></div>{[...snapshot.bids].sort((left, right) => left.level - right.level).map((level) => <div className="terminal-order-book__level" key={`bid-${level.level}`}><span>买{level.level}</span><strong>{formatPrice(asNumber(level.price))}</strong><span>{formatDepthQuantity(level.quantity)}</span></div>)}</div>
     </div> : <p className="terminal-order-book__state">{message}</p>}
     <footer>{snapshot ? isLastValidSnapshot ? `最后有效帧 · ${timestampLabel(snapshot.observed_at)} · 仅展示` : `来源延迟 ${snapshot.provider_latency_ms} ms · 仅展示` : '不使用模拟盘口数据'}</footer>
   </section>;

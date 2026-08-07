@@ -5,11 +5,13 @@ import json
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.provider_capability import ProviderCapabilities, ProviderStatus, QualityTier, SourceKind
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.domain.watchlist_quote import (
@@ -17,7 +19,14 @@ from platforms.data_hub.domain.watchlist_quote import (
     decimal_or_none,
     percent_change,
 )
-from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
+from platforms.data_hub.ports.market_data_provider import (
+    ProviderBarPage,
+    ProviderBarRequest,
+    ProviderHealth,
+    ProviderOrderBookLevel,
+    ProviderOrderBookPage,
+    ProviderOrderBookRequest,
+)
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamSchemaInvalidError
 
 
@@ -39,6 +48,11 @@ class TencentUsPublicProvider:
             quality_tier=QualityTier.DISPLAY_ONLY, asset_classes=frozenset({AssetClass.EQUITY}),
             native_timeframes=frozenset(self._periods), derived_timeframes=frozenset(),
             provider_schema_version="tencent-us-kline-v2", supports_instrument_search=True,
+            supported_data_kinds=frozenset({
+                MarketDataKind.BAR,
+                MarketDataKind.QUOTE,
+                MarketDataKind.ORDER_BOOK,
+            }),
         )
 
     def capabilities(self) -> ProviderCapabilities:
@@ -61,6 +75,54 @@ class TencentUsPublicProvider:
                 f"Tencent US watchlist requires 1-{self._max_quote_symbols} symbols"
             )
         return await asyncio.to_thread(self._fetch_watchlist_quotes_sync, provider_symbols)
+
+    async def fetch_order_book(
+        self, request: ProviderOrderBookRequest
+    ) -> ProviderOrderBookPage:
+        """Normalize Tencent's public US quote top-of-book into canonical L1."""
+
+        return await asyncio.to_thread(self._fetch_order_book_sync, request.provider_symbol)
+
+    def _fetch_order_book_sync(self, provider_symbol: str) -> ProviderOrderBookPage:
+        quote_symbol = self._quote_symbol(provider_symbol)
+        request = Request(
+            f"{self._quote_endpoint}{quote(quote_symbol)}",
+            headers={
+                "Accept": "text/plain, */*",
+                "Referer": "https://gu.qq.com/",
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+        started = time.perf_counter()
+        try:
+            with urlopen(request, timeout=6) as response:  # noqa: S310 - fixed endpoint
+                raw = response.read(500_001)
+        except OSError as exc:
+            raise ProviderUnavailableError("Tencent public order-book request failed") from exc
+        if len(raw) > 500_000:
+            raise UpstreamSchemaInvalidError("Tencent public order-book response exceeds the configured size limit")
+        try:
+            body = raw.decode("gbk")
+        except UnicodeDecodeError as exc:
+            raise UpstreamSchemaInvalidError("Tencent public order-book response is not GBK text") from exc
+        match = re.search(r'v_[^=]+="([^"]*)";', body)
+        if match is None:
+            raise UpstreamSchemaInvalidError("Tencent public order-book response has no quote payload")
+        fields = match.group(1).split("~")
+        now = datetime.now(timezone.utc)
+        # The compact Tencent quote schema exposes bid one at 9/10 and ask
+        # one at 19/20 for US symbols.  It is only a public L1 source, never
+        # a synthetic five-level book.
+        return ProviderOrderBookPage(
+            provider_id=self.provider_id,
+            provider_schema_version=f"{self._capabilities.provider_schema_version}:order-book-l1-v1",
+            bids=self._top_level(fields, price_index=9, quantity_index=10),
+            asks=self._top_level(fields, price_index=19, quantity_index=20),
+            fetched_at=now,
+            observed_at=now,
+            provider_latency_ms=round((time.perf_counter() - started) * 1000),
+            raw_response=body,
+        )
 
     def _fetch_watchlist_quotes_sync(
         self, provider_symbols: tuple[str, ...]
@@ -112,6 +174,22 @@ class TencentUsPublicProvider:
     def _quote_symbol(provider_symbol: str) -> str:
         normalized = provider_symbol.strip()
         return normalized.split(".", maxsplit=1)[0]
+
+    @staticmethod
+    def _top_level(
+        fields: list[str], *, price_index: int, quantity_index: int
+    ) -> tuple[ProviderOrderBookLevel, ...]:
+        price = _decimal_at(fields, price_index)
+        if price is None or price <= 0:
+            return ()
+        quantity = _decimal_at(fields, quantity_index)
+        return (
+            ProviderOrderBookLevel(
+                level=1,
+                price=price,
+                quantity=quantity if quantity is not None and quantity >= 0 else None,
+            ),
+        )
 
     @staticmethod
     def _watchlist_quote_from_payload(
@@ -207,3 +285,13 @@ class TencentUsPublicProvider:
         max_average_gap = 10 if timeframe is CanonicalTimeframe.D1 else 45
         if span_days > max_average_gap * len(labels):
             raise UpstreamSchemaInvalidError("Tencent public response is too sparse to render as a K-line series")
+
+
+def _decimal_at(fields: list[str], index: int) -> Decimal | None:
+    if index >= len(fields):
+        return None
+    try:
+        value = fields[index].strip()
+        return Decimal(value) if value else None
+    except (InvalidOperation, ValueError):
+        return None

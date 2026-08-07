@@ -47,7 +47,7 @@ class ProviderOrderBookRequest:
 class ProviderOrderBookLevel:
     level: int
     price: Decimal
-    quantity: Decimal
+    quantity: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -29,15 +29,16 @@ def test_market_catalog_api_does_not_expose_provider_private_parameters(client: 
     assert "klt" not in response.text
 
 
-def test_a_share_provider_declares_order_book_capability(client: TestClient) -> None:
+def test_public_market_providers_declare_order_book_capability(client: TestClient) -> None:
     response = client.get("/v1/market/providers")
 
     assert response.status_code == 200
-    eastmoney = next(
-        provider for provider in response.json()["providers"]
-        if provider["provider_id"] == "eastmoney_public"
-    )
-    assert "ORDER_BOOK" in eastmoney["supported_data_kinds"]
+    providers = {
+        provider["provider_id"]: provider
+        for provider in response.json()["providers"]
+    }
+    for provider_id in ("eastmoney_public", "tencent_us_public", "sina_public"):
+        assert "ORDER_BOOK" in providers[provider_id]["supported_data_kinds"]
 
 
 def test_order_book_read_enqueues_collection_without_fetching_in_the_http_request(

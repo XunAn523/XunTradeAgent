@@ -19,13 +19,13 @@ class OrderBookSnapshotStatus(StrEnum):
 class OrderBookLevel:
     level: int
     price: Decimal
-    quantity: Decimal
+    quantity: Decimal | None
 
     def to_dict(self) -> dict[str, object]:
         return {
             "level": self.level,
             "price": format(self.price, "f"),
-            "quantity": format(self.quantity, "f"),
+            "quantity": format(self.quantity, "f") if self.quantity is not None else None,
         }
 
 
