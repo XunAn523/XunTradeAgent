@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 
 from apps.api.src.dependencies import get_market_services
 from apps.market_gateway.bootstrap import MarketGatewayServices
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.market_query import Adjustment, BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.shared.kernel.errors import CacheMissError
 
 
 router = APIRouter(prefix="/v1/market", tags=["market"])
@@ -47,7 +49,7 @@ async def instruments(
     }
 
 
-@router.get("/bars")
+@router.get("/bars", response_model=None)
 async def bars(
     provider_id: str,
     instrument_id: str,
@@ -57,29 +59,51 @@ async def bars(
     include_forming: bool = False,
     cache_policy: CachePolicy = CachePolicy.CACHE_FIRST,
     services: MarketGatewayServices = Depends(get_market_services),
-) -> dict[str, object]:
-    result = await services.query_bars.execute(
-        BarQuery(
-            provider_id=provider_id,
-            instrument_id=instrument_id,
-            timeframe=timeframe,
-            adjustment=adjustment,
-            limit=limit,
-            include_forming=include_forming,
-            cache_policy=cache_policy,
-        ),
-        allow_refresh=cache_policy == CachePolicy.REFRESH,
+) -> dict[str, object] | JSONResponse:
+    """Read only cache; enqueue a single crawler job when data needs refreshing."""
+
+    query = BarQuery(
+        provider_id=provider_id,
+        instrument_id=instrument_id,
+        timeframe=timeframe,
+        adjustment=adjustment,
+        limit=limit,
+        include_forming=include_forming,
+        cache_policy=CachePolicy.CACHE_ONLY,
     )
-    return result.to_dict()
+    if cache_policy is not CachePolicy.CACHE_ONLY:
+        await services.collector.request_bars(query)
+    try:
+        return (await services.query_bars.execute(query)).to_dict()
+    except CacheMissError:
+        await services.collector.request_bars(query)
+        return JSONResponse(
+            status_code=202,
+            content={
+                "state": "PENDING",
+                "retry_after_ms": 500,
+                "message": "已加入市场数据采集队列，等待缓存快照。",
+            },
+        )
 
 
-@router.get("/order-book")
+@router.get("/order-book", response_model=None)
 async def order_book(
     provider_id: str,
     instrument_id: str,
     services: MarketGatewayServices = Depends(get_market_services),
-) -> dict[str, object]:
-    """Read the provider's current display-only order book for one instrument."""
-    return (
-        await services.query_order_book.execute(provider_id, instrument_id)
-    ).to_dict()
+) -> dict[str, object] | JSONResponse:
+    """Read cached depth and leave public-web collection to the worker queue."""
+
+    await services.collector.request_order_book(provider_id, instrument_id)
+    try:
+        return (await services.query_order_book.read_cached(provider_id, instrument_id)).to_dict()
+    except CacheMissError:
+        return JSONResponse(
+            status_code=202,
+            content={
+                "state": "PENDING",
+                "retry_after_ms": 500,
+                "message": "已加入盘口采集队列，等待缓存快照。",
+            },
+        )

@@ -14,7 +14,7 @@ from apps.trading_service.bootstrap import TradingServices
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
-from platforms.shared.kernel.errors import TradingOrderValidationError
+from platforms.shared.kernel.errors import CacheMissError, TradingOrderValidationError
 from platforms.trading_hub.application.order_service import SubmitOrder
 from platforms.trading_hub.domain.models import (
     OrderIntent,
@@ -79,18 +79,22 @@ async def submit_order(
     trading_services: TradingServices = Depends(get_trading_services),
     market_services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object]:
-    """Fetch the server-side quote immediately before routing a canonical intent."""
-    quote_result = await market_services.query_bars.execute(
-        BarQuery(
-            provider_id=request.provider_id,
-            instrument_id=request.instrument_id,
-            timeframe=request.quote_timeframe,
-            limit=2,
-            include_forming=True,
-            cache_policy=CachePolicy.REFRESH,
-        ),
-        allow_refresh=True,
+    """Use a crawler-owned cached quote before routing a canonical intent."""
+    quote_query = BarQuery(
+        provider_id=request.provider_id,
+        instrument_id=request.instrument_id,
+        timeframe=request.quote_timeframe,
+        limit=2,
+        include_forming=True,
+        cache_policy=CachePolicy.CACHE_ONLY,
     )
+    try:
+        quote_result = await market_services.query_bars.execute(quote_query)
+    except CacheMissError as exc:
+        await market_services.collector.request_bars(quote_query)
+        raise TradingOrderValidationError(
+            "No cached server-side market quote is available; retry after data collection finishes"
+        ) from exc
     if not quote_result.bars:
         raise TradingOrderValidationError("No server-side market quote is available for this order")
     latest = quote_result.bars[-1]

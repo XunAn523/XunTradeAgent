@@ -8,6 +8,7 @@ import {
   type WatchlistItem,
   addWatchlistItem,
   getMarketBars,
+  isMarketCollectionPending,
   listMarketProviders,
   listWatchlistItems,
   type MarketBarsResult,
@@ -180,6 +181,10 @@ export default function MarketCanvasPage() {
       const result = await getMarketBars(providerId, instrument.instrument_id, timeframe, {
         cachePolicy: options.live ? 'REFRESH' : 'CACHE_FIRST',
       });
+      if (isMarketCollectionPending(result)) {
+        if (!options.live) setSearchMessage(result.message);
+        return;
+      }
       setBarsResult(result);
       if (!options.live) {
         setSearchMessage(result.bars.length ? '已读取规范 K 线。交易时段内会自动刷新形成中的 K 线。' : '当前查询没有可展示的 K 线。');

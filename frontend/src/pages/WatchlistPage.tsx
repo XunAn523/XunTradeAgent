@@ -27,6 +27,7 @@ import {
   createWatchlistGroup,
   deleteWatchlistGroup,
   getMarketBars,
+  isMarketCollectionPending,
   listMarketProviders,
   listWatchlistGroups,
   listWatchlistItems,
@@ -287,6 +288,10 @@ export default function WatchlistPage() {
       update(setter, { result: null, loading: true, error: null });
       try {
         const result = await getMarketBars(selectedProviderId, selectedInstrumentId, timeframe);
+        if (isMarketCollectionPending(result)) {
+          update(setter, { result: null, loading: true, error: result.message });
+          return;
+        }
         update(setter, { result, loading: false, error: null });
       } catch (reason) {
         update(setter, {
@@ -324,7 +329,9 @@ export default function WatchlistPage() {
     const refreshMinute = async () => {
       try {
         const result = await getMarketBars(selectedProviderId, selectedInstrumentId, '1m', { cachePolicy: 'REFRESH' });
-        if (!disposed) setMinuteChart({ result, loading: false, error: null });
+        if (!disposed && !isMarketCollectionPending(result)) {
+          setMinuteChart({ result, loading: false, error: null });
+        }
       } catch {
         // Retain the last good minute chart while a display-only public source recovers.
       }

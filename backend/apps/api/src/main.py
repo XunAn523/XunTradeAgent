@@ -24,6 +24,7 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.market_services = build_services()
+        await app.state.market_services.collector.start()
         app.state.agent_services = build_agent_services(app.state.market_services)
         app.state.trading_services = build_trading_services()
         try:

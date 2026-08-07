@@ -40,6 +40,28 @@ def test_a_share_provider_declares_order_book_capability(client: TestClient) -> 
     assert "ORDER_BOOK" in eastmoney["supported_data_kinds"]
 
 
+def test_order_book_read_enqueues_collection_without_fetching_in_the_http_request(
+    client: TestClient,
+) -> None:
+    scheduled: list[tuple[str, str]] = []
+
+    async def enqueue(provider_id: str, instrument_id: str) -> None:
+        scheduled.append((provider_id, instrument_id))
+
+    client.app.state.market_services.collector.request_order_book = enqueue
+    response = client.get(
+        "/v1/market/order-book",
+        params={
+            "provider_id": "eastmoney_public",
+            "instrument_id": "EQUITY:CN.SSE:600519",
+        },
+    )
+
+    assert response.status_code == 202
+    assert response.json()["state"] == "PENDING"
+    assert scheduled == [("eastmoney_public", "EQUITY:CN.SSE:600519")]
+
+
 def test_market_api_allows_local_vite_origin_only(client: TestClient) -> None:
     response = client.options(
         "/v1/market/providers",

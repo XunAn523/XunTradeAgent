@@ -31,7 +31,11 @@ from platforms.shared.kernel.errors import (
 
 
 class ManageWatchlist:
-    """Coordinates durable entries, catalog mappings, and live display quotes."""
+    """Coordinates durable entries and cache-only display quotes.
+
+    Public-web quote retrieval is intentionally exposed only through
+    ``collect_quotes`` so HTTP read endpoints never turn into crawlers.
+    """
 
     def __init__(
         self,
@@ -49,11 +53,17 @@ class ManageWatchlist:
     async def list_items(self) -> list[dict[str, object]]:
         entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
         resolved = await self._resolve_entries(entries)
-        quotes = await self._load_quotes(resolved)
+        quotes = self._cached_quotes(resolved)
         return [
             self._to_dict(entry, instrument, provider_symbol, quotes.get((entry.provider_id, provider_symbol)))
             for entry, instrument, provider_symbol in resolved
         ]
+
+    async def collect_quotes(self) -> None:
+        """Run one crawler-owned quote collection cycle and update the local cache."""
+
+        entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
+        await self._load_quotes(await self._resolve_entries(entries))
 
     async def add_item(self, instrument_id: str, provider_id: str) -> list[dict[str, object]]:
         instrument = await self._catalog.get(instrument_id)
@@ -215,6 +225,17 @@ class ManageWatchlist:
                 else:
                     result.update(self._stale_quotes(provider_id, normalized_symbols))
         return result
+
+    def _cached_quotes(
+        self, resolved: Iterable[tuple[WatchlistEntry, Instrument, str]]
+    ) -> dict[tuple[str, str], dict[str, str | None]]:
+        """Return any known quote, including a stale one, without source I/O."""
+
+        return {
+            (entry.provider_id, symbol): cached[0]
+            for entry, _, symbol in resolved
+            if symbol and (cached := self._quote_cache.get((entry.provider_id, symbol))) is not None
+        }
 
     def _fresh_quotes(
         self, provider_id: str, symbols: tuple[str, ...]

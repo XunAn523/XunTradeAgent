@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 class MarketQueryService:
-    """Read-through market query service with no market database persistence."""
+    """Internal cache writer used by the single-worker market-data collector."""
 
     _ttl_seconds = {
         CanonicalTimeframe.M1: (10, 45),

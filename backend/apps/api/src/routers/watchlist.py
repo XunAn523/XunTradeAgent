@@ -66,6 +66,7 @@ async def delete_watchlist_group(
 async def list_watchlist_items(
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object]:
+    await services.collector.request_watchlist_quotes()
     return {"items": await services.watchlist.list_items()}
 
 
@@ -74,11 +75,13 @@ async def add_watchlist_item(
     request: AddWatchlistItemRequest,
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object]:
+    items = await services.watchlist.add_item(
+        request.instrument_id,
+        request.provider_id,
+    )
+    await services.collector.request_watchlist_quotes()
     return {
-        "items": await services.watchlist.add_item(
-            request.instrument_id,
-            request.provider_id,
-        )
+        "items": items
     }
 
 
@@ -88,11 +91,13 @@ async def set_watchlist_item_group(
     request: SetWatchlistItemGroupRequest,
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object]:
+    items = await services.watchlist.set_item_group(
+        instrument_id,
+        request.group_id,
+    )
+    await services.collector.request_watchlist_quotes()
     return {
-        "items": await services.watchlist.set_item_group(
-            instrument_id,
-            request.group_id,
-        )
+        "items": items
     }
 
 
@@ -101,4 +106,6 @@ async def remove_watchlist_item(
     instrument_id: str,
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object]:
-    return {"items": await services.watchlist.remove_item(instrument_id)}
+    items = await services.watchlist.remove_item(instrument_id)
+    await services.collector.request_watchlist_quotes()
+    return {"items": items}

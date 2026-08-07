@@ -22,6 +22,7 @@ from platforms.data_hub.ports.market_data_provider import (
 )
 from platforms.data_hub.ports.provider_rate_limiter import ProviderRateLimiter
 from platforms.shared.kernel.errors import (
+    CacheMissError,
     MarketDataKindNotSupportedError,
     ProviderNotEnabledError,
     UpstreamRateLimitedError,
@@ -51,7 +52,45 @@ class OrderBookQueryService:
         self._locks: dict[str, asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
 
+    async def read_cached(self, provider_id: str, instrument_id: str) -> OrderBookSnapshot:
+        """Read depth from cache only; public-web collection happens in the worker."""
+
+        provider = self._providers.create(provider_id)
+        capabilities = provider.capabilities()
+        if capabilities.status is not ProviderStatus.ENABLED:
+            raise ProviderNotEnabledError(f"Provider '{provider_id}' is not enabled")
+        if not capabilities.supports_data_kind(MarketDataKind.ORDER_BOOK):
+            raise MarketDataKindNotSupportedError(
+                f"Provider '{provider_id}' does not support canonical ORDER_BOOK data"
+            )
+        instrument = await self._catalog.get(instrument_id)
+        if instrument is None:
+            raise UnknownInstrumentMappingError(f"Unknown instrument '{instrument_id}'")
+        mapping = await self._catalog.get_mapping(
+            instrument_id, provider_id, datetime.now(timezone.utc)
+        )
+        if mapping is None:
+            raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
+        cache_prefix = f"market:order-book:v1:{provider_id}:{instrument_id}:{mapping.mapping_version}"
+        cached = await self._cache.get_order_book(f"{cache_prefix}:current")
+        if cached is not None:
+            return cached.snapshot
+        last_valid = await self._cache.get_order_book(f"{cache_prefix}:last-valid")
+        if last_valid is not None:
+            return replace(
+                last_valid.snapshot,
+                snapshot_status=OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT,
+            )
+        raise CacheMissError("No cached order-book snapshot is available yet")
+
     async def execute(self, provider_id: str, instrument_id: str) -> OrderBookSnapshot:
+        """Backward-compatible internal crawler entry point; do not call from HTTP reads."""
+
+        return await self.collect(provider_id, instrument_id)
+
+    async def collect(self, provider_id: str, instrument_id: str) -> OrderBookSnapshot:
+        """Fetch one depth snapshot for the single-worker collector and populate cache."""
+
         provider = self._providers.create(provider_id)
         capabilities = provider.capabilities()
         if capabilities.status is not ProviderStatus.ENABLED:

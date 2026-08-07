@@ -9,6 +9,7 @@ import {
   type WatchlistItem,
   getMarketBars,
   getMarketOrderBook,
+  isMarketCollectionPending,
   listMarketProviders,
   listWatchlistItems,
   searchMarketInstruments,
@@ -243,6 +244,10 @@ export default function TradingTerminalPage() {
         cachePolicy: refresh ? 'REFRESH' : 'CACHE_FIRST',
       });
       if (requestId !== marketRequestId.current) return;
+      if (isMarketCollectionPending(result)) {
+        setNotice(result.message);
+        return;
+      }
       setBars(result.bars);
       setMarketMeta({
         observedAt: result.observed_at,
@@ -275,6 +280,11 @@ export default function TradingTerminalPage() {
         target.instrument.instrument_id,
       );
       if (requestId !== orderBookRequestId.current) return;
+      if (isMarketCollectionPending(result)) {
+        setOrderBook(null);
+        setOrderBookMessage(result.message);
+        return;
+      }
       setOrderBook(result);
       setOrderBookMessage(
         result.snapshot_status === 'LAST_VALID_SNAPSHOT'

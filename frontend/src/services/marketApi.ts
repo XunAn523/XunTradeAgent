@@ -75,6 +75,18 @@ export type MarketBarsResult = {
   provider_latency_ms: number;
 };
 
+export type MarketCollectionPending = {
+  state: 'PENDING';
+  retry_after_ms: number;
+  message: string;
+};
+
+export function isMarketCollectionPending(
+  value: MarketBarsResult | MarketOrderBook | MarketCollectionPending,
+): value is MarketCollectionPending {
+  return 'state' in value && value.state === 'PENDING';
+}
+
 export type MarketBarsRequestOptions = {
   cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
 };
@@ -268,8 +280,8 @@ export function getMarketBars(
   instrumentId: string,
   timeframe: CanonicalTimeframe,
   options: MarketBarsRequestOptions = {},
-): Promise<MarketBarsResult> {
-  return request('/v1/market/bars', {
+): Promise<MarketBarsResult | MarketCollectionPending> {
+  return request<MarketBarsResult | MarketCollectionPending>('/v1/market/bars', {
     provider_id: providerId,
     instrument_id: instrumentId,
     timeframe,
@@ -283,8 +295,8 @@ export function getMarketBars(
 export function getMarketOrderBook(
   providerId: string,
   instrumentId: string,
-): Promise<MarketOrderBook> {
-  return request('/v1/market/order-book', {
+): Promise<MarketOrderBook | MarketCollectionPending> {
+  return request<MarketOrderBook | MarketCollectionPending>('/v1/market/order-book', {
     provider_id: providerId,
     instrument_id: instrumentId,
   });

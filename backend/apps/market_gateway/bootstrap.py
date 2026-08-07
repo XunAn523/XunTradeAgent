@@ -33,6 +33,7 @@ from platforms.data_hub.adapters.repositories.in_memory_watchlist_repository imp
 from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.application.query_order_book import OrderBookQueryService
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
+from platforms.data_hub.application.market_data_collector import MarketDataCollector
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.factories.format_transformer_factory import (
@@ -51,6 +52,7 @@ class MarketGatewayServices:
     query_bars: MarketQueryService
     query_order_book: OrderBookQueryService
     watchlist: ManageWatchlist
+    collector: MarketDataCollector
     search_instruments: SearchCatalogInstruments
     providers: DataSourceFactory
     catalog_backend: str
@@ -58,6 +60,7 @@ class MarketGatewayServices:
     _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
 
     async def close(self) -> None:
+        await self.collector.close()
         for callback in self._close_callbacks:
             await callback()
 
@@ -136,18 +139,22 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         raise ValueError("WATCHLIST_BACKEND must be 'memory' or 'postgres'")
     catalog = PublicMarketCatalogRepository(catalog)
     calendars = MultiMarketCalendarReader(calendars)
+    query_bars = MarketQueryService(
+        catalog,
+        calendars,
+        providers,
+        transformers,
+        cache,
+        limiter,
+        singleflight,
+    )
+    query_order_book = OrderBookQueryService(catalog, providers, limiter, cache)
+    watchlist = ManageWatchlist(watchlist_repository, catalog, providers)
     return MarketGatewayServices(
-        query_bars=MarketQueryService(
-            catalog,
-            calendars,
-            providers,
-            transformers,
-            cache,
-            limiter,
-            singleflight,
-        ),
-        query_order_book=OrderBookQueryService(catalog, providers, limiter, cache),
-        watchlist=ManageWatchlist(watchlist_repository, catalog, providers),
+        query_bars=query_bars,
+        query_order_book=query_order_book,
+        watchlist=watchlist,
+        collector=MarketDataCollector(query_bars, query_order_book, watchlist),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,
         catalog_backend=settings.catalog_backend,
