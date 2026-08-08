@@ -3,7 +3,8 @@ import AppShell from './components/layout/AppShell';
 import WorkspacePage from './pages/WorkspacePage';
 import ResearchRunPage from './pages/ResearchRunPage';
 import MarketCanvasPage from './pages/MarketCanvasPage';
-import FactorBacktestPage from './pages/FactorBacktestPage';
+import FactorMiningPage from './pages/FactorMiningPage';
+import BacktestPage from './pages/BacktestPage';
 import PaperTradingPage from './pages/PaperTradingPage';
 import TradingTerminalPage from './pages/TradingTerminalPage';
 import WatchlistPage from './pages/WatchlistPage';
@@ -18,7 +19,9 @@ export default function App() {
         <Route path="/research" element={<ResearchRunPage />} />
         <Route path="/strategies" element={<StrategyPage />} />
         <Route path="/market" element={<MarketCanvasPage />} />
-        <Route path="/factors" element={<FactorBacktestPage />} />
+        <Route path="/factors" element={<FactorMiningPage />} />
+        <Route path="/backtests" element={<BacktestPage />} />
+        <Route path="/backtest" element={<Navigate to="/backtests" replace />} />
         <Route path="/terminal" element={<TradingTerminalPage />} />
         <Route path="/paper" element={<PaperTradingPage />} />
         <Route path="*" element={<Navigate to="/workspace" replace />} />

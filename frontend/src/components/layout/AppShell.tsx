@@ -11,7 +11,8 @@ const navigation = [
   { to: '/watchlist', label: '自选资产', icon: Star, group: '数据与观察' },
   { to: '/research', label: 'Agent 研究', icon: Bot, group: '研究与策略', mobilePrimary: true },
   { to: '/strategies', label: '自动化策略', icon: Workflow, group: '研究与策略' },
-  { to: '/factors', label: '因子与回测', icon: FlaskConical, group: '研究与策略' },
+  { to: '/factors', label: '因子挖掘', icon: FlaskConical, group: '研究与策略' },
+  { to: '/backtests', label: '回测', icon: BarChart3, group: '研究与策略' },
   { to: '/terminal', label: '交易终端', icon: TrendingUp, group: '交易', mobilePrimary: true },
   { to: '/paper', label: 'Paper 审计', icon: BarChart3, group: '交易' },
 ];
