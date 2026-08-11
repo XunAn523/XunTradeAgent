@@ -36,6 +36,7 @@ from platforms.data_hub.application.query_order_book import OrderBookQueryServic
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.market_data_collector import MarketDataCollector
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
+from platforms.data_hub.ports.history_reader import CanonicalHistoryReader
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.factories.format_transformer_factory import (
     FormatTransformerFactory,
@@ -59,6 +60,7 @@ class MarketGatewayServices:
     catalog_backend: str
     watchlist_backend: str
     fact_store_backend: str
+    history_reader: CanonicalHistoryReader | None = None
     _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
 
     async def close(self) -> None:
@@ -173,5 +175,6 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         catalog_backend=settings.catalog_backend,
         watchlist_backend=settings.watchlist_backend,
         fact_store_backend=settings.market_fact_store,
+        history_reader=fact_store,
         _close_callbacks=tuple(close_callbacks),
     )

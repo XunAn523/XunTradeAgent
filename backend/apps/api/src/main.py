@@ -13,10 +13,12 @@ from apps.api.src.routers.agent import router as agent_router
 from apps.api.src.routers.market import router as market_router
 from apps.api.src.routers.watchlist import router as watchlist_router
 from apps.api.src.routers.trading import router as trading_router
+from apps.api.src.routers.snapshots import router as snapshots_router
 from apps.agent_service.bootstrap import build_agent_services
 from apps.market_gateway.bootstrap import build_services
 from apps.trading_service.bootstrap import build_trading_services
 from apps.mvp_service.bootstrap import build_mvp_services
+from apps.snapshot_service.bootstrap import build_snapshot_services
 from apps.api.src.routers.mvp import router as mvp_router
 from platforms.shared.kernel.errors import DataHubError
 
@@ -31,10 +33,12 @@ def create_app() -> FastAPI:
         app.state.agent_services = build_agent_services(app.state.market_services)
         app.state.trading_services = build_trading_services()
         app.state.mvp_services = build_mvp_services(app.state.market_services)
+        app.state.snapshot_services = build_snapshot_services(app.state.market_services)
         try:
             yield
         finally:
             await app.state.mvp_services.close()
+            await app.state.snapshot_services.close()
             await app.state.trading_services.close()
             await app.state.agent_services.close()
             await app.state.market_services.close()
@@ -45,7 +49,10 @@ def create_app() -> FastAPI:
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Accept", "Content-Type", "X-Request-ID"],
+        # Command endpoints are idempotent.  This header must be explicitly
+        # allowed so the browser's CORS preflight cannot silently turn the
+        # durable Paper / factor / backtest paths into a fake front-end error.
+        allow_headers=["Accept", "Content-Type", "X-Request-ID", "Idempotency-Key"],
         max_age=600,
     )
 
@@ -62,6 +69,7 @@ def create_app() -> FastAPI:
     app.include_router(market_router)
     app.include_router(watchlist_router)
     app.include_router(trading_router)
+    app.include_router(snapshots_router)
     app.include_router(mvp_router)
     return app
 

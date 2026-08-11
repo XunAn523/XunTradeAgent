@@ -6,6 +6,7 @@ from apps.market_gateway.bootstrap import MarketGatewayServices
 from apps.agent_service.bootstrap import AgentServices
 from apps.trading_service.bootstrap import TradingServices
 from apps.mvp_service.bootstrap import MvpServices
+from apps.snapshot_service.bootstrap import SnapshotServices
 
 
 def get_market_services(request: Request) -> MarketGatewayServices:
@@ -22,3 +23,7 @@ def get_trading_services(request: Request) -> TradingServices:
 
 def get_mvp_services(request: Request) -> MvpServices:
     return request.app.state.mvp_services
+
+
+def get_snapshot_services(request: Request) -> SnapshotServices:
+    return request.app.state.snapshot_services

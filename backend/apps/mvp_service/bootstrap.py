@@ -9,6 +9,7 @@ from platforms.factor_hub.application.mvp_research_service import MvpResearchSer
 from platforms.factor_hub.application.postgres_research_service import PostgresResearchService
 from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
 from platforms.shared.adapters.object_store.s3_artifact_store import S3ArtifactStore
+from platforms.shared.ports.artifact_store import ArtifactStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +22,21 @@ class MvpServices:
             await close()
 
 
+def build_artifact_store(settings: MvpResearchSettings) -> ArtifactStore:
+    if settings.artifact_store == "filesystem":
+        return FilesystemArtifactStore(settings.artifact_local_dir)
+    if settings.artifact_store == "s3":
+        if not settings.s3_access_key or not settings.s3_secret_key:
+            raise ValueError("S3_ACCESS_KEY and S3_SECRET_KEY are required when ARTIFACT_STORE=s3")
+        return S3ArtifactStore(
+            endpoint_url=settings.s3_endpoint_url,
+            bucket=settings.s3_bucket,
+            access_key=settings.s3_access_key,
+            secret_key=settings.s3_secret_key,
+        )
+    raise ValueError("ARTIFACT_STORE must be 'filesystem' or 's3'")
+
+
 def build_mvp_services(
     market: MarketGatewayServices, settings: MvpResearchSettings | None = None
 ) -> MvpServices:
@@ -29,19 +45,7 @@ def build_mvp_services(
         return MvpServices(research=MvpResearchService(market.query_bars, market.collector))
     if settings.backend != "postgres":
         raise ValueError("MVP_RESEARCH_BACKEND must be 'memory' or 'postgres'")
-    if settings.artifact_store == "filesystem":
-        store = FilesystemArtifactStore(settings.artifact_local_dir)
-    elif settings.artifact_store == "s3":
-        if not settings.s3_access_key or not settings.s3_secret_key:
-            raise ValueError("S3_ACCESS_KEY and S3_SECRET_KEY are required when ARTIFACT_STORE=s3")
-        store = S3ArtifactStore(
-            endpoint_url=settings.s3_endpoint_url,
-            bucket=settings.s3_bucket,
-            access_key=settings.s3_access_key,
-            secret_key=settings.s3_secret_key,
-        )
-    else:
-        raise ValueError("ARTIFACT_STORE must be 'filesystem' or 's3'")
+    store = build_artifact_store(settings)
     return MvpServices(
         research=PostgresResearchService(
             market.query_bars,
