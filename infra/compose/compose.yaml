@@ -255,6 +255,9 @@ services:
     ports:
       - "${SPARK_MASTER_PORT:-7077}:7077"
       - "${SPARK_WEB_PORT:-8083}:8080"
+    volumes:
+      - ../../backend/jobs/spark:/opt/xuntradeagent/jobs/spark:ro
+      - ../../.runtime/spark:/opt/xuntradeagent/spark:ro
 
   spark-worker:
     image: apache/spark:3.5.3
@@ -265,6 +268,8 @@ services:
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:
       SPARK_WORKER_MEMORY: 2g
+    volumes:
+      - ../../.runtime/spark:/opt/xuntradeagent/spark:ro
 
 volumes:
   postgres_data:
