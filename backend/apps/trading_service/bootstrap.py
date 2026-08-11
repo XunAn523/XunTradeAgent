@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 
 from platforms.trading_hub.adapters.brokers.paper.broker import PaperBroker
+from platforms.trading_hub.adapters.brokers.paper.postgres_broker import PostgresPaperBroker
 from platforms.trading_hub.application.order_service import TradingOrderService
 from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
 
@@ -13,7 +15,25 @@ from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
 class TradingServices:
     orders: TradingOrderService
 
+    async def close(self) -> None:
+        for capability in self.orders.list_capabilities():
+            adapter = self.orders._brokers.create(str(capability["broker_id"]))
+            close = getattr(adapter, "close", None)
+            if close is not None:
+                await close()
+
 
 def build_trading_services() -> TradingServices:
-    brokers = BrokerAdapterFactory([PaperBroker()])
+    backend = os.getenv("TRADING_STATE_BACKEND", "memory").casefold()
+    if backend == "postgres":
+        database_url = os.getenv(
+            "DATABASE_URL",
+            "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
+        )
+        broker = PostgresPaperBroker(database_url)
+    elif backend == "memory":
+        broker = PaperBroker()
+    else:
+        raise ValueError("TRADING_STATE_BACKEND must be 'memory' or 'postgres'")
+    brokers = BrokerAdapterFactory([broker])
     return TradingServices(orders=TradingOrderService(brokers))

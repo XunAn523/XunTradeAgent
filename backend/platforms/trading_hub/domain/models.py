@@ -106,6 +106,7 @@ class OrderIntent:
     take_profit_price: Decimal | None
     time_in_force: TimeInForce
     quote: QuoteSnapshot
+    client_order_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -22,6 +22,18 @@ _LOCAL_ENV_KEYS = frozenset({
     "AGENT_LLM_ACTIVE_PROVIDER",
     "AGENT_LLM_PROVIDERS_JSON",
     "AGENT_AUDIT_DIR",
+    "MARKET_FACT_STORE",
+    "CLICKHOUSE_URL",
+    "CLICKHOUSE_USER",
+    "CLICKHOUSE_PASSWORD",
+    "MVP_RESEARCH_BACKEND",
+    "ARTIFACT_STORE",
+    "ARTIFACT_LOCAL_DIR",
+    "S3_ENDPOINT_URL",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY",
+    "S3_SECRET_KEY",
+    "TRADING_STATE_BACKEND",
 })
 
 
@@ -79,6 +91,10 @@ class MarketGatewaySettings:
     provider_max_inflight: int = 4
     provider_failure_threshold: int = 5
     provider_circuit_break_seconds: int = 60
+    market_fact_store: str = "disabled"
+    clickhouse_url: str = "http://localhost:8123"
+    clickhouse_user: str = "xuntradeagent"
+    clickhouse_password: str = "xuntradeagent_dev_only"
 
     @classmethod
     def from_environment(cls) -> "MarketGatewaySettings":
@@ -101,4 +117,8 @@ class MarketGatewaySettings:
             provider_max_inflight=int(os.getenv("PROVIDER_MAX_INFLIGHT", "4")),
             provider_failure_threshold=int(os.getenv("PROVIDER_FAILURE_THRESHOLD", "5")),
             provider_circuit_break_seconds=int(os.getenv("PROVIDER_CIRCUIT_BREAK_SECONDS", "60")),
+            market_fact_store=os.getenv("MARKET_FACT_STORE", "disabled").casefold(),
+            clickhouse_url=os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
+            clickhouse_user=os.getenv("CLICKHOUSE_USER", "xuntradeagent"),
+            clickhouse_password=os.getenv("CLICKHOUSE_PASSWORD", "xuntradeagent_dev_only"),
         )

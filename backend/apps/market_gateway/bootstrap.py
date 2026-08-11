@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from apps.market_gateway.config import MarketGatewaySettings
 from platforms.data_hub.adapters.cache.memory_market_cache import MemoryMarketCache
+from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
 from platforms.data_hub.adapters.cache.in_process_singleflight import InProcessSingleFlight
 from platforms.data_hub.adapters.cache.redis_market_cache import RedisMarketCache
 from platforms.data_hub.adapters.cache.redis_singleflight_coordinator import RedisSingleFlightCoordinator
@@ -57,6 +58,7 @@ class MarketGatewayServices:
     providers: DataSourceFactory
     catalog_backend: str
     watchlist_backend: str
+    fact_store_backend: str
     _close_callbacks: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
 
     async def close(self) -> None:
@@ -139,6 +141,16 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         raise ValueError("WATCHLIST_BACKEND must be 'memory' or 'postgres'")
     catalog = PublicMarketCatalogRepository(catalog)
     calendars = MultiMarketCalendarReader(calendars)
+    fact_store = None
+    if settings.market_fact_store == "clickhouse":
+        fact_store = ClickHouseMarketFactStore(
+            settings.clickhouse_url,
+            settings.clickhouse_user,
+            settings.clickhouse_password,
+        )
+        close_callbacks.append(fact_store.close)
+    elif settings.market_fact_store != "disabled":
+        raise ValueError("MARKET_FACT_STORE must be 'disabled' or 'clickhouse'")
     query_bars = MarketQueryService(
         catalog,
         calendars,
@@ -147,6 +159,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         cache,
         limiter,
         singleflight,
+        fact_store,
     )
     query_order_book = OrderBookQueryService(catalog, providers, limiter, cache)
     watchlist = ManageWatchlist(watchlist_repository, catalog, providers)
@@ -159,5 +172,6 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         providers=providers,
         catalog_backend=settings.catalog_backend,
         watchlist_backend=settings.watchlist_backend,
+        fact_store_backend=settings.market_fact_store,
         _close_callbacks=tuple(close_callbacks),
     )

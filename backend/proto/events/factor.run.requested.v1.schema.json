@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/factor.run.requested.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "factor.run.requested.v1"},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["factor_run_id"],
+      "properties": {"factor_run_id": {"type": "string", "format": "uuid"}}
+    }
+  }
+}

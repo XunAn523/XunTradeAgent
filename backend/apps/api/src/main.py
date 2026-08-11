@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from apps.api.src.config import ApiSettings
 from apps.api.src.routers.health import router as health_router
+from apps.api.src.routers.metrics import router as metrics_router
 from apps.api.src.routers.agent import router as agent_router
 from apps.api.src.routers.market import router as market_router
 from apps.api.src.routers.watchlist import router as watchlist_router
@@ -33,6 +34,8 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
+            await app.state.mvp_services.close()
+            await app.state.trading_services.close()
             await app.state.agent_services.close()
             await app.state.market_services.close()
 
@@ -54,6 +57,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(health_router)
+    app.include_router(metrics_router)
     app.include_router(agent_router)
     app.include_router(market_router)
     app.include_router(watchlist_router)

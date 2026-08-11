@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/market.bar.closed.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "market.bar.closed.v1"},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instrument_id", "timeframe", "open_time", "revision", "provider_id"],
+      "properties": {
+        "instrument_id": {"type": "string"},
+        "timeframe": {"type": "string"},
+        "open_time": {"type": "string", "format": "date-time"},
+        "revision": {"type": "integer", "minimum": 1},
+        "provider_id": {"type": "string"},
+        "data_profile_id": {"type": "string", "format": "uuid"}
+      }
+    }
+  }
+}

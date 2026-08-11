@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/backtest.run.requested.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "backtest.run.requested.v1"},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backtest_run_id"],
+      "properties": {"backtest_run_id": {"type": "string", "format": "uuid"}}
+    }
+  }
+}

@@ -1,0 +1,1 @@
+"""Immutable artifact store adapters."""

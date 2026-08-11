@@ -1,0 +1,1 @@
+"""PostgreSQL transactional adapters."""

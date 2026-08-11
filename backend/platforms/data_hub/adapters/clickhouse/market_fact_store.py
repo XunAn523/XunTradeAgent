@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
+from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.quality import QualityStatus
+from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.ports.history_reader import HistoryRead
+from platforms.shared.kernel.ids import new_uuid7
+
+
+_LOCAL_TENANT_ID = "00000000-0000-0000-0000-000000000001"
+
+
+class ClickHouseMarketFactStore:
+    """ClickHouse projection for append-only revisions and historical reads."""
+
+    def __init__(self, url: str, username: str, password: str) -> None:
+        self._url = url
+        self._username = username
+        self._password = password
+        self._client: Any | None = None
+        self._lock = asyncio.Lock()
+
+    async def append_bar_revisions(
+        self, *, asset_class: AssetClass, bars: tuple[CanonicalMarketBar, ...]
+    ) -> None:
+        if not bars:
+            return
+        inserted_at = datetime.now(timezone.utc)
+        rows = [
+            [
+                new_uuid7(),
+                1,
+                _LOCAL_TENANT_ID,
+                bar.source.provider_id,
+                bar.source.provider_schema_version,
+                bar.source.mapping_version,
+                bar.source.transformer_version,
+                bar.instrument_id,
+                asset_class.value,
+                bar.timeframe.value,
+                bar.open_time,
+                bar.close_time,
+                bar.revision,
+                bar.open,
+                bar.high,
+                bar.low,
+                bar.close,
+                bar.volume,
+                bar.turnover,
+                bar.price_currency,
+                bar.price_basis,
+                bar.volume_unit,
+                int(bar.is_closed),
+                bar.quality_status.value,
+                self._bar_hash(bar),
+                inserted_at,
+            ]
+            for bar in bars
+        ]
+        columns = [
+            "event_id", "schema_version", "tenant_id", "provider_id", "provider_schema_version",
+            "mapping_version", "transformer_version", "instrument_id", "asset_class", "timeframe",
+            "open_time", "close_time", "revision", "open", "high", "low", "close", "volume",
+            "turnover", "price_currency", "price_basis", "volume_unit", "is_closed",
+            "quality_status", "source_hash", "ingested_at",
+        ]
+        client = await self._get_client()
+        await asyncio.to_thread(client.insert, "market_data.canonical_bar_revisions_v1", rows, column_names=columns)
+
+    async def latest_closed_bars(
+        self, *, instrument_id: str, timeframe: str, limit: int
+    ) -> tuple[CanonicalMarketBar, ...]:
+        read = await self.read_closed_bars(
+            instrument_id=instrument_id, timeframe=timeframe, limit=limit
+        )
+        return read.bars
+
+    async def read_closed_bars(
+        self,
+        *,
+        instrument_id: str,
+        timeframe: str,
+        limit: int,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+    ) -> HistoryRead:
+        if not 1 <= limit <= 50_000:
+            raise ValueError("limit must be between 1 and 50000")
+        filters = [
+            "instrument_id = {instrument_id:String}",
+            "timeframe = {timeframe:String}",
+            "is_closed = 1",
+        ]
+        parameters: dict[str, Any] = {"instrument_id": instrument_id, "timeframe": timeframe, "limit": limit}
+        if start_at is not None:
+            filters.append("open_time >= {start_at:DateTime64(3, 'UTC')}")
+            parameters["start_at"] = start_at
+        if end_at is not None:
+            filters.append("open_time <= {end_at:DateTime64(3, 'UTC')}")
+            parameters["end_at"] = end_at
+        where = " and ".join(filters)
+        query = f"""
+            select * from (
+                select instrument_id, timeframe, open_time, close_time, latest_revision as revision,
+                       provider_id, provider_schema_version, mapping_version, transformer_version,
+                       open, high, low, close, volume, turnover, price_currency, price_basis,
+                       volume_unit, quality_status
+                  from market_data.canonical_bar_latest_v1
+                 where {where}
+                 order by open_time desc
+                 limit {{limit:UInt32}}
+            ) order by open_time asc
+        """
+        client = await self._get_client()
+        result = await asyncio.to_thread(client.query, query, parameters=parameters)
+        names = result.column_names
+        bars = tuple(self._bar_from_row(dict(zip(names, row))) for row in result.result_rows)
+        watermarks = {bar.open_time.isoformat(): bar.revision for bar in bars}
+        quality: dict[str, int] = {}
+        for bar in bars:
+            quality[bar.quality_status.value] = quality.get(bar.quality_status.value, 0) + 1
+        return HistoryRead(bars=bars, high_watermark=watermarks, quality_summary=quality)
+
+    async def close(self) -> None:
+        self._client = None
+
+    async def _get_client(self) -> Any:
+        if self._client is not None:
+            return self._client
+        async with self._lock:
+            if self._client is None:
+                import clickhouse_connect
+
+                self._client = clickhouse_connect.get_client(
+                    host=self._url.replace("http://", "").replace("https://", "").split(":")[0],
+                    port=int(self._url.rsplit(":", 1)[-1]) if ":" in self._url.rsplit("/", 1)[-1] else 8123,
+                    username=self._username,
+                    password=self._password,
+                )
+        return self._client
+
+    @staticmethod
+    def _bar_hash(bar: CanonicalMarketBar) -> str:
+        return hashlib.sha256(repr(bar.to_dict()).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _bar_from_row(row: dict[str, Any]) -> CanonicalMarketBar:
+        return CanonicalMarketBar(
+            instrument_id=row["instrument_id"],
+            timeframe=CanonicalTimeframe(row["timeframe"]),
+            open_time=row["open_time"],
+            close_time=row["close_time"],
+            open=Decimal(str(row["open"])),
+            high=Decimal(str(row["high"])),
+            low=Decimal(str(row["low"])),
+            close=Decimal(str(row["close"])),
+            volume=Decimal(str(row["volume"])) if row["volume"] is not None else None,
+            turnover=Decimal(str(row["turnover"])) if row["turnover"] is not None else None,
+            price_currency=row["price_currency"],
+            price_basis=row["price_basis"],
+            volume_unit=row["volume_unit"],
+            is_closed=True,
+            source=BarSource(
+                provider_id=row["provider_id"],
+                provider_schema_version=row["provider_schema_version"],
+                mapping_version=row["mapping_version"],
+                transformer_version=row["transformer_version"],
+            ),
+            revision=int(row["revision"]),
+            quality_status=QualityStatus(row["quality_status"]),
+        )

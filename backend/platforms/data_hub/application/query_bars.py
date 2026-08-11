@@ -17,6 +17,7 @@ from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCat
 from platforms.data_hub.ports.market_cache import CachedBars, MarketCache
 from platforms.data_hub.ports.market_calendar_reader import MarketCalendarReader
 from platforms.data_hub.ports.market_data_provider import BarMarketDataProvider, ProviderBarRequest
+from platforms.data_hub.ports.market_fact_store import MarketFactStore
 from platforms.data_hub.ports.provider_rate_limiter import ProviderRateLimiter
 from platforms.data_hub.ports.singleflight import SingleFlightCoordinator
 from platforms.shared.kernel.errors import (
@@ -55,6 +56,7 @@ class MarketQueryService:
         cache: MarketCache,
         limiter: ProviderRateLimiter,
         singleflight: SingleFlightCoordinator,
+        fact_store: MarketFactStore | None = None,
     ) -> None:
         self._catalog = catalog
         self._calendars = calendars
@@ -63,6 +65,7 @@ class MarketQueryService:
         self._cache = cache
         self._limiter = limiter
         self._singleflight_coordinator = singleflight
+        self._fact_store = fact_store
 
     async def execute(self, query: BarQuery, *, allow_refresh: bool = False) -> BarQueryResult:
         if query.cache_policy is CachePolicy.REFRESH and not allow_refresh:
@@ -212,6 +215,20 @@ class MarketQueryService:
                     page.raw_response,
                     min(hard_ttl, 120),
                 )
+                if self._fact_store is not None:
+                    try:
+                        await self._fact_store.append_bar_revisions(
+                            asset_class=instrument.asset_class,
+                            bars=bars,
+                        )
+                    except Exception:
+                        # ClickHouse is an analytical projection. A transient projection
+                        # outage must not turn a valid Provider response into a fake UI error.
+                        logger.warning(
+                            "market fact projection failed",
+                            exc_info=True,
+                            extra={"provider_id": query.provider_id, "instrument_id": query.instrument_id},
+                        )
                 await self._limiter.record_success(query.provider_id)
                 return value
             except Exception:

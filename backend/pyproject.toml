@@ -13,9 +13,20 @@ dependencies = [
   "pydantic>=2.8,<3.0",
   "asyncpg>=0.29,<1.0",
   "redis>=5.0,<6.0",
+  "prometheus-client>=0.21,<1.0",
 ]
 
 [project.optional-dependencies]
+storage = [
+  "boto3>=1.35,<2.0",
+  "clickhouse-connect>=0.8,<1.0",
+  "pyarrow>=14,<20",
+  "zstandard>=0.23,<1.0",
+]
+events = [
+  "aiokafka>=0.11,<1.0",
+  "jsonschema>=4.23,<5.0",
+]
 alphamaster = [
   "torch>=2.0",
   "pyarrow>=14",

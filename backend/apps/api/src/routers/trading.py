@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
 
 from apps.api.src.dependencies import get_market_services, get_trading_services
@@ -78,6 +78,7 @@ async def submit_order(
     request: SubmitOrderRequest,
     trading_services: TradingServices = Depends(get_trading_services),
     market_services: MarketGatewayServices = Depends(get_market_services),
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=120),
 ) -> dict[str, object]:
     """Use a crawler-owned cached quote before routing a canonical intent."""
     quote_query = BarQuery(
@@ -127,6 +128,7 @@ async def submit_order(
         take_profit_price=_decimal(request.take_profit_price, "take_profit_price"),
         time_in_force=request.time_in_force,
         quote=quote,
+        client_order_id=idempotency_key,
     )
     order = await trading_services.orders.submit(SubmitOrder(request.broker_id, intent))
     return {"order": order}

@@ -167,6 +167,35 @@ class PostgresAgentRunRepository:
                     )
                 await connection.execute(
                     """
+                    insert into core.workspaces (
+                        workspace_id, tenant_id, owner_principal_id, name, paper_submit_policy
+                    ) values ($1, '00000000-0000-0000-0000-000000000001',
+                              '00000000-0000-0000-0000-000000000002', $1, 'require_human_approval')
+                    on conflict (workspace_id) do nothing
+                    """,
+                    run.workspace_id,
+                )
+                if run.thread_id is not None:
+                    await connection.execute(
+                        """
+                        insert into agent.threads (thread_id, workspace_id, tenant_id)
+                        values ($1, $2, '00000000-0000-0000-0000-000000000001')
+                        on conflict (thread_id) do nothing
+                        """,
+                        run.thread_id,
+                        run.workspace_id,
+                    )
+                await connection.execute(
+                    """
+                    insert into agent.model_provider_configs (
+                        model_provider_id, display_name, provider_kind, capabilities
+                    ) values ($1, $1, 'configured', '{}'::jsonb)
+                    on conflict (model_provider_id) do nothing
+                    """,
+                    run.model_provider_id,
+                )
+                await connection.execute(
+                    """
                     insert into analysis_runs (
                         run_id, workspace_id, thread_id, mode, state, objective,
                         idempotency_key, correlation_id, parent_run_id,
@@ -197,6 +226,32 @@ class PostgresAgentRunRepository:
                     run.created_at,
                     run.updated_at,
                 )
+                await connection.execute(
+                    """
+                    insert into agent.analysis_runs (
+                        run_id, tenant_id, workspace_id, thread_id, mode, state, objective,
+                        idempotency_key, correlation_id, parent_run_id, model_provider_id,
+                        source_profile, replayability, diagnosis, decision, signal, error, created_at, updated_at
+                    ) values (
+                        $1, '00000000-0000-0000-0000-000000000001', $2, $3, $4, $5, $6,
+                        $7, $8, $9, $10, $11, $12, null, null, null, null, $13, $14
+                    ) on conflict (run_id) do nothing
+                    """,
+                    run.run_id,
+                    run.workspace_id,
+                    run.thread_id,
+                    run.mode.value,
+                    run.state.value,
+                    run.objective,
+                    run.idempotency_key,
+                    run.correlation_id,
+                    run.parent_run_id,
+                    run.model_provider_id,
+                    run.snapshot.profile.profile,
+                    run.snapshot.profile.replayability.value,
+                    run.created_at,
+                    run.updated_at,
+                )
 
     async def save(self, run: AnalysisRun) -> None:
         pool = await self._get_pool()
@@ -205,6 +260,21 @@ class PostgresAgentRunRepository:
                 await connection.execute(
                     """
                     update analysis_runs
+                       set state = $2, updated_at = $3, diagnosis = $4::jsonb,
+                           decision = $5::jsonb, signal = $6::jsonb, error = $7::jsonb
+                     where run_id = $1
+                    """,
+                    run.run_id,
+                    run.state.value,
+                    run.updated_at,
+                    self._json_or_none(run.diagnosis),
+                    self._json_or_none(run.decision),
+                    self._json_or_none(run.signal),
+                    self._json_or_none(run.error),
+                )
+                await connection.execute(
+                    """
+                    update agent.analysis_runs
                        set state = $2, updated_at = $3, diagnosis = $4::jsonb,
                            decision = $5::jsonb, signal = $6::jsonb, error = $7::jsonb
                      where run_id = $1
@@ -227,6 +297,15 @@ class PostgresAgentRunRepository:
                         run.run_id,
                         json.dumps(run.diagnosis),
                     )
+                    await connection.execute(
+                        """
+                        insert into agent.decision_records (run_id, stage, payload)
+                        values ($1, 'stage1', $2::jsonb)
+                        on conflict (run_id, stage) do update set payload = excluded.payload, updated_at = now()
+                        """,
+                        run.run_id,
+                        json.dumps(run.diagnosis),
+                    )
                 if run.decision is not None:
                     await connection.execute(
                         """
@@ -234,6 +313,17 @@ class PostgresAgentRunRepository:
                         values ($1, 'stage2', $2::jsonb, $3)
                         on conflict (run_id, stage) do update
                             set payload = excluded.payload, decision_trace_hash = excluded.decision_trace_hash
+                        """,
+                        run.run_id,
+                        json.dumps(run.decision),
+                        run.decision.get("decision_trace_hash"),
+                    )
+                    await connection.execute(
+                        """
+                        insert into agent.decision_records (run_id, stage, payload, visible_trace_hash)
+                        values ($1, 'stage2', $2::jsonb, $3)
+                        on conflict (run_id, stage) do update
+                            set payload = excluded.payload, visible_trace_hash = excluded.visible_trace_hash, updated_at = now()
                         """,
                         run.run_id,
                         json.dumps(run.decision),
@@ -254,6 +344,25 @@ class PostgresAgentRunRepository:
                         run.signal["status"],
                         run.signal["protection_mode"],
                         run.signal.get("stop_loss_price"),
+                        json.dumps(run.signal),
+                        run.updated_at,
+                    )
+                    await connection.execute(
+                        """
+                        insert into agent.trade_signal_drafts (
+                            signal_id, run_id, instrument_id, status, protection_mode,
+                            stop_loss_price, take_profit_price, payload, created_at
+                        ) values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+                        on conflict (signal_id) do update set payload = excluded.payload,
+                            stop_loss_price = excluded.stop_loss_price, take_profit_price = excluded.take_profit_price
+                        """,
+                        run.signal["signal_id"],
+                        run.run_id,
+                        run.signal["instrument_id"],
+                        run.signal["status"],
+                        run.signal["protection_mode"],
+                        run.signal.get("stop_loss_price"),
+                        run.signal.get("take_profit_price"),
                         json.dumps(run.signal),
                         run.updated_at,
                     )
@@ -282,6 +391,21 @@ class PostgresAgentRunRepository:
                     event.correlation_id,
                     json.dumps(event.payload),
                 )
+                await connection.execute(
+                    """
+                    insert into agent.analysis_run_events (
+                        run_id, sequence, event_id, event_type, correlation_id, payload, occurred_at
+                    ) values ($1, $2, $3, $4, $5, $6::jsonb, $7)
+                    on conflict (run_id, sequence) do nothing
+                    """,
+                    event.run_id,
+                    sequence,
+                    event.event_id,
+                    event.event_type,
+                    event.correlation_id,
+                    json.dumps(event.payload),
+                    event.timestamp,
+                )
 
     async def list_events(self, run_id: str, after_event_id: str | None = None) -> list[RunEvent]:
         pool = await self._get_pool()
@@ -306,16 +430,30 @@ class PostgresAgentRunRepository:
 
     async def append_message(self, run_id: str, role: str, content: str) -> None:
         pool = await self._get_pool()
-        await pool.execute(
-            """
-            insert into agent_messages (message_id, run_id, role, content)
-            values ($1, $2, $3, $4)
-            """,
-            new_uuid7(),
-            run_id,
-            role,
-            content,
-        )
+        message_id = new_uuid7()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await connection.execute(
+                    """
+                    insert into agent_messages (message_id, run_id, role, content)
+                    values ($1, $2, $3, $4)
+                    """,
+                    message_id,
+                    run_id,
+                    role,
+                    content,
+                )
+                await connection.execute(
+                    """
+                    insert into agent.messages (message_id, run_id, role, content)
+                    values ($1, $2, $3, $4)
+                    on conflict (message_id) do nothing
+                    """,
+                    message_id,
+                    run_id,
+                    role,
+                    content,
+                )
 
     async def append_artifact(
         self,
@@ -325,17 +463,31 @@ class PostgresAgentRunRepository:
         payload: dict[str, Any],
     ) -> None:
         pool = await self._get_pool()
-        await pool.execute(
-            """
-            insert into agent_run_artifacts (artifact_id, run_id, stage, artifact_kind, payload)
-            values ($1, $2, $3, $4, $5::jsonb)
-            """,
-            new_uuid7(),
-            run_id,
-            stage,
-            artifact_kind,
-            json.dumps(payload),
-        )
+        artifact_id = new_uuid7()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await connection.execute(
+                    """
+                    insert into agent_run_artifacts (artifact_id, run_id, stage, artifact_kind, payload)
+                    values ($1, $2, $3, $4, $5::jsonb)
+                    """,
+                    artifact_id,
+                    run_id,
+                    stage,
+                    artifact_kind,
+                    json.dumps(payload),
+                )
+                await connection.execute(
+                    """
+                    insert into agent.run_artifact_references (
+                        run_id, stage, artifact_kind, legacy_payload
+                    ) values ($1, $2, $3, $4::jsonb)
+                    """,
+                    run_id,
+                    stage,
+                    artifact_kind,
+                    json.dumps(payload),
+                )
 
     async def close(self) -> None:
         if self._pool is not None:

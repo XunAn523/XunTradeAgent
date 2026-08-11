@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/trading.order.changed.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "trading.order.changed.v1"},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["order_id", "sequence", "status"],
+      "properties": {
+        "order_id": {"type": "string", "format": "uuid"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "status": {"type": "string"}
+      }
+    }
+  }
+}
