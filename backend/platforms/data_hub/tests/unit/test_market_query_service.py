@@ -21,6 +21,7 @@ from platforms.data_hub.factories.format_transformer_factory import (
 from platforms.data_hub.ports.market_data_provider import ProviderBarPage, ProviderBarRequest, ProviderHealth
 from platforms.data_hub.transformers.eastmoney_kline_v1 import EastMoneyKlineV1Transformer
 from platforms.data_hub.domain.instrument import AssetClass
+from platforms.data_hub.domain.canonical_market_bar import CanonicalMarketBar
 from platforms.data_hub.domain.market_data_kind import MarketDataKind
 
 
@@ -54,7 +55,18 @@ class FakeEastMoneyProvider:
         )
 
 
-def build_service(provider: FakeEastMoneyProvider) -> MarketQueryService:
+class RecordedIngestionWriter:
+    def __init__(self) -> None:
+        self.calls: list[tuple[AssetClass, tuple[CanonicalMarketBar, ...]]] = []
+
+    async def record_bars(self, *, asset_class: AssetClass, bars: tuple[CanonicalMarketBar, ...]) -> str | None:
+        self.calls.append((asset_class, bars))
+        return "018f0000-0000-7000-8000-000000000001"
+
+
+def build_service(
+    provider: FakeEastMoneyProvider, ingestion_writer: RecordedIngestionWriter | None = None
+) -> MarketQueryService:
     return MarketQueryService(
         SeededInstrumentCatalogRepository(),
         ChinaEquityCalendarReader(),
@@ -71,6 +83,7 @@ def build_service(provider: FakeEastMoneyProvider) -> MarketQueryService:
         MemoryMarketCache(),
         InMemoryProviderLimiter(rate_per_second=1000, burst=1000, max_inflight=20),
         InProcessSingleFlight(),
+        ingestion_writer=ingestion_writer,
     )
 
 
@@ -144,3 +157,21 @@ class MarketQueryServiceTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(provider.calls, 1)
         self.assertTrue(all(result.bars for result in results))
+
+    async def test_refresh_writes_one_durable_normalized_batch(self) -> None:
+        provider = FakeEastMoneyProvider(("2026-07-31 09:35,100,101,102,99,1000,100000",))
+        writer = RecordedIngestionWriter()
+        service = build_service(provider, writer)
+
+        await service.execute(
+            BarQuery(
+                provider_id="eastmoney_public",
+                instrument_id="EQUITY:CN.SSE:600519",
+                timeframe=CanonicalTimeframe.M5,
+                limit=1,
+            )
+        )
+
+        self.assertEqual(len(writer.calls), 1)
+        self.assertEqual(writer.calls[0][0], AssetClass.EQUITY)
+        self.assertEqual(writer.calls[0][1][0].instrument_id, "EQUITY:CN.SSE:600519")

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from apps.agent_service.config import AgentSettings
 from apps.market_gateway.bootstrap import MarketGatewayServices
+from apps.mvp_service.bootstrap import build_artifact_store
+from apps.mvp_service.config import MvpResearchSettings
 from platforms.agent_trading_hub.adapters.repositories.in_memory_run_repository import (
     InMemoryAgentRunRepository,
 )
@@ -47,7 +49,9 @@ def build_agent_services(
     settings = settings or AgentSettings.from_environment()
     repository: AgentRunRepository
     if settings.run_backend == "postgres":
-        repository = PostgresAgentRunRepository(settings.database_url)
+        repository = PostgresAgentRunRepository(
+            settings.database_url, build_artifact_store(MvpResearchSettings.from_environment())
+        )
     elif settings.run_backend == "memory":
         repository = InMemoryAgentRunRepository()
     else:

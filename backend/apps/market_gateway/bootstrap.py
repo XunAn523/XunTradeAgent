@@ -22,6 +22,9 @@ from platforms.data_hub.adapters.repositories.postgres.instrument_catalog_reposi
 from platforms.data_hub.adapters.repositories.postgres.watchlist_repository import (
     PostgresWatchlistRepository,
 )
+from platforms.data_hub.adapters.repositories.postgres.market_ingestion_repository import (
+    PostgresMarketIngestionRepository,
+)
 from platforms.data_hub.adapters.repositories.postgres.postgres_market_calendar_reader import (
     PostgresMarketCalendarReader,
 )
@@ -153,6 +156,12 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         close_callbacks.append(fact_store.close)
     elif settings.market_fact_store != "disabled":
         raise ValueError("MARKET_FACT_STORE must be 'disabled' or 'clickhouse'")
+    ingestion_writer = None
+    if settings.market_ingestion_backend == "postgres":
+        ingestion_writer = PostgresMarketIngestionRepository(settings.database_url)
+        close_callbacks.append(ingestion_writer.close)
+    elif settings.market_ingestion_backend != "disabled":
+        raise ValueError("MARKET_INGESTION_BACKEND must be 'disabled' or 'postgres'")
     query_bars = MarketQueryService(
         catalog,
         calendars,
@@ -162,6 +171,7 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         limiter,
         singleflight,
         fact_store,
+        ingestion_writer,
     )
     query_order_book = OrderBookQueryService(catalog, providers, limiter, cache)
     watchlist = ManageWatchlist(watchlist_repository, catalog, providers)

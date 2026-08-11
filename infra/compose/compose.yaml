@@ -44,6 +44,11 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - ../clickhouse/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user xuntradeagent --password xuntradeagent_dev_only --query 'select 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
 
   minio:
     image: minio/minio:RELEASE.2024-10-13T13-34-11Z
@@ -165,12 +170,19 @@ services:
   flink-jobmanager:
     image: flink:1.20-java17
     profiles: ["platform"]
+    depends_on:
+      flink-volume-init:
+        condition: service_completed_successfully
     command: jobmanager
     environment:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
         parallelism.default: 1
         state.backend.type: hashmap
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        state.savepoints.dir: file:///opt/flink/savepoints
+        execution.checkpointing.interval: 30 s
+        execution.checkpointing.mode: EXACTLY_ONCE
     ports:
       - "${FLINK_WEB_PORT:-8082}:8081"
     healthcheck:
@@ -178,6 +190,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+    volumes:
+      - flink_checkpoints:/opt/flink/checkpoints
+      - flink_savepoints:/opt/flink/savepoints
+      - ../../backend/jobs/flink/normalize-bars/target:/opt/xuntradeagent/jobs:ro
+
+  flink-volume-init:
+    image: flink:1.20-java17
+    profiles: ["platform"]
+    user: "0:0"
+    volumes:
+      - flink_checkpoints:/opt/flink/checkpoints
+      - flink_savepoints:/opt/flink/savepoints
+    entrypoint: ["/bin/sh", "-ec", "mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && chown -R 9999:9999 /opt/flink/checkpoints /opt/flink/savepoints"]
 
   flink-taskmanager:
     image: flink:1.20-java17
@@ -190,6 +215,34 @@ services:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
         taskmanager.numberOfTaskSlots: 2
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        state.savepoints.dir: file:///opt/flink/savepoints
+    volumes:
+      - flink_checkpoints:/opt/flink/checkpoints
+      - flink_savepoints:/opt/flink/savepoints
+      - ../../backend/jobs/flink/normalize-bars/target:/opt/xuntradeagent/jobs:ro
+
+  flink-normalize-bars:
+    image: flink:1.20-java17
+    profiles: ["platform"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      flink-jobmanager:
+        condition: service_healthy
+    volumes:
+      - ../../backend/jobs/flink/normalize-bars/target:/opt/xuntradeagent/jobs:ro
+    entrypoint: >-
+      /bin/bash -ec 'until /opt/flink/bin/flink run -m flink-jobmanager:8081 -d
+      -c com.xuntradeagent.jobs.flink.MarketBarNormalizer
+      /opt/xuntradeagent/jobs/normalize-bars.jar
+      --bootstrap-servers kafka:19092
+      --clickhouse-http-url http://clickhouse:8123
+      --clickhouse-user xuntradeagent
+      --clickhouse-password xuntradeagent_dev_only;
+      do sleep 5; done'
 
   spark-master:
     image: apache/spark:3.5.3
@@ -219,3 +272,5 @@ volumes:
   clickhouse_data:
   minio_data:
   kafka_data:
+  flink_checkpoints:
+  flink_savepoints:

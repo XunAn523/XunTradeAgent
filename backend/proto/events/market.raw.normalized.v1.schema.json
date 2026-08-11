@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/market.raw.normalized.v1.schema.json",
+  "title": "Normalized canonical market bar event v1",
+  "allOf": [{ "$ref": "event-envelope.v1.schema.json" }],
+  "properties": {
+    "event_type": { "const": "market.raw.normalized.v1" },
+    "payload": {
+          "type": "object",
+          "required": ["ingestion_batch_id", "asset_class", "bar"],
+          "properties": {
+            "ingestion_batch_id": { "type": "string", "format": "uuid" },
+            "asset_class": { "type": "string", "minLength": 1 },
+            "bar": {
+              "type": "object",
+              "required": [
+                "instrument_id", "timeframe", "open_time", "close_time", "open", "high", "low", "close",
+                "price_currency", "price_basis", "volume_unit", "is_closed", "revision", "quality_status", "source"
+              ],
+              "properties": {
+                "instrument_id": { "type": "string" },
+                "timeframe": { "type": "string" },
+                "open_time": { "type": "string", "format": "date-time" },
+                "close_time": { "type": "string", "format": "date-time" },
+                "open": { "type": "string" }, "high": { "type": "string" },
+                "low": { "type": "string" }, "close": { "type": "string" },
+                "volume": { "type": ["string", "null"] }, "turnover": { "type": ["string", "null"] },
+                "price_currency": { "type": "string" }, "price_basis": { "type": "string" },
+                "volume_unit": { "type": "string" }, "is_closed": { "type": "boolean" },
+                "revision": { "type": "integer", "minimum": 1 }, "quality_status": { "type": "string" },
+                "source": {
+                  "type": "object",
+                  "required": ["provider_id", "provider_schema_version", "mapping_version", "transformer_version"],
+                  "properties": {
+                    "provider_id": { "type": "string" }, "provider_schema_version": { "type": "string" },
+                    "mapping_version": { "type": "string" }, "transformer_version": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+  }
+}

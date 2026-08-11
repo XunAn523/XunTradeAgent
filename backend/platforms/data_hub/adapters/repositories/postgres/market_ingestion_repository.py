@@ -1,0 +1,177 @@
+"""PostgreSQL ingestion batch and transactional-outbox writer."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from platforms.data_hub.domain.canonical_market_bar import CanonicalMarketBar
+from platforms.data_hub.domain.instrument import AssetClass
+from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
+from platforms.shared.kernel.events import EventEnvelope
+from platforms.shared.kernel.ids import new_uuid7
+
+
+class PostgresMarketIngestionRepository:
+    """Durable producer for ``market.raw.normalized.v1``.
+
+    A batch is content-addressed from canonical rows.  Repeating the same
+    provider page therefore returns its prior batch without creating more
+    Kafka work; changed content receives a new batch and per-bar dedup keys.
+    """
+
+    def __init__(self, database_url: str) -> None:
+        self._database_url = database_url
+        self._outbox = PostgresOutboxRepository(database_url)
+        self._pool: Any | None = None
+        self._guard = asyncio.Lock()
+
+    async def record_bars(
+        self,
+        *,
+        asset_class: AssetClass,
+        bars: tuple[CanonicalMarketBar, ...],
+    ) -> str | None:
+        if not bars:
+            return None
+        provider_id = bars[0].source.provider_id
+        if any(bar.source.provider_id != provider_id for bar in bars):
+            raise ValueError("a normalized ingestion batch must contain one provider")
+        external_batch_key = self._batch_key(asset_class, bars)
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                existing = await connection.fetchval(
+                    """
+                    select batch_id::text
+                      from market.ingestion_batches
+                     where provider_id = $1 and external_batch_key = $2
+                    """,
+                    provider_id,
+                    external_batch_key,
+                )
+                if existing is not None:
+                    return str(existing)
+
+                batch_id = new_uuid7()
+                now = datetime.now(timezone.utc)
+                await connection.execute(
+                    """
+                    insert into market.ingestion_batches (
+                        batch_id, provider_id, external_batch_key, state, schema_version,
+                        record_count, started_at, completed_at
+                    ) values ($1::uuid, $2, $3, 'RUNNING', 'canonical-bar-v1', $4, $5, $5)
+                    """,
+                    batch_id,
+                    provider_id,
+                    external_batch_key,
+                    len(bars),
+                    now,
+                )
+                for bar in bars:
+                    bar_hash = self._bar_hash(bar)
+                    payload = {
+                        "ingestion_batch_id": batch_id,
+                        "asset_class": asset_class.value,
+                        "bar": bar.to_dict(),
+                    }
+                    dedup_key = ":".join(
+                        (
+                            provider_id,
+                            bar.instrument_id,
+                            bar.timeframe.value,
+                            bar.open_time.isoformat(),
+                            str(bar.revision),
+                            bar_hash,
+                        )
+                    )
+                    await self._outbox.append(
+                        EventEnvelope.create(
+                            "market.raw.normalized.v1",
+                            payload,
+                            dedup_key=dedup_key,
+                            tenant_id=LOCAL_TENANT_ID,
+                        ),
+                        aggregate_type="market_bar",
+                        aggregate_id=f"{bar.instrument_id}:{bar.timeframe.value}",
+                        connection=connection,
+                    )
+                    await connection.execute(
+                        """
+                        insert into market.ingestion_watermarks (
+                            provider_id, instrument_id, timeframe, last_open_time,
+                            last_revision, last_event_id, updated_at
+                        ) values ($1, $2, $3, $4, $5, null, now())
+                        on conflict (provider_id, instrument_id, timeframe) do update set
+                            last_open_time = greatest(
+                                market.ingestion_watermarks.last_open_time,
+                                excluded.last_open_time
+                            ),
+                            last_revision = greatest(
+                                coalesce(market.ingestion_watermarks.last_revision, 0),
+                                excluded.last_revision
+                            ),
+                            updated_at = now()
+                        """,
+                        provider_id,
+                        bar.instrument_id,
+                        bar.timeframe.value,
+                        bar.open_time,
+                        bar.revision,
+                    )
+                await connection.execute(
+                    """
+                    insert into market.data_quality_reports (
+                        report_id, batch_id, instrument_id, timeframe, quality_status
+                    ) values ($1::uuid, $2::uuid, $3, $4, $5)
+                    """,
+                    new_uuid7(),
+                    batch_id,
+                    bars[-1].instrument_id,
+                    bars[-1].timeframe.value,
+                    self._quality_status(bars),
+                )
+                await connection.execute(
+                    "update market.ingestion_batches set state = 'SUCCEEDED' where batch_id = $1::uuid",
+                    batch_id,
+                )
+                return batch_id
+
+    async def close(self) -> None:
+        if self._pool is not None:
+            await self._pool.close()
+            self._pool = None
+        await self._outbox.close()
+
+    async def _get_pool(self) -> Any:
+        if self._pool is not None:
+            return self._pool
+        async with self._guard:
+            if self._pool is None:
+                import asyncpg
+
+                self._pool = await asyncpg.create_pool(self._database_url, min_size=1, max_size=4)
+        return self._pool
+
+    @staticmethod
+    def _bar_hash(bar: CanonicalMarketBar) -> str:
+        return hashlib.sha256(
+            json.dumps(bar.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    @classmethod
+    def _batch_key(cls, asset_class: AssetClass, bars: tuple[CanonicalMarketBar, ...]) -> str:
+        material = {
+            "asset_class": asset_class.value,
+            "bars": [cls._bar_hash(bar) for bar in bars],
+        }
+        return hashlib.sha256(
+            json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    @staticmethod
+    def _quality_status(bars: tuple[CanonicalMarketBar, ...]) -> str:
+        return "AVAILABLE" if all(bar.quality_status.value == "AVAILABLE" for bar in bars) else "DEGRADED"

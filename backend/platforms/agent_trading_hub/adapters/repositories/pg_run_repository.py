@@ -22,13 +22,18 @@ from platforms.data_hub.domain.quality import QualityStatus
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.shared.kernel.errors import AgentSnapshotHashMismatchError
 from platforms.shared.kernel.ids import new_uuid7
+from platforms.shared.adapters.postgres.artifact_repository import PostgresArtifactRepository
+from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+from platforms.shared.ports.artifact_store import ArtifactStore
 
 
 class PostgresAgentRunRepository:
     """PostgreSQL authority for Agent runs, input evidence, and audit artifacts."""
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, artifact_store: ArtifactStore | None = None) -> None:
         self._database_url = database_url
+        self._artifact_store = artifact_store
+        self._artifacts = PostgresArtifactRepository(database_url) if artifact_store is not None else None
         self._pool: Any | None = None
         self._pool_guard = asyncio.Lock()
 
@@ -96,6 +101,41 @@ class PostgresAgentRunRepository:
             sort_keys=True,
             separators=(",", ":"),
         )
+        content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if self._artifact_store is not None and self._artifacts is not None:
+            artifact = await self._artifact_store.put_immutable(
+                content.encode("utf-8"),
+                tenant_id=LOCAL_TENANT_ID,
+                artifact_id=new_uuid7(),
+                kind="agent.input_snapshot",
+                content_type="application/json",
+                retention_class="research-audit",
+            )
+            artifact = await self._artifacts.register(
+                artifact,
+                metadata={"snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.snapshot_hash},
+            )
+            async with pool.acquire() as connection:
+                async with connection.transaction():
+                    await connection.execute(
+                        """
+                        insert into agent.input_snapshot_artifacts (
+                            snapshot_id, tenant_id, artifact_id, snapshot_hash, content_sha256
+                        ) values ($1, $2::uuid, $3::uuid, $4, $5)
+                        on conflict (snapshot_id) do nothing
+                        """,
+                        snapshot.snapshot_id, LOCAL_TENANT_ID, artifact.artifact_id,
+                        snapshot.snapshot_hash, content_sha256,
+                    )
+                    await connection.execute(
+                        """
+                        insert into core.artifact_links (tenant_id, aggregate_type, aggregate_id, role, artifact_id)
+                        values ($1::uuid, 'agent_snapshot', $2, 'input', $3::uuid)
+                        on conflict (tenant_id, aggregate_type, aggregate_id, role) do update
+                            set artifact_id = excluded.artifact_id, created_at = now()
+                        """,
+                        LOCAL_TENANT_ID, snapshot.snapshot_id, artifact.artifact_id,
+                    )
         await pool.execute(
             """
             insert into agent_snapshot_artifacts (
@@ -111,11 +151,35 @@ class PostgresAgentRunRepository:
             snapshot.profile.replayability.value,
             json.dumps(metadata),
             json.dumps(bars),
-            hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            content_sha256,
         )
 
     async def get_snapshot(self, snapshot_id: str) -> AnalysisSnapshot | None:
         pool = await self._get_pool()
+        if self._artifact_store is not None and self._artifacts is not None:
+            object_record = await pool.fetchrow(
+                """
+                select artifact_id, snapshot_hash, content_sha256
+                  from agent.input_snapshot_artifacts where snapshot_id = $1
+                """,
+                snapshot_id,
+            )
+            if object_record is not None:
+                artifact = await self._artifacts.find(str(object_record["artifact_id"]))
+                if artifact is None:
+                    raise AgentSnapshotHashMismatchError("Agent snapshot artifact metadata is unavailable")
+                content = (await self._artifact_store.open_verified(artifact)).decode("utf-8")
+                if hashlib.sha256(content.encode("utf-8")).hexdigest() != object_record["content_sha256"]:
+                    raise AgentSnapshotHashMismatchError("Agent snapshot object content hash does not match")
+                document = json.loads(content)
+                snapshot = self._snapshot_from_payload(document["metadata"], document["bars"])
+                canonical_bars = json.dumps(
+                    [bar.to_dict() for bar in snapshot.closed_bars],
+                    ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                )
+                if hashlib.sha256(canonical_bars.encode("utf-8")).hexdigest() != object_record["snapshot_hash"]:
+                    raise AgentSnapshotHashMismatchError("Agent snapshot bar hash does not match")
+                return snapshot
         record = await pool.fetchrow(
             "select metadata, bars, content_sha256 from agent_snapshot_artifacts where snapshot_id = $1",
             snapshot_id,
@@ -490,6 +554,8 @@ class PostgresAgentRunRepository:
                 )
 
     async def close(self) -> None:
+        if self._artifacts is not None:
+            await self._artifacts.close()
         if self._pool is not None:
             await self._pool.close()
             self._pool = None

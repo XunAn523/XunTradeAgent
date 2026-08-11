@@ -34,6 +34,7 @@ _LOCAL_ENV_KEYS = frozenset({
     "S3_ACCESS_KEY",
     "S3_SECRET_KEY",
     "TRADING_STATE_BACKEND",
+    "MARKET_INGESTION_BACKEND",
 })
 
 
@@ -95,6 +96,7 @@ class MarketGatewaySettings:
     clickhouse_url: str = "http://localhost:8123"
     clickhouse_user: str = "xuntradeagent"
     clickhouse_password: str = "xuntradeagent_dev_only"
+    market_ingestion_backend: str = "disabled"
 
     @classmethod
     def from_environment(cls) -> "MarketGatewaySettings":
@@ -121,4 +123,5 @@ class MarketGatewaySettings:
             clickhouse_url=os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
             clickhouse_user=os.getenv("CLICKHOUSE_USER", "xuntradeagent"),
             clickhouse_password=os.getenv("CLICKHOUSE_PASSWORD", "xuntradeagent_dev_only"),
+            market_ingestion_backend=os.getenv("MARKET_INGESTION_BACKEND", "disabled").casefold(),
         )
