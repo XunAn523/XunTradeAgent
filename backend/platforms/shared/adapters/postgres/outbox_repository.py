@@ -100,7 +100,14 @@ class PostgresOutboxRepository:
                 correlation_id=str(row["correlation_id"]) if row["correlation_id"] else None,
                 causation_id=str(row["causation_id"]) if row["causation_id"] else None,
                 dedup_key=row["dedup_key"],
-                payload=dict(row["payload"]),
+                # asyncpg returns jsonb as a string unless a custom codec was
+                # registered for that pool; accept both forms at this adapter
+                # boundary so publishing is independent of pool setup.
+                payload=(
+                    dict(row["payload"])
+                    if isinstance(row["payload"], dict)
+                    else json.loads(row["payload"])
+                ),
                 occurred_at=row["created_at"],
                 tenant_id=str(row["tenant_id"]),
             )
@@ -118,18 +125,50 @@ class PostgresOutboxRepository:
             event_id,
         )
 
-    async def mark_failed(self, event_id: str, retry_after_seconds: int = 5) -> None:
+    async def mark_failed(
+        self,
+        event_id: str,
+        *,
+        failure_class: str = "publish_error",
+        retry_after_seconds: int = 5,
+        max_retries: int = 10,
+    ) -> None:
         pool = await self._get_pool()
-        await pool.execute(
-            """
-            update core.outbox_events
-               set publish_status = 'FAILED', retry_count = retry_count + 1,
-                   next_attempt_at = now() + make_interval(secs => $2::integer), lease_until = null
-             where event_id = $1::uuid and publish_status = 'LEASED'
-            """,
-            event_id,
-            max(1, retry_after_seconds),
-        )
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                row = await connection.fetchrow(
+                    """
+                    update core.outbox_events
+                       set publish_status = case when retry_count + 1 >= $3 then 'DEAD' else 'FAILED' end,
+                           retry_count = retry_count + 1,
+                           next_attempt_at = now() + make_interval(secs => $2::integer), lease_until = null
+                     where event_id = $1::uuid and publish_status = 'LEASED'
+                 returning event_id, tenant_id, event_type, aggregate_type, aggregate_id, retry_count, payload,
+                           publish_status
+                    """,
+                    event_id,
+                    max(1, retry_after_seconds),
+                    max(1, max_retries),
+                )
+                if row is not None and row["publish_status"] == "DEAD":
+                    from platforms.shared.kernel.ids import new_uuid7
+
+                    await connection.execute(
+                        """
+                        insert into core.outbox_dead_letters (
+                            dead_letter_id, tenant_id, event_id, event_type, aggregate_type, aggregate_id,
+                            failure_class, retry_count, payload
+                        ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9::jsonb)
+                        on conflict (event_id) do nothing
+                        """,
+                        new_uuid7(), row["tenant_id"], row["event_id"], row["event_type"],
+                        row["aggregate_type"], row["aggregate_id"], failure_class[:120], row["retry_count"],
+                        json.dumps(
+                            dict(row["payload"])
+                            if isinstance(row["payload"], dict)
+                            else json.loads(row["payload"])
+                        ),
+                    )
 
     async def close(self) -> None:
         if self._pool is not None:

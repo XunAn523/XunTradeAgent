@@ -103,7 +103,10 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
       KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:19092,PLAINTEXT_HOST://:9092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://localhost:9094
+      # Docker Desktop resolves this name from both Windows and sibling
+      # containers.  It avoids an aiokafka metadata route to the internal
+      # `kafka` hostname, which Windows cannot resolve.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://host.docker.internal:9094
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
@@ -189,26 +192,26 @@ services:
         taskmanager.numberOfTaskSlots: 2
 
   spark-master:
-    image: bitnami/spark:3.5.3
+    image: apache/spark:3.5.3
     profiles: ["platform"]
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
     environment:
-      SPARK_MODE: master
-      SPARK_MASTER_PORT_NUMBER: 7077
-      SPARK_MASTER_WEBUI_PORT_NUMBER: 8080
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: 7077
+      SPARK_MASTER_WEBUI_PORT: 8080
     ports:
       - "${SPARK_MASTER_PORT:-7077}:7077"
       - "${SPARK_WEB_PORT:-8083}:8080"
 
   spark-worker:
-    image: bitnami/spark:3.5.3
+    image: apache/spark:3.5.3
     profiles: ["platform"]
     depends_on:
       spark-master:
         condition: service_started
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:
-      SPARK_MODE: worker
-      SPARK_MASTER_URL: spark://spark-master:7077
-      SPARK_WORKER_MEMORY: 2G
+      SPARK_WORKER_MEMORY: 2g
 
 volumes:
   postgres_data:

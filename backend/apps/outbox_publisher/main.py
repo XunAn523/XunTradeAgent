@@ -9,6 +9,15 @@ from typing import Any
 
 from platforms.shared.adapters.postgres.outbox_repository import PostgresOutboxRepository
 
+try:
+    from prometheus_client import Counter, Gauge
+
+    OUTBOX_PUBLISHED = Counter("xuntrade_outbox_published_total", "Published outbox events", ["event_type"])
+    OUTBOX_FAILED = Counter("xuntrade_outbox_failed_total", "Failed outbox publishes", ["event_type"])
+    OUTBOX_LEASED = Gauge("xuntrade_outbox_leased_events", "Outbox events in the current publish batch")
+except ImportError:  # pragma: no cover - prometheus is a runtime dependency
+    OUTBOX_PUBLISHED = OUTBOX_FAILED = OUTBOX_LEASED = None
+
 
 @dataclass(frozen=True, slots=True)
 class PublisherSettings:
@@ -52,6 +61,8 @@ class KafkaOutboxPublisher:
         if self._producer is None:
             raise RuntimeError("publisher is not started")
         events = await self._outbox.lease_batch(limit=self._settings.batch_size)
+        if OUTBOX_LEASED is not None:
+            OUTBOX_LEASED.set(len(events))
         published = 0
         for event in events:
             envelope = {
@@ -71,10 +82,16 @@ class KafkaOutboxPublisher:
                     key=event.dedup_key,
                     value=envelope,
                 )
-            except Exception:
-                await self._outbox.mark_failed(event.event_id)
+            except Exception as exc:
+                await self._outbox.mark_failed(
+                    event.event_id, failure_class=type(exc).__name__, retry_after_seconds=5
+                )
+                if OUTBOX_FAILED is not None:
+                    OUTBOX_FAILED.labels(event.event_type).inc()
             else:
                 await self._outbox.mark_published(event.event_id)
+                if OUTBOX_PUBLISHED is not None:
+                    OUTBOX_PUBLISHED.labels(event.event_type).inc()
                 published += 1
         return published
 
