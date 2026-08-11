@@ -124,6 +124,8 @@ export default function MarketCanvasPage() {
   const requestedProviderId = searchParams.get('provider_id')?.trim() ?? '';
   const requestedSymbol = searchParams.get('symbol')?.trim() ?? '';
   const autoOpenRequestRef = useRef<string | null>(null);
+  const selectedInstrumentKeyRef = useRef<string | null>(null);
+  const pendingBarsRetryRef = useRef<number | null>(null);
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [sourceId, setSourceId] = useState('');
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('A 股');
@@ -171,6 +173,8 @@ export default function MarketCanvasPage() {
     timeframe: CanonicalTimeframe,
     options: { live?: boolean } = {},
   ) => {
+    const targetKey = `${providerId}:${instrument.instrument_id}`;
+    const isCurrentTarget = () => selectedInstrumentKeyRef.current === targetKey;
     if (options.live) {
       setLoadingLiveBars(true);
     } else {
@@ -182,14 +186,26 @@ export default function MarketCanvasPage() {
         cachePolicy: options.live ? 'REFRESH' : 'CACHE_FIRST',
       });
       if (isMarketCollectionPending(result)) {
+        if (!isCurrentTarget()) return;
         if (!options.live) setSearchMessage(result.message);
+        if (pendingBarsRetryRef.current !== null) window.clearTimeout(pendingBarsRetryRef.current);
+        pendingBarsRetryRef.current = window.setTimeout(() => {
+          pendingBarsRetryRef.current = null;
+          if (isCurrentTarget()) void loadBars(providerId, instrument, timeframe, options);
+        }, Math.max(result.retry_after_ms, 250));
         return;
+      }
+      if (!isCurrentTarget()) return;
+      if (pendingBarsRetryRef.current !== null) {
+        window.clearTimeout(pendingBarsRetryRef.current);
+        pendingBarsRetryRef.current = null;
       }
       setBarsResult(result);
       if (!options.live) {
         setSearchMessage(result.bars.length ? '已读取规范 K 线。交易时段内会自动刷新形成中的 K 线。' : '当前查询没有可展示的 K 线。');
       }
     } catch (error) {
+      if (!isCurrentTarget()) return;
       if (!options.live) setSearchMessage(apiErrorMessage(error));
     } finally {
       if (options.live) setLoadingLiveBars(false);
@@ -197,8 +213,20 @@ export default function MarketCanvasPage() {
     }
   }, []);
 
+  useEffect(() => () => {
+    if (pendingBarsRetryRef.current !== null) {
+      window.clearTimeout(pendingBarsRetryRef.current);
+      pendingBarsRetryRef.current = null;
+    }
+  }, []);
+
   const openInstrument = async (instrument: CatalogInstrument) => {
     if (!source) return;
+    if (pendingBarsRetryRef.current !== null) {
+      window.clearTimeout(pendingBarsRetryRef.current);
+      pendingBarsRetryRef.current = null;
+    }
+    selectedInstrumentKeyRef.current = `${source.provider_id}:${instrument.instrument_id}`;
     const providerTimeframes = new Set([...instrument.native_timeframes, ...instrument.derived_timeframes]);
     const nextTimeframe = providerTimeframes.has(interval) ? interval : instrument.native_timeframes.includes('1d') ? '1d' : instrument.native_timeframes[0];
     setSelected(instrument);
@@ -389,9 +417,7 @@ export default function MarketCanvasPage() {
         const nextTimeframe = providerTimeframes.has('1d') ? '1d' : instrument.native_timeframes[0] ?? '1m';
         setMarketFilter(marketForInstrument(instrument));
         setQuery(instrument.symbol);
-        setSelected(instrument);
-        setInterval(nextTimeframe);
-        await loadBars(source.provider_id, instrument, nextTimeframe);
+        await openInstrument(instrument);
       } catch (error) {
         if (active) setSearchMessage(apiErrorMessage(error));
       }
@@ -401,6 +427,11 @@ export default function MarketCanvasPage() {
   }, [loadBars, requestedInstrumentId, requestedProviderId, requestedSymbol, source]);
 
   const clearSelection = (message: string) => {
+    selectedInstrumentKeyRef.current = null;
+    if (pendingBarsRetryRef.current !== null) {
+      window.clearTimeout(pendingBarsRetryRef.current);
+      pendingBarsRetryRef.current = null;
+    }
     setSelected(null);
     setBarsResult(null);
     setSuggestions([]);
@@ -434,7 +465,7 @@ export default function MarketCanvasPage() {
     if (!source) return;
     const keyword = query.trim();
     if (!keyword) {
-      clearSelection('请输入标的代码、名称或 instrument_id，例如 600519 或 贵州茅台。');
+      clearSelection('请输入标的代码、名称或 instrument_id。');
       return;
     }
     clearSelection('正在查询已审核的标的目录…');
@@ -488,6 +519,11 @@ export default function MarketCanvasPage() {
     setMarketFilter(marketForInstrument(instrument));
     setQuery(item.symbol);
     setSuggestionsOpen(false);
+    if (pendingBarsRetryRef.current !== null) {
+      window.clearTimeout(pendingBarsRetryRef.current);
+      pendingBarsRetryRef.current = null;
+    }
+    selectedInstrumentKeyRef.current = `${provider.provider_id}:${instrument.instrument_id}`;
     setSelected(instrument);
     setInterval(nextTimeframe);
     await loadBars(provider.provider_id, instrument, nextTimeframe);
@@ -517,7 +553,7 @@ export default function MarketCanvasPage() {
 
     <div className="market-workspace">
       <section className="market-workspace__main">
-        {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source && <div><span>可直接搜索当前来源的标的，例如：</span>{(source.provider_id === 'eastmoney_public' ? ['600519', '688449', '000001'] : source.provider_id === 'tencent_us_public' ? ['AAPL', 'NVDA', 'TSLA'] : marketFilter === '外汇' ? ['USDJPY', 'EURUSD', 'USDCNY'] : ['RB0', 'AU0', 'IF0']).map((symbol) => <button type="button" key={symbol} onClick={() => { setQuery(symbol); setSuggestionsOpen(true); }}>{symbol}</button>)}</div>}</section> : <>
+        {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source && <span>请输入与当前市场分区及数据源相匹配的代码、名称或 instrument_id。</span>}</section> : <>
           <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
           <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><span className={`status-chip${marketRealtimeActive ? ' status-chip--success' : ''}`}>{loadingLiveBars ? '同步中' : marketRealtimeActive ? '实时 · 3 秒' : '降频 · 60 秒'}</span><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars || loadingLiveBars}><RefreshCw size={15} className={loadingLiveBars ? 'is-spinning' : ''} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
           {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={formatInstrumentSymbol(selected.symbol, selected.venue_id)} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} /><footer className="market-chart-meta"><span><i className="legend-line" /> EMA 6</span><span><i className="legend-volume" /> 成交量</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}

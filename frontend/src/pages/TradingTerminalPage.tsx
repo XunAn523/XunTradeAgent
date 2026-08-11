@@ -210,7 +210,7 @@ export default function TradingTerminalPage() {
   const [barsKey, setBarsKey] = useState<string | null>(null);
   const [orderBook, setOrderBook] = useState<MarketOrderBook | null>(null);
   const [orderBookKey, setOrderBookKey] = useState<string | null>(null);
-  const [query, setQuery] = useState('600519');
+  const [query, setQuery] = useState('');
   const [timeframe, setTimeframe] = useState<CanonicalTimeframe>('1m');
   const [quantity, setQuantity] = useState('100');
   const [stopLoss, setStopLoss] = useState('');
@@ -388,17 +388,7 @@ export default function TradingTerminalPage() {
           return;
         }
         setSourceId(initialSource.provider_id);
-        const instruments = await searchMarketInstruments(initialSource.provider_id, '600519');
-        if (!active) return;
-        const initialInstrument = instruments.instruments[0];
-        if (!initialInstrument) {
-          setNotice('已连接数据源，但未找到默认标的；请输入代码搜索。');
-          return;
-        }
-        const target = { provider: initialSource, instrument: initialInstrument };
-        activateInstrument(target);
-        const initialTimeframe = initialSource.native_timeframes.includes('1m') ? '1m' : initialSource.native_timeframes[0] ?? '1d';
-        setTimeframe(initialTimeframe);
+        setNotice('已连接数据源。请搜索标的或从自选资产中选择品种。');
         await loadOrders(brokerResult.brokers.find((broker) => broker.status === 'ENABLED')?.broker_id ?? 'paper_simulator');
       } catch (error) {
         if (active) setNotice(errorMessage(error));

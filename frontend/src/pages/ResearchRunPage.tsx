@@ -166,8 +166,8 @@ export default function ResearchRunPage() {
   const [selectedModelProviderId, setSelectedModelProviderId] = useState('');
   const [marketProviders, setMarketProviders] = useState<MarketProvider[]>([]);
   const [source, setSource] = useState('');
-  const [instrumentId, setInstrumentId] = useState('EQUITY:CN.SSE:600519');
-  const [instrumentQuery, setInstrumentQuery] = useState('600519');
+  const [instrumentId, setInstrumentId] = useState('');
+  const [instrumentQuery, setInstrumentQuery] = useState('');
   const [instrumentSuggestions, setInstrumentSuggestions] = useState<CatalogInstrument[]>([]);
   const [instrumentSuggestionsOpen, setInstrumentSuggestionsOpen] = useState(false);
   const [loadingInstrumentSuggestions, setLoadingInstrumentSuggestions] = useState(false);
