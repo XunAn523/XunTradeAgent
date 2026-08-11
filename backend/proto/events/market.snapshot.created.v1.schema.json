@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/market.snapshot.created.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "market.snapshot.created.v1"},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["snapshot_id", "snapshot_hash", "bar_count"],
+      "properties": {
+        "snapshot_id": {"type": "string", "format": "uuid"},
+        "snapshot_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "bar_count": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

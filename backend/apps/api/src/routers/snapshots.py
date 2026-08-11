@@ -26,6 +26,10 @@ class CreateSnapshotRequest(BaseModel):
     end_at: datetime | None = None
 
 
+class RetireSnapshotRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 @router.post("")
 async def create_snapshot(
     payload: CreateSnapshotRequest,
@@ -58,3 +62,15 @@ async def get_snapshot(
     if result is None:
         raise HTTPException(status_code=404, detail="snapshot not found")
     return result
+
+
+@router.post("/{snapshot_id}/retire")
+async def retire_snapshot(
+    snapshot_id: str,
+    payload: RetireSnapshotRequest,
+    services: SnapshotServices = Depends(get_snapshot_services),
+) -> dict[str, object]:
+    try:
+        return await services.snapshots.retire(snapshot_id, reason=payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

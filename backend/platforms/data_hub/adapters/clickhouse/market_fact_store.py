@@ -155,27 +155,33 @@ class ClickHouseMarketFactStore:
 
     @staticmethod
     def _bar_from_row(row: dict[str, Any]) -> CanonicalMarketBar:
+        def text(value: Any) -> str:
+            return value.decode("utf-8").rstrip("\x00") if isinstance(value, bytes) else str(value)
+
+        def utc(value: datetime) -> datetime:
+            return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
         return CanonicalMarketBar(
             instrument_id=row["instrument_id"],
             timeframe=CanonicalTimeframe(row["timeframe"]),
-            open_time=row["open_time"],
-            close_time=row["close_time"],
+            open_time=utc(row["open_time"]),
+            close_time=utc(row["close_time"]),
             open=Decimal(str(row["open"])),
             high=Decimal(str(row["high"])),
             low=Decimal(str(row["low"])),
             close=Decimal(str(row["close"])),
             volume=Decimal(str(row["volume"])) if row["volume"] is not None else None,
             turnover=Decimal(str(row["turnover"])) if row["turnover"] is not None else None,
-            price_currency=row["price_currency"],
-            price_basis=row["price_basis"],
-            volume_unit=row["volume_unit"],
+            price_currency=text(row["price_currency"]),
+            price_basis=text(row["price_basis"]),
+            volume_unit=text(row["volume_unit"]),
             is_closed=True,
             source=BarSource(
-                provider_id=row["provider_id"],
-                provider_schema_version=row["provider_schema_version"],
-                mapping_version=row["mapping_version"],
-                transformer_version=row["transformer_version"],
+                provider_id=text(row["provider_id"]),
+                provider_schema_version=text(row["provider_schema_version"]),
+                mapping_version=text(row["mapping_version"]),
+                transformer_version=text(row["transformer_version"]),
             ),
             revision=int(row["revision"]),
-            quality_status=QualityStatus(row["quality_status"]),
+            quality_status=QualityStatus(text(row["quality_status"])),
         )

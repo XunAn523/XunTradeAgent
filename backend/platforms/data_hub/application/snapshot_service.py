@@ -90,6 +90,9 @@ class DatasetSnapshotService:
             return existing
 
         snapshot_id = new_uuid7()
+        first_open_at = datetime.fromisoformat(str(rows[0]["open_time"]))
+        last_open_at = datetime.fromisoformat(str(rows[-1]["open_time"]))
+        last_close_at = datetime.fromisoformat(str(rows[-1]["close_time"]))
         manifest = self._manifest(request, rows, history, snapshot_hash)
         bars_artifact = await self._store_parquet(snapshot_id, rows)
         manifest_artifact = await self._store_json(snapshot_id, "manifest", manifest)
@@ -123,7 +126,7 @@ class DatasetSnapshotService:
                     on conflict (snapshot_hash) do nothing
                     """,
                     snapshot_id, LOCAL_TENANT_ID, profile_id, snapshot_hash,
-                    rows[0]["open_time"], rows[-1]["close_time"], len(rows),
+                    first_open_at, last_close_at, len(rows),
                     json.dumps(history.high_watermark), bars_artifact.artifact_id, quality_artifact.artifact_id,
                 )
                 created_id = await connection.fetchval(
@@ -138,7 +141,7 @@ class DatasetSnapshotService:
                     ) values ($1::uuid, $2, $3, $4::timestamptz, $5::timestamptz, $6, $7::jsonb)
                     """,
                     snapshot_id, request.instrument_id, request.timeframe.value,
-                    rows[0]["open_time"], rows[-1]["open_time"], len(rows),
+                    first_open_at, last_open_at, len(rows),
                     json.dumps({"high_watermark": history.high_watermark}),
                 )
                 quality_status = "AVAILABLE" if len(history.quality_summary) == 1 else "MIXED"
@@ -187,6 +190,57 @@ class DatasetSnapshotService:
             "select 1 from market.dataset_snapshots where snapshot_id = $1::uuid and state = 'READY'", snapshot_id
         )
         return await self._descriptor(snapshot_id) if exists else None
+
+    async def retire(self, snapshot_id: str, *, reason: str) -> dict[str, Any]:
+        """Retire an immutable snapshot from new research without deleting facts.
+
+        A bad projection or an expired data right must be handled as a visible
+        lifecycle transition.  The Parquet object and its metadata are retained
+        for audit; new Factor, Backtest and Agent requests can no longer resolve
+        the retired snapshot through :meth:`get`.
+        """
+        clean_reason = reason.strip()
+        if not clean_reason:
+            raise ValueError("snapshot retirement reason is required")
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                row = await connection.fetchrow(
+                    "select state from market.dataset_snapshots where snapshot_id = $1::uuid for update",
+                    snapshot_id,
+                )
+                if row is None:
+                    raise ValueError("snapshot was not persisted")
+                if row["state"] == "RETIRED":
+                    return await self._descriptor(snapshot_id)
+                if row["state"] != "READY":
+                    raise ValueError(f"snapshot in state {row['state']} cannot be retired")
+                used = await connection.fetchval(
+                    """
+                    select exists (
+                        select 1 from factor.factor_runs where dataset_snapshot_id = $1::uuid
+                        union all
+                        select 1 from backtest.backtest_runs where dataset_snapshot_id = $1::uuid
+                    )
+                    """,
+                    snapshot_id,
+                )
+                if used:
+                    raise ValueError("snapshot is referenced by a research run and cannot be retired")
+                await connection.execute(
+                    "update market.dataset_snapshots set state = 'RETIRED' where snapshot_id = $1::uuid",
+                    snapshot_id,
+                )
+                event = EventEnvelope.create(
+                    "market.snapshot.retired.v1",
+                    {"snapshot_id": snapshot_id, "reason": clean_reason},
+                    dedup_key=f"{snapshot_id}:retired",
+                    tenant_id=LOCAL_TENANT_ID,
+                )
+                await self._outbox.append(
+                    event, aggregate_type="dataset_snapshot", aggregate_id=snapshot_id, connection=connection
+                )
+        return await self._descriptor(snapshot_id)
 
     async def _load_history(self, request: SnapshotRequest) -> HistoryRead:
         if self._history_reader is not None:
@@ -313,10 +367,15 @@ class DatasetSnapshotService:
         )
         if row is None:
             raise ValueError("snapshot was not persisted")
+        high_watermark = (
+            dict(row["high_watermark"])
+            if isinstance(row["high_watermark"], dict)
+            else json.loads(row["high_watermark"])
+        )
         return {
             "snapshot_id": str(row["snapshot_id"]), "snapshot_hash": row["snapshot_hash"],
             "start_at": row["start_at"].isoformat(), "end_at": row["end_at"].isoformat(),
-            "bar_count": row["bar_count"], "high_watermark": dict(row["high_watermark"]),
+            "bar_count": row["bar_count"], "high_watermark": high_watermark,
             "parquet_artifact_id": str(row["parquet_artifact_id"]),
             "quality_report_artifact_id": str(row["quality_report_artifact_id"])
             if row["quality_report_artifact_id"] else None,

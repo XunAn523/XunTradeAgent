@@ -32,6 +32,7 @@ import java.net.URLEncoder;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.math.BigDecimal;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -226,9 +227,13 @@ public final class MarketBarNormalizer {
             row.put("mapping_version", source.path("mapping_version").asText()); row.put("transformer_version", source.path("transformer_version").asText());
             row.put("instrument_id", normalized.instrumentId); row.put("asset_class", normalized.assetClass); row.put("timeframe", normalized.timeframe);
             row.put("open_time", clickHouseTime(normalized.openTime)); row.put("close_time", clickHouseTime(normalized.closeTime)); row.put("revision", normalized.revision);
-            row.put("open", bar.path("open").asText()); row.put("high", bar.path("high").asText()); row.put("low", bar.path("low").asText()); row.put("close", bar.path("close").asText());
-            if (bar.path("volume").isNull()) row.putNull("volume"); else row.put("volume", bar.path("volume").asText());
-            if (bar.path("turnover").isNull()) row.putNull("turnover"); else row.put("turnover", bar.path("turnover").asText());
+            // JSONEachRow must receive JSON numbers for Decimal columns.  Sending
+            // quoted numeric strings made an earlier ClickHouse projection accept
+            // a small subset of records as zero during replay.
+            row.put("open", decimal(bar, "open")); row.put("high", decimal(bar, "high"));
+            row.put("low", decimal(bar, "low")); row.put("close", decimal(bar, "close"));
+            if (bar.path("volume").isNull()) row.putNull("volume"); else row.put("volume", decimal(bar, "volume"));
+            if (bar.path("turnover").isNull()) row.putNull("turnover"); else row.put("turnover", decimal(bar, "turnover"));
             row.put("price_currency", bar.path("price_currency").asText()); row.put("price_basis", bar.path("price_basis").asText());
             row.put("volume_unit", bar.path("volume_unit").asText()); row.put("is_closed", normalized.closed ? 1 : 0);
             row.put("quality_status", bar.path("quality_status").asText()); row.put("source_hash", sha256(normalized.barJson)); row.put("ingested_at", CLICKHOUSE_TIME.format(Instant.now()));
@@ -251,6 +256,10 @@ public final class MarketBarNormalizer {
                 throw new IllegalStateException("ClickHouse returned HTTP " + status + ": " + detail);
             }
             connection.disconnect();
+        }
+
+        private static BigDecimal decimal(JsonNode row, String field) {
+            return new BigDecimal(requireText(row, field));
         }
     }
 }

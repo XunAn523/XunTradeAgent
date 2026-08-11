@@ -5,9 +5,9 @@ import logging
 from datetime import datetime, timezone
 
 from platforms.data_hub.application.derive_4h_bars import derive_4h_bars
-from platforms.data_hub.domain.canonical_market_bar import BarQueryResult
+from platforms.data_hub.domain.canonical_market_bar import BarQueryResult, CanonicalMarketBar
 from platforms.data_hub.domain.market_data_kind import MarketDataKind
-from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
+from platforms.data_hub.domain.market_query import Adjustment, BarQuery, CachePolicy
 from platforms.data_hub.domain.quality import CacheStatus, Freshness
 from platforms.data_hub.domain.provider_capability import ProviderStatus
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
@@ -95,6 +95,61 @@ class MarketQueryService:
         ):
             return await self._execute_derived_4h(query)
         return await self._execute_native(query)
+
+    async def collect_history(
+        self,
+        *,
+        provider_id: str,
+        instrument_id: str,
+        timeframe: CanonicalTimeframe,
+        limit: int,
+    ) -> tuple[CanonicalMarketBar, ...]:
+        """Fetch a bounded server-side historical page and enqueue it durably.
+
+        This is intentionally separate from :class:`BarQuery`: browser-facing
+        chart requests remain capped at 500 rows, whereas snapshot preparation
+        may request up to 50,000 canonical rows without exposing a provider's
+        raw response to a client.
+        """
+        if not 1 <= limit <= 50_000:
+            raise ValueError("historical collection limit must be between 1 and 50000")
+        provider = self._providers.create(provider_id)
+        capabilities = provider.capabilities()
+        if capabilities.status is not ProviderStatus.ENABLED or not isinstance(provider, BarMarketDataProvider):
+            raise ProviderNotEnabledError(f"Provider '{provider_id}' cannot retrieve canonical BAR data")
+        if not capabilities.supports_timeframe(timeframe):
+            raise TimeframeNotSupportedError(f"Provider '{provider_id}' does not support '{timeframe.value}'")
+        if timeframe is CanonicalTimeframe.H4 and timeframe in capabilities.derived_timeframes:
+            raise TimeframeNotSupportedError("Historical 4h collection must be derived from persisted 1h bars")
+        instrument = await self._catalog.get(instrument_id)
+        mapping = await self._catalog.get_mapping(instrument_id, provider_id, datetime.now(timezone.utc))
+        if instrument is None or mapping is None:
+            raise UnknownInstrumentMappingError("No effective instrument/provider mapping exists")
+        calendar = await self._calendars.get_for_instrument(instrument_id)
+        await self._limiter.acquire(provider_id)
+        try:
+            page = await provider.fetch_bars(
+                ProviderBarRequest(
+                    provider_symbol=mapping.provider_symbol,
+                    timeframe=timeframe,
+                    adjustment=Adjustment.NONE,
+                    limit=limit,
+                )
+            )
+            transformer = self._transformers.resolve_bar(
+                provider_id, instrument.asset_class, page.provider_schema_version
+            )
+            bars = tuple(bar for bar in transformer.to_canonical(page, instrument, mapping, calendar) if bar.is_closed)
+            bars = bars[-limit:]
+            if self._ingestion_writer is not None:
+                await self._ingestion_writer.record_bars(asset_class=instrument.asset_class, bars=bars)
+            elif self._fact_store is not None:
+                await self._fact_store.append_bar_revisions(asset_class=instrument.asset_class, bars=bars)
+            await self._limiter.record_success(provider_id)
+            return bars
+        except Exception:
+            await self._limiter.record_failure(provider_id)
+            raise
 
     async def _execute_native(self, query: BarQuery) -> BarQueryResult:
         mapping = await self._catalog.get_mapping(

@@ -175,3 +175,18 @@ class MarketQueryServiceTests(IsolatedAsyncioTestCase):
         self.assertEqual(len(writer.calls), 1)
         self.assertEqual(writer.calls[0][0], AssetClass.EQUITY)
         self.assertEqual(writer.calls[0][1][0].instrument_id, "EQUITY:CN.SSE:600519")
+
+    async def test_server_history_collection_is_not_limited_by_chart_window(self) -> None:
+        provider = FakeEastMoneyProvider(("2026-07-31 09:35,100,101,102,99,1000,100000",))
+        writer = RecordedIngestionWriter()
+        service = build_service(provider, writer)
+
+        bars = await service.collect_history(
+            provider_id="eastmoney_public",
+            instrument_id="EQUITY:CN.SSE:600519",
+            timeframe=CanonicalTimeframe.D1,
+            limit=2_000,
+        )
+
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(len(writer.calls), 1)
