@@ -18,12 +18,17 @@ from platforms.data_hub.application.market_data_collector import MarketDataColle
 from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.factor_hub.adapters.alpha_master_runtime import profile as alpha_master_profile
 from platforms.shared.kernel.errors import CacheMissError
 from platforms.shared.kernel.ids import new_uuid7
 
 
 class ResearchDataPendingError(Exception):
     """The shared collector has been asked to populate the required cache key."""
+
+
+class ResearchEngineUnavailableError(Exception):
+    """Raised when a requested factor engine is not executable in this runtime."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +85,23 @@ def _metrics(positions: list[float], closes: list[float]) -> tuple[dict[str, flo
     }, equity, trades)
 
 
+def _coefficient_summary(values: list[float], positions: list[float]) -> dict[str, float | str]:
+    """Expose factor values and AlphaMaster-compatible target exposure."""
+    latest_value = values[-1]
+    latest_exposure = positions[-1]
+    mean = sum(values) / max(len(values), 1)
+    variance = sum((value - mean) ** 2 for value in values) / max(len(values), 1)
+    direction = "LONG" if latest_exposure > 0.05 else "SHORT" if latest_exposure < -0.05 else "FLAT"
+    return {
+        "latest_factor_value": round(latest_value, 8),
+        "target_exposure": round(latest_exposure, 6),
+        "mean": round(mean, 8),
+        "stddev": round(math.sqrt(variance), 8),
+        "positive_ratio": round(sum(1 for value in values if value > 0) / max(len(values), 1), 6),
+        "direction": direction,
+    }
+
+
 class MvpResearchService:
     """In-process execution baseline with immutable in-memory artifacts.
 
@@ -97,7 +119,17 @@ class MvpResearchService:
         self._strategies: dict[str, dict[str, Any]] = {}
         self._backtests: dict[str, dict[str, Any]] = {}
 
-    async def create_factor_run(self, provider_id: str, instrument_id: str, timeframe: CanonicalTimeframe, bar_limit: int) -> dict[str, Any]:
+    async def create_factor_run(
+        self,
+        provider_id: str,
+        instrument_id: str,
+        timeframe: CanonicalTimeframe,
+        bar_limit: int,
+        engine_id: str = "deterministic_baseline_v1",
+    ) -> dict[str, Any]:
+        if engine_id != "deterministic_baseline_v1":
+            runtime = alpha_master_profile()
+            raise ResearchEngineUnavailableError(runtime.message)
         query = BarQuery(provider_id, instrument_id, timeframe, limit=min(max(bar_limit, 40), 500), include_forming=False, cache_policy=CachePolicy.CACHE_ONLY)
         try:
             result = await self._query_bars.execute(query)
@@ -123,7 +155,22 @@ class MvpResearchService:
             positions = [math.tanh(value * 12.0) for value in raw]
             metrics, equity, trades = _metrics(positions, closes)
             factor_id = f"fac_{hashlib.sha256((snapshot.content_hash + formula).encode()).hexdigest()[:12]}"
-            candidates.append({"factor_id": factor_id, "revision": 1, "formula": formula, "family": family, "state": "VALIDATED", "metrics": metrics, "equity_curve": [round(value, 6) for value in equity], "trades": trades, "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.content_hash, "positions": positions})
+            candidates.append({
+                "factor_id": factor_id,
+                "revision": 1,
+                "formula": formula,
+                "family": family,
+                "engine_id": engine_id,
+                "state": "VALIDATED",
+                "metrics": metrics,
+                "coefficient_summary": _coefficient_summary(raw, positions),
+                "coefficient_series": [round(value, 8) for value in raw],
+                "equity_curve": [round(value, 6) for value in equity],
+                "trades": trades,
+                "snapshot_id": snapshot.snapshot_id,
+                "snapshot_hash": snapshot.content_hash,
+                "positions": positions,
+            })
         candidates.sort(key=lambda item: item["metrics"]["sharpe"], reverse=True)
         run_id = new_uuid7()
         run = {"run_id": run_id, "state": "COMPLETED", "provider_id": provider_id, "instrument_id": instrument_id, "timeframe": timeframe.value, "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.content_hash, "created_at": snapshot.created_at, "candidates": candidates, "events": [{"sequence": 1, "type": "snapshot_created", "message": f"已冻结 {len(bars)} 根已收盘 K 线"}, {"sequence": 2, "type": "completed", "message": "已完成确定性受约束因子基线搜索"}]}
@@ -193,7 +240,21 @@ class MvpResearchService:
 
     @staticmethod
     def capabilities() -> dict[str, Any]:
-        return {"search_engine": "deterministic_formula_baseline_v1", "features": ["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"], "operators": ["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"], "requires_closed_bars": True, "max_bar_limit": 500}
+        return {"search_engine": "deterministic_formula_baseline_v1", "features": ["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"], "operators": ["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"], "coefficient_mapping": "tanh(factor_value * 12) -> target_exposure[-1,1]", "requires_closed_bars": True, "max_bar_limit": 500}
+
+    @staticmethod
+    def engine_catalog() -> list[dict[str, object]]:
+        return [
+            {
+                "engine_id": "deterministic_baseline_v1",
+                "display_name": "确定性公式基线",
+                "status": "READY",
+                "capabilities": ["EMA / 动量 / 均值回归", "因子系数", "成本前快照回测"],
+                "requirements": ["至少 40 根已收盘规范 K 线"],
+                "message": "当前 MVP 的可执行因子引擎；所有结果来自数据中台缓存快照。",
+            },
+            alpha_master_profile().to_dict(),
+        ]
 
     @staticmethod
     def _signal_for_factor(factor: dict[str, Any]) -> dict[str, Any]:
@@ -202,7 +263,7 @@ class MvpResearchService:
 
     @staticmethod
     def _public_factor(value: dict[str, Any]) -> dict[str, Any]:
-        return {key: value[key] for key in ("factor_id", "revision", "formula", "family", "state", "metrics", "equity_curve", "trades", "snapshot_id", "snapshot_hash")}
+        return {key: value[key] for key in ("factor_id", "revision", "formula", "family", "engine_id", "state", "metrics", "coefficient_summary", "coefficient_series", "equity_curve", "trades", "snapshot_id", "snapshot_hash")}
 
     def _public_run(self, value: dict[str, Any] | None) -> dict[str, Any]:
         if value is None:

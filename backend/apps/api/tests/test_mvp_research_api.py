@@ -12,6 +12,7 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
     monkeypatch.setenv("AGENT_ANALYSIS_ENGINE", "deterministic")
     with TestClient(create_app()) as client:
         capabilities = client.get("/v1/factor-capabilities")
+        engines = client.get("/v1/factor-engines")
         overview = client.get("/v1/workspace/overview")
         factors = client.get("/v1/factors")
         pending = client.post(
@@ -26,6 +27,9 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
 
     assert capabilities.status_code == 200
     assert capabilities.json()["requires_closed_bars"] is True
+    assert engines.status_code == 200
+    assert engines.json()["engines"][0]["engine_id"] == "deterministic_baseline_v1"
+    assert engines.json()["engines"][1]["engine_id"] == "alpha_master_rl_v1"
     assert overview.status_code == 200
     assert overview.json()["overview"]["factor_runs"] == 0
     assert factors.json()["factors"] == []
