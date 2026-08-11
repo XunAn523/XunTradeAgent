@@ -119,6 +119,78 @@ class MvpResearchService:
         self._strategies: dict[str, dict[str, Any]] = {}
         self._backtests: dict[str, dict[str, Any]] = {}
 
+    @staticmethod
+    def deterministic_run_from_snapshot(
+        *,
+        provider_id: str,
+        instrument_id: str,
+        timeframe: CanonicalTimeframe,
+        snapshot_id: str,
+        snapshot_hash: str,
+        created_at: str,
+        bars: tuple[dict[str, Any], ...],
+        engine_id: str = "deterministic_baseline_v1",
+    ) -> dict[str, Any]:
+        """Pure deterministic calculation over an already frozen snapshot.
+
+        The persistent research service calls this method after reading a
+        verified Parquet artifact.  Keeping computation free of cache and
+        in-process lifecycle state prevents the factor path from silently
+        treating a UI cache page as its source of truth.
+        """
+        if engine_id != "deterministic_baseline_v1":
+            runtime = alpha_master_profile()
+            raise ResearchEngineUnavailableError(runtime.message)
+        if len(bars) < 40:
+            raise ValueError("at least 40 closed canonical bars are required for a factor run")
+        closes = [float(Decimal(item["close"])) for item in bars]
+        fast, slow = _ema(closes, 6), _ema(closes, 20)
+        momentum = [0.0 if i < 5 else closes[i] / closes[i - 5] - 1.0 for i in range(len(closes))]
+        mean_reversion = [0.0 if slow[i] == 0 else -(closes[i] / slow[i] - 1.0) for i in range(len(closes))]
+        formulas = [
+            ("EMA_SPREAD(CLOSE, 6, 20)", [(fast[i] - slow[i]) / max(abs(slow[i]), 1e-9) for i in range(len(closes))], "trend_moving_average"),
+            ("MOMENTUM(CLOSE, 5)", momentum, "momentum_price"),
+            ("NEG_DEVIATION(CLOSE, EMA20)", mean_reversion, "mean_reversion_volatility"),
+        ]
+        candidates: list[dict[str, Any]] = []
+        for formula, raw, family in formulas:
+            positions = [math.tanh(value * 12.0) for value in raw]
+            metrics, equity, trades = _metrics(positions, closes)
+            factor_id = f"fac_{hashlib.sha256((snapshot_hash + formula).encode()).hexdigest()[:12]}"
+            candidates.append({
+                "factor_id": factor_id,
+                "revision": 1,
+                "formula": formula,
+                "family": family,
+                "engine_id": engine_id,
+                "state": "VALIDATED",
+                "metrics": metrics,
+                "coefficient_summary": _coefficient_summary(raw, positions),
+                "coefficient_series": [round(value, 8) for value in raw],
+                "equity_curve": [round(value, 6) for value in equity],
+                "trades": trades,
+                "snapshot_id": snapshot_id,
+                "snapshot_hash": snapshot_hash,
+                "positions": positions,
+            })
+        candidates.sort(key=lambda item: item["metrics"]["sharpe"], reverse=True)
+        run_id = new_uuid7()
+        return {
+            "run_id": run_id,
+            "state": "COMPLETED",
+            "provider_id": provider_id,
+            "instrument_id": instrument_id,
+            "timeframe": timeframe.value,
+            "snapshot_id": snapshot_id,
+            "snapshot_hash": snapshot_hash,
+            "created_at": created_at,
+            "candidates": candidates,
+            "events": [
+                {"sequence": 1, "type": "snapshot_resolved", "message": f"resolved {len(bars)} closed canonical bars from immutable snapshot"},
+                {"sequence": 2, "type": "completed", "message": "completed deterministic constrained factor baseline search"},
+            ],
+        }
+
     async def create_factor_run(
         self,
         provider_id: str,
@@ -126,6 +198,7 @@ class MvpResearchService:
         timeframe: CanonicalTimeframe,
         bar_limit: int,
         engine_id: str = "deterministic_baseline_v1",
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         if engine_id != "deterministic_baseline_v1":
             runtime = alpha_master_profile()

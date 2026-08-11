@@ -1,7 +1,7 @@
 """Routes for the executable factor/strategy/backtest MVP vertical slice."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from apps.api.src.dependencies import get_mvp_services
@@ -46,7 +46,11 @@ async def factor_engines() -> dict[str, object]:
 
 
 @router.post("/factor-runs", status_code=201)
-async def create_factor_run(payload: FactorRunRequest, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+async def create_factor_run(
+    payload: FactorRunRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=8, max_length=160),
+    services: MvpServices = Depends(get_mvp_services),
+) -> dict[str, object]:
     try:
         return {"run": await services.research.create_factor_run(
             payload.provider_id,
@@ -54,6 +58,7 @@ async def create_factor_run(payload: FactorRunRequest, services: MvpServices = D
             payload.timeframe,
             payload.bar_limit,
             payload.engine_id,
+            idempotency_key,
         )}
     except ResearchDataPendingError:
         return {"state": "PENDING", "retry_after_ms": 500, "message": "已加入数据中台采集队列，请等待规范 K 线缓存完成。"}

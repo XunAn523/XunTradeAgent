@@ -18,6 +18,7 @@ from typing import Any
 
 from platforms.data_hub.application.market_data_collector import MarketDataCollector
 from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.application.snapshot_service import DatasetSnapshotService, SnapshotRequest
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.factor_hub.application.mvp_research_service import (
     MvpResearchService,
@@ -45,10 +46,12 @@ class PostgresResearchService:
         *,
         database_url: str,
         artifact_store: ArtifactStore,
+        snapshots: DatasetSnapshotService,
     ) -> None:
         self._engine = MvpResearchService(query_bars, collector)
         self._database_url = database_url
         self._artifact_store = artifact_store
+        self._snapshots = snapshots
         self._artifacts = PostgresArtifactRepository(database_url)
         self._outbox = PostgresOutboxRepository(database_url)
         self._pool: Any | None = None
@@ -61,13 +64,34 @@ class PostgresResearchService:
         timeframe: CanonicalTimeframe,
         bar_limit: int,
         engine_id: str = "deterministic_baseline_v1",
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        result = await self._engine.create_factor_run(
-            provider_id, instrument_id, timeframe, bar_limit, engine_id
+        key = idempotency_key or new_uuid7()
+        existing = await self._existing_factor_run(key)
+        if existing is not None:
+            return existing
+        snapshot = await self._snapshots.create(
+            SnapshotRequest(
+                provider_id=provider_id,
+                instrument_id=instrument_id,
+                timeframe=timeframe,
+                min_bars=max(40, min(bar_limit, 500)),
+                max_bars=min(max(bar_limit, 40), 500),
+            ),
+            idempotency_key=f"factor-input:{key}",
         )
-        snapshot = self._engine._snapshots[result["snapshot_id"]]  # engine-only transient compute value
-        persisted = await self._persist_factor_run(result, snapshot.bars)
-        return persisted
+        bars = await self._read_parquet_rows(snapshot["parquet_artifact_id"])
+        result = MvpResearchService.deterministic_run_from_snapshot(
+            provider_id=provider_id,
+            instrument_id=instrument_id,
+            timeframe=timeframe,
+            snapshot_id=snapshot["snapshot_id"],
+            snapshot_hash=snapshot["snapshot_hash"],
+            created_at=snapshot["created_at"],
+            bars=bars,
+            engine_id=engine_id,
+        )
+        return await self._persist_factor_run(result, idempotency_key=key)
 
     async def list_runs(self) -> list[dict[str, Any]]:
         pool = await self._get_pool()
@@ -326,19 +350,15 @@ class PostgresResearchService:
         return MvpResearchService.engine_catalog()
 
     async def close(self) -> None:
+        await self._snapshots.close()
         await self._artifacts.close()
         await self._outbox.close()
         if self._pool is not None:
             await self._pool.close()
             self._pool = None
 
-    async def _persist_factor_run(self, value: dict[str, Any], bars: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+    async def _persist_factor_run(self, value: dict[str, Any], *, idempotency_key: str) -> dict[str, Any]:
         snapshot_id = value["snapshot_id"]
-        start_at = datetime.fromisoformat(str(bars[0]["open_time"]))
-        end_at = datetime.fromisoformat(str(bars[-1]["close_time"]))
-        first_open_at = datetime.fromisoformat(str(bars[0]["open_time"]))
-        last_open_at = datetime.fromisoformat(str(bars[-1]["open_time"]))
-        bars_artifact = await self._store_parquet_artifact("dataset_snapshot", snapshot_id, "bars", bars)
         run_output = dict(value)
         candidates: list[dict[str, Any]] = []
         factor_artifacts: dict[str, StoredArtifact] = {}
@@ -354,43 +374,6 @@ class PostgresResearchService:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
-                profile_id = await self._ensure_data_profile(
-                    connection, value["provider_id"], bars[0]["instrument_id"].split(":", 1)[0]
-                )
-                await connection.execute(
-                    """
-                    insert into market.dataset_snapshots (
-                        snapshot_id, tenant_id, data_profile_id, snapshot_hash, start_at, end_at, bar_count,
-                        high_watermark, parquet_artifact_id, state
-                    ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6::timestamptz, $7,
-                              $8::jsonb, $9::uuid, 'READY')
-                    on conflict (snapshot_id) do nothing
-                    """,
-                    snapshot_id,
-                    LOCAL_TENANT_ID,
-                    profile_id,
-                    value["snapshot_hash"],
-                    start_at,
-                    end_at,
-                    len(bars),
-                    json.dumps({item["open_time"]: item["revision"] for item in bars}),
-                    bars_artifact.artifact_id,
-                )
-                await connection.execute(
-                    """
-                    insert into market.dataset_snapshot_members (
-                        snapshot_id, instrument_id, timeframe, first_open_time, last_open_time, bar_count, revision_boundary
-                    ) values ($1::uuid, $2, $3, $4::timestamptz, $5::timestamptz, $6, $7::jsonb)
-                    on conflict (snapshot_id, instrument_id, timeframe) do nothing
-                    """,
-                    snapshot_id,
-                    value["instrument_id"],
-                    value["timeframe"],
-                    first_open_at,
-                    last_open_at,
-                    len(bars),
-                    json.dumps({"max_revision": max(item["revision"] for item in bars)}),
-                )
                 await self._ensure_search_profile(connection)
                 await connection.execute(
                     """
@@ -399,7 +382,7 @@ class PostgresResearchService:
                         search_profile_revision, engine_id, state, started_at, finished_at
                     ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, 1, $6, 'SUCCEEDED', now(), now())
                     """,
-                    value["run_id"], LOCAL_TENANT_ID, value["run_id"], snapshot_id,
+                    value["run_id"], LOCAL_TENANT_ID, idempotency_key, snapshot_id,
                     _SEARCH_PROFILE_ID, "deterministic_baseline_v1",
                 )
                 for candidate in candidates:
@@ -617,6 +600,31 @@ class PostgresResearchService:
         if artifact is None:
             return None
         return json.loads((await self._artifact_store.open_verified(artifact)).decode("utf-8"))
+
+    async def _read_parquet_rows(self, artifact_id: str) -> tuple[dict[str, Any], ...]:
+        """Read only an artifact registered in PG and verified by its SHA-256."""
+        import pyarrow.parquet as pq
+
+        artifact = await self._artifacts.find(artifact_id)
+        if artifact is None:
+            raise ValueError("dataset snapshot Parquet artifact is unavailable")
+        raw = await self._artifact_store.open_verified(artifact)
+        rows = tuple(pq.read_table(io.BytesIO(raw)).to_pylist())
+        if not rows:
+            raise ValueError("dataset snapshot contains no bars")
+        return rows
+
+    async def _existing_factor_run(self, idempotency_key: str) -> dict[str, Any] | None:
+        pool = await self._get_pool()
+        run_id = await pool.fetchval(
+            """
+            select factor_run_id from factor.factor_runs
+             where tenant_id = $1::uuid and idempotency_key = $2
+            """,
+            LOCAL_TENANT_ID,
+            idempotency_key,
+        )
+        return await self.get_run(str(run_id)) if run_id is not None else None
 
     async def _factor_is_published(self, factor_id: str) -> bool:
         pool = await self._get_pool()

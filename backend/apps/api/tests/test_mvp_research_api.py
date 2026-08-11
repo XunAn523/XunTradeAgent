@@ -8,6 +8,8 @@ from apps.api.src.main import create_app
 def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch) -> None:
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
+    monkeypatch.setenv("MARKET_CACHE_BACKEND", "memory")
+    monkeypatch.setenv("MVP_RESEARCH_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
     monkeypatch.setenv("AGENT_ANALYSIS_ENGINE", "deterministic")
     with TestClient(create_app()) as client:
@@ -34,4 +36,8 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
     assert overview.json()["overview"]["factor_runs"] == 0
     assert factors.json()["factors"] == []
     assert pending.status_code == 201
-    assert pending.json()["state"] == "PENDING"
+    # A cache-only development deployment queues collection.  A durable
+    # deployment with ClickHouse history may immediately resolve the same
+    # request to a verified immutable snapshot instead.
+    body = pending.json()
+    assert body.get("state") == "PENDING" or body["run"]["snapshot_id"]

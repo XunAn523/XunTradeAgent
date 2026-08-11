@@ -7,6 +7,7 @@ from apps.market_gateway.bootstrap import MarketGatewayServices
 from apps.mvp_service.config import MvpResearchSettings
 from platforms.factor_hub.application.mvp_research_service import MvpResearchService
 from platforms.factor_hub.application.postgres_research_service import PostgresResearchService
+from platforms.data_hub.application.snapshot_service import DatasetSnapshotService
 from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
 from platforms.shared.adapters.object_store.s3_artifact_store import S3ArtifactStore
 from platforms.shared.ports.artifact_store import ArtifactStore
@@ -46,11 +47,18 @@ def build_mvp_services(
     if settings.backend != "postgres":
         raise ValueError("MVP_RESEARCH_BACKEND must be 'memory' or 'postgres'")
     store = build_artifact_store(settings)
+    snapshots = DatasetSnapshotService(
+        database_url=settings.database_url,
+        artifact_store=store,
+        query_bars=market.query_bars,
+        history_reader=market.history_reader,
+    )
     return MvpServices(
         research=PostgresResearchService(
             market.query_bars,
             market.collector,
             database_url=settings.database_url,
             artifact_store=store,
+            snapshots=snapshots,
         )
     )
