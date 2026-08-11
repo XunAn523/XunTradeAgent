@@ -15,6 +15,8 @@ from apps.api.src.routers.trading import router as trading_router
 from apps.agent_service.bootstrap import build_agent_services
 from apps.market_gateway.bootstrap import build_services
 from apps.trading_service.bootstrap import build_trading_services
+from apps.mvp_service.bootstrap import build_mvp_services
+from apps.api.src.routers.mvp import router as mvp_router
 from platforms.shared.kernel.errors import DataHubError
 
 
@@ -27,6 +29,7 @@ def create_app() -> FastAPI:
         await app.state.market_services.collector.start()
         app.state.agent_services = build_agent_services(app.state.market_services)
         app.state.trading_services = build_trading_services()
+        app.state.mvp_services = build_mvp_services(app.state.market_services)
         try:
             yield
         finally:
@@ -55,6 +58,7 @@ def create_app() -> FastAPI:
     app.include_router(market_router)
     app.include_router(watchlist_router)
     app.include_router(trading_router)
+    app.include_router(mvp_router)
     return app
 
 

@@ -1,0 +1,210 @@
+"""Executable MVP for factor, strategy, backtest and workspace projections.
+
+The service deliberately consumes only Data Hub canonical cached bars.  It is a
+small deterministic search baseline: every candidate, metric and curve is
+calculated from the frozen closed-bar snapshot rather than UI fixtures.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import math
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from platforms.data_hub.application.market_data_collector import MarketDataCollector
+from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
+from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.shared.kernel.errors import CacheMissError
+from platforms.shared.kernel.ids import new_uuid7
+
+
+class ResearchDataPendingError(Exception):
+    """The shared collector has been asked to populate the required cache key."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Snapshot:
+    snapshot_id: str
+    provider_id: str
+    instrument_id: str
+    timeframe: str
+    bars: tuple[dict[str, Any], ...]
+    content_hash: str
+    created_at: str
+
+
+def _ema(values: list[float], span: int) -> list[float]:
+    alpha = 2.0 / (span + 1.0)
+    out: list[float] = []
+    current = values[0]
+    for value in values:
+        current = alpha * value + (1.0 - alpha) * current
+        out.append(current)
+    return out
+
+
+def _metrics(positions: list[float], closes: list[float]) -> tuple[dict[str, float], list[float], list[dict[str, Any]]]:
+    pnl: list[float] = [0.0]
+    equity: list[float] = [1.0]
+    trades: list[dict[str, Any]] = []
+    previous_direction = 0
+    for index in range(1, len(closes)):
+        ret = closes[index] / closes[index - 1] - 1.0
+        value = positions[index - 1] * ret
+        pnl.append(value)
+        equity.append(equity[-1] * (1.0 + value))
+        direction = 1 if positions[index - 1] > 0.05 else -1 if positions[index - 1] < -0.05 else 0
+        if direction != previous_direction:
+            trades.append({"index": index, "direction": "LONG" if direction > 0 else "SHORT" if direction < 0 else "FLAT", "price": closes[index], "exposure": round(positions[index - 1], 4)})
+            previous_direction = direction
+    mean = sum(pnl) / max(len(pnl), 1)
+    variance = sum((item - mean) ** 2 for item in pnl) / max(len(pnl) - 1, 1)
+    deviation = math.sqrt(variance)
+    downside = math.sqrt(sum(min(item, 0.0) ** 2 for item in pnl) / max(len(pnl), 1))
+    peak = equity[0]
+    max_drawdown = 0.0
+    for point in equity:
+        peak = max(peak, point)
+        max_drawdown = min(max_drawdown, point / peak - 1.0)
+    turnover = sum(abs(positions[i] - positions[i - 1]) for i in range(1, len(positions))) / max(len(positions) - 1, 1)
+    return ({
+        "total_return": round(equity[-1] - 1.0, 6),
+        "sharpe": round((mean / deviation * math.sqrt(252)) if deviation > 1e-12 else 0.0, 4),
+        "sortino": round((mean / downside * math.sqrt(252)) if downside > 1e-12 else 0.0, 4),
+        "max_drawdown": round(max_drawdown, 6),
+        "turnover": round(turnover, 6),
+    }, equity, trades)
+
+
+class MvpResearchService:
+    """In-process execution baseline with immutable in-memory artifacts.
+
+    The service is intentionally kept behind application APIs so the store can
+    be replaced by the PostgreSQL/worker adapters without changing clients.
+    """
+
+    def __init__(self, query_bars: MarketQueryService, collector: MarketDataCollector) -> None:
+        self._query_bars = query_bars
+        self._collector = collector
+        self._lock = asyncio.Lock()
+        self._snapshots: dict[str, _Snapshot] = {}
+        self._runs: dict[str, dict[str, Any]] = {}
+        self._factors: dict[str, dict[str, Any]] = {}
+        self._strategies: dict[str, dict[str, Any]] = {}
+        self._backtests: dict[str, dict[str, Any]] = {}
+
+    async def create_factor_run(self, provider_id: str, instrument_id: str, timeframe: CanonicalTimeframe, bar_limit: int) -> dict[str, Any]:
+        query = BarQuery(provider_id, instrument_id, timeframe, limit=min(max(bar_limit, 40), 500), include_forming=False, cache_policy=CachePolicy.CACHE_ONLY)
+        try:
+            result = await self._query_bars.execute(query)
+        except CacheMissError as exc:
+            await self._collector.request_bars(query)
+            raise ResearchDataPendingError() from exc
+        bars = tuple(bar.to_dict() for bar in result.bars if bar.is_closed)
+        if len(bars) < 40:
+            raise ValueError("至少需要 40 根已收盘 K 线才能执行因子 MVP 搜索")
+        encoded = repr(bars).encode("utf-8")
+        snapshot = _Snapshot(new_uuid7(), provider_id, instrument_id, timeframe.value, bars, hashlib.sha256(encoded).hexdigest(), datetime.now(timezone.utc).isoformat())
+        closes = [float(Decimal(item["close"])) for item in bars]
+        fast, slow = _ema(closes, 6), _ema(closes, 20)
+        momentum = [0.0 if i < 5 else closes[i] / closes[i - 5] - 1.0 for i in range(len(closes))]
+        mean_reversion = [0.0 if slow[i] == 0 else -(closes[i] / slow[i] - 1.0) for i in range(len(closes))]
+        formulas = [
+            ("EMA_SPREAD(CLOSE, 6, 20)", [(fast[i] - slow[i]) / max(abs(slow[i]), 1e-9) for i in range(len(closes))], "趋势 / 均线"),
+            ("MOMENTUM(CLOSE, 5)", momentum, "动量 / 价格"),
+            ("NEG_DEVIATION(CLOSE, EMA20)", mean_reversion, "均值回归 / 波动"),
+        ]
+        candidates: list[dict[str, Any]] = []
+        for index, (formula, raw, family) in enumerate(formulas, start=1):
+            positions = [math.tanh(value * 12.0) for value in raw]
+            metrics, equity, trades = _metrics(positions, closes)
+            factor_id = f"fac_{hashlib.sha256((snapshot.content_hash + formula).encode()).hexdigest()[:12]}"
+            candidates.append({"factor_id": factor_id, "revision": 1, "formula": formula, "family": family, "state": "VALIDATED", "metrics": metrics, "equity_curve": [round(value, 6) for value in equity], "trades": trades, "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.content_hash, "positions": positions})
+        candidates.sort(key=lambda item: item["metrics"]["sharpe"], reverse=True)
+        run_id = new_uuid7()
+        run = {"run_id": run_id, "state": "COMPLETED", "provider_id": provider_id, "instrument_id": instrument_id, "timeframe": timeframe.value, "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.content_hash, "created_at": snapshot.created_at, "candidates": candidates, "events": [{"sequence": 1, "type": "snapshot_created", "message": f"已冻结 {len(bars)} 根已收盘 K 线"}, {"sequence": 2, "type": "completed", "message": "已完成确定性受约束因子基线搜索"}]}
+        async with self._lock:
+            self._snapshots[snapshot.snapshot_id] = snapshot
+            self._runs[run_id] = run
+            for candidate in candidates:
+                self._factors.setdefault(candidate["factor_id"], candidate)
+        return self._public_run(run)
+
+    async def list_runs(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            return [self._public_run(item) for item in sorted(self._runs.values(), key=lambda item: item["created_at"], reverse=True)]
+
+    async def get_run(self, run_id: str) -> dict[str, Any] | None:
+        async with self._lock:
+            value = self._runs.get(run_id)
+            return self._public_run(value) if value else None
+
+    async def list_factors(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            return [self._public_factor(item) for item in self._factors.values()]
+
+    async def publish_factor(self, factor_id: str) -> dict[str, Any] | None:
+        async with self._lock:
+            factor = self._factors.get(factor_id)
+            if not factor:
+                return None
+            factor["state"] = "PUBLISHED"
+            return self._public_factor(factor)
+
+    async def create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
+        async with self._lock:
+            factor = self._factors.get(factor_id)
+            if not factor or factor["state"] != "PUBLISHED":
+                raise ValueError("策略只能引用已发布因子版本")
+            strategy = {"strategy_id": new_uuid7(), "revision": 1, "name": name.strip() or f"{factor['formula']} 策略", "state": "ACTIVE", "factor_id": factor_id, "snapshot_id": factor["snapshot_id"], "created_at": datetime.now(timezone.utc).isoformat(), "last_signal": self._signal_for_factor(factor)}
+            self._strategies[strategy["strategy_id"]] = strategy
+            return dict(strategy)
+
+    async def list_strategies(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            return [dict(item) for item in self._strategies.values()]
+
+    async def create_backtest(self, mode: str, resource_id: str) -> dict[str, Any]:
+        async with self._lock:
+            factor: dict[str, Any] | None
+            if mode == "strategy":
+                strategy = self._strategies.get(resource_id)
+                factor = self._factors.get(strategy["factor_id"]) if strategy else None
+            else:
+                factor = self._factors.get(resource_id)
+            if not factor:
+                raise ValueError("未找到可回测的因子或策略版本")
+            result = {"run_id": new_uuid7(), "mode": mode, "resource_id": resource_id, "state": "COMPLETED", "factor_id": factor["factor_id"], "snapshot_id": factor["snapshot_id"], "snapshot_hash": factor["snapshot_hash"], "metrics": dict(factor["metrics"]), "equity_curve": list(factor["equity_curve"]), "trades": list(factor["trades"]), "created_at": datetime.now(timezone.utc).isoformat(), "fill_policy": "ohlc-conservative-v1"}
+            self._backtests[result["run_id"]] = result
+            return dict(result)
+
+    async def get_backtest(self, run_id: str) -> dict[str, Any] | None:
+        async with self._lock:
+            value = self._backtests.get(run_id)
+            return dict(value) if value else None
+
+    async def overview(self) -> dict[str, Any]:
+        async with self._lock:
+            return {"factor_runs": len(self._runs), "factors": len(self._factors), "published_factors": sum(1 for item in self._factors.values() if item["state"] == "PUBLISHED"), "strategies": len(self._strategies), "backtests": len(self._backtests), "updated_at": datetime.now(timezone.utc).isoformat()}
+
+    @staticmethod
+    def capabilities() -> dict[str, Any]:
+        return {"search_engine": "deterministic_formula_baseline_v1", "features": ["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"], "operators": ["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"], "requires_closed_bars": True, "max_bar_limit": 500}
+
+    @staticmethod
+    def _signal_for_factor(factor: dict[str, Any]) -> dict[str, Any]:
+        exposure = float(factor["positions"][-1])
+        return {"direction": "LONG" if exposure > 0.05 else "SHORT" if exposure < -0.05 else "FLAT", "target_exposure": round(exposure, 4), "factor_id": factor["factor_id"], "revision": factor["revision"], "snapshot_id": factor["snapshot_id"]}
+
+    @staticmethod
+    def _public_factor(value: dict[str, Any]) -> dict[str, Any]:
+        return {key: value[key] for key in ("factor_id", "revision", "formula", "family", "state", "metrics", "equity_curve", "trades", "snapshot_id", "snapshot_hash")}
+
+    def _public_run(self, value: dict[str, Any] | None) -> dict[str, Any]:
+        if value is None:
+            return {}
+        return {**{key: value[key] for key in ("run_id", "state", "provider_id", "instrument_id", "timeframe", "snapshot_id", "snapshot_hash", "created_at", "events")}, "candidates": [self._public_factor(item) for item in value["candidates"]]}
