@@ -99,7 +99,9 @@ export function listTradingOrders(brokerId = 'paper_simulator'): Promise<{ order
 export function submitTradingOrder(order: SubmitTradingOrder): Promise<{ order: TradingOrder }> {
   return request('/v1/trading/orders', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // The server persists this key with the order intent.  Retrying a timed-out
+    // request is therefore safe and cannot create a second Paper order.
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
     body: JSON.stringify(order),
   });
 }

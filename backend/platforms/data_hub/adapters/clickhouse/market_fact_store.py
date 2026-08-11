@@ -100,10 +100,13 @@ class ClickHouseMarketFactStore:
         ]
         parameters: dict[str, Any] = {"instrument_id": instrument_id, "timeframe": timeframe, "limit": limit}
         if start_at is not None:
-            filters.append("open_time >= {start_at:DateTime64(3, 'UTC')}")
+            # clickhouse-connect accepts the value as UTC.  Keeping the
+            # parameter type timezone-free avoids an invalid named-parameter
+            # declaration on ClickHouse 24.x.
+            filters.append("open_time >= {start_at:DateTime64(3)}")
             parameters["start_at"] = start_at
         if end_at is not None:
-            filters.append("open_time <= {end_at:DateTime64(3, 'UTC')}")
+            filters.append("open_time <= {end_at:DateTime64(3)}")
             parameters["end_at"] = end_at
         where = " and ".join(filters)
         query = f"""
