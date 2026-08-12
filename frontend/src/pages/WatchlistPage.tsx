@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CirclePlus,
   Clock3,
+  Database,
   FolderPlus,
   Pencil,
   RefreshCw,
@@ -18,12 +19,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   type AssetClass,
+  type CatalogInstrument,
   type CanonicalTimeframe,
   type MarketBarsResult,
   type MarketProvider,
   type WatchlistGroup,
   type WatchlistItem,
   type WatchlistMarketScope,
+  addWatchlistItem,
   createWatchlistGroup,
   deleteWatchlistGroup,
   getMarketBars,
@@ -36,6 +39,7 @@ import {
   setWatchlistItemGroup,
 } from '../services/marketApi';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
+import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentAutocomplete';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import {
   getRealtimePollingState,
@@ -162,6 +166,8 @@ export default function WatchlistPage() {
   const [liveRefreshActive, setLiveRefreshActive] = useState(false);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const [providers, setProviders] = useState<MarketProvider[]>([]);
+  const [catalogProviderId, setCatalogProviderId] = useState('');
+  const [catalogQuery, setCatalogQuery] = useState('');
   const [minuteChart, setMinuteChart] = useState<DetailChartState>({ result: null, loading: false, error: null });
   const [dailyChart, setDailyChart] = useState<DetailChartState>({ result: null, loading: false, error: null });
   const navigate = useNavigate();
@@ -204,7 +210,14 @@ export default function WatchlistPage() {
   useEffect(() => {
     let active = true;
     void listMarketProviders().then((response) => {
-      if (active) setProviders(response.providers.filter((provider) => provider.status === 'ENABLED'));
+      if (!active) return;
+      const enabled = response.providers.filter((provider) => provider.status === 'ENABLED');
+      setProviders(enabled);
+      setCatalogProviderId((current) => (
+        current && enabled.some((provider) => provider.provider_id === current)
+          ? current
+          : enabled.find((provider) => provider.supports_instrument_search)?.provider_id ?? ''
+      ));
     }).catch(() => {
       if (active) setProviders([]);
     });
@@ -395,6 +408,19 @@ export default function WatchlistPage() {
     }
   };
 
+  const addSelectedCatalogInstrument = async (instrument: CatalogInstrument) => {
+    const provider = providers.find((item) => item.provider_id === catalogProviderId);
+    if (!provider) return;
+    setError(null);
+    try {
+      const response = await addWatchlistItem(instrument.instrument_id, provider.provider_id);
+      applyItems(response.items);
+      setCatalogQuery('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '添加自选失败。');
+    }
+  };
+
   const createGroup = async () => {
     if (!groupDraft.trim() || category === 'ALL') return;
     setSavingGroup(true);
@@ -503,6 +529,16 @@ export default function WatchlistPage() {
     </section>
 
     <div className="watchlist-toolbar">
+      <label className="watchlist-catalog-source"><Database size={14} /><select value={catalogProviderId} onChange={(event) => setCatalogProviderId(event.target.value)} aria-label="选择自选标的的数据源">{providers.filter((provider) => provider.supports_instrument_search).map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{provider.provider_id}</option>)}</select></label>
+      <MarketInstrumentAutocomplete
+        provider={providers.find((provider) => provider.provider_id === catalogProviderId) ?? null}
+        value={catalogQuery}
+        onChange={setCatalogQuery}
+        onSelect={(instrument) => void addSelectedCatalogInstrument(instrument)}
+        placeholder="搜索并添加标的"
+        ariaLabel="搜索并添加自选标的"
+        className="watchlist-catalog-search"
+      />
       <span className="watchlist-toolbar__context">{category === 'ALL' ? '跨市场总览' : `${categoryLabel} / ${activeGroupLabel}`}</span>
       <label className="watchlist-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索代码、名称或 instrument_id" aria-label="搜索自选资产" /></label>
     </div>

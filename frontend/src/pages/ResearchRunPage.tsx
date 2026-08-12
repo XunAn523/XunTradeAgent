@@ -260,21 +260,12 @@ export default function ResearchRunPage() {
     let active = true;
     const timer = window.setTimeout(() => {
       setLoadingInstrumentSuggestions(true);
-      void searchMarketInstruments(instrumentSearchProvider.provider_id, keyword, 'EQUITY')
-        .then((response) => {
-          if (active) setInstrumentSuggestions(response.instruments);
-        })
-        .catch(() => {
-          if (active) setInstrumentSuggestions([]);
-        })
-        .finally(() => {
-          if (active) setLoadingInstrumentSuggestions(false);
-        });
+      void searchMarketInstruments(instrumentSearchProvider.provider_id, keyword, undefined)
+        .then((response) => { if (active) setInstrumentSuggestions(response.instruments); })
+        .catch(() => { if (active) setInstrumentSuggestions([]); })
+        .finally(() => { if (active) setLoadingInstrumentSuggestions(false); });
     }, 220);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
+    return () => { active = false; window.clearTimeout(timer); };
   }, [instrumentQuery, instrumentSearchProvider]);
 
   useEffect(() => {
@@ -333,8 +324,8 @@ export default function ResearchRunPage() {
 
   const selectInstrument = (instrument: CatalogInstrument) => {
     setInstrumentId(instrument.instrument_id);
-    setInstrumentQuery(`${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)} · ${instrument.display_name}`);
     setInstrumentSuggestionsOpen(false);
+    setInstrumentQuery(`${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)} · ${instrument.display_name}`);
     resetInputState();
   };
 

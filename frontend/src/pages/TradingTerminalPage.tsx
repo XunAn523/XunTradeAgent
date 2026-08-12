@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Database, LoaderCircle, Minus, Plus, RefreshCw, Search, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Database, LoaderCircle, Minus, Plus, RefreshCw, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import {
   type CanonicalMarketBar,
   type CanonicalTimeframe,
@@ -12,7 +12,6 @@ import {
   isMarketCollectionPending,
   listMarketProviders,
   listWatchlistItems,
-  searchMarketInstruments,
 } from '../services/marketApi';
 import {
   type BrokerCapability,
@@ -24,6 +23,7 @@ import {
 } from '../services/tradingApi';
 import { getRealtimePollingState, IDLE_MARKET_POLL_INTERVAL_MS, LIVE_MARKET_POLL_INTERVAL_MS } from '../features/market-canvas/tradingSession';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
+import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentAutocomplete';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import './pages.css';
 
@@ -490,29 +490,6 @@ export default function TradingTerminalPage() {
     };
   }, [marketWatchSessionOpen, refreshWatchlist]);
 
-  const searchInstrument = async () => {
-    if (!source || !query.trim()) return;
-    const requestId = ++instrumentSearchRequestId.current;
-    setNotice(`正在从 ${providerLabel(source)} 搜索“${query.trim()}”…`);
-    try {
-      const result = await searchMarketInstruments(source.provider_id, query.trim());
-      if (requestId !== instrumentSearchRequestId.current) return;
-      const instrument = result.instruments[0];
-      if (!instrument) {
-        setNotice(`当前数据源中未找到“${query.trim()}”。`);
-        return;
-      }
-      activateInstrument({ provider: source, instrument });
-      setStopLoss('');
-      setTakeProfit('');
-      setLimitPrice('');
-      setNotice(`已切换至 ${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}；正在读取真实行情。`);
-    } catch (error) {
-      if (requestId !== instrumentSearchRequestId.current) return;
-      setNotice(errorMessage(error));
-    }
-  };
-
   const selectMarketWatch = (target: TerminalInstrument) => {
     instrumentSearchRequestId.current += 1;
     setSourceId(target.provider.provider_id);
@@ -592,8 +569,25 @@ export default function TradingTerminalPage() {
     </header>
     <div className="terminal-toolbar">
       <div className="terminal-toolbar__group terminal-toolbar__group--search">
+        <MarketInstrumentAutocomplete
+          provider={source}
+          value={query}
+          onChange={setQuery}
+          onSelect={(instrument) => {
+            if (!source) return;
+            instrumentSearchRequestId.current += 1;
+            activateInstrument({ provider: source, instrument });
+            setStopLoss('');
+            setTakeProfit('');
+            setLimitPrice('');
+            setNotice(`已切换至 ${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}；正在读取真实行情。`);
+          }}
+          placeholder="输入代码、名称或规范标的 ID"
+          ariaLabel="搜索交易标的"
+          disabled={loading}
+          className="terminal-instrument-picker"
+        />
         <label className="terminal-source-control"><Database size={14} /><select value={sourceId} disabled={loading} onChange={(event) => changeSource(event.target.value)} aria-label="选择市场数据源">{providers.map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{providerLabel(provider)}</option>)}</select></label>
-        <form className="terminal-instrument-search" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="输入代码或名称" aria-label="搜索交易标的" /><button type="submit" className="terminal-tool" disabled={!source || loading}><Search size={13} /> 查询</button></form>
       </div>
       <div className="terminal-toolbar__group"><span className="terminal-toolbar__hint">图表内可滚轮缩放、左键平移及绘制标注</span><button type="button" className="terminal-icon-button" onClick={() => selected && void loadBars(selected, timeframe, true)} disabled={!selected || loadingBars} aria-label="刷新当前行情"><RefreshCw size={15} className={loadingBars ? 'is-spinning' : ''} /></button></div>
     </div>
