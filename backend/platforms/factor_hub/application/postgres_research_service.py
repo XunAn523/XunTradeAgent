@@ -24,6 +24,7 @@ from platforms.factor_hub.application.mvp_research_service import (
     MvpResearchService,
     ResearchDataPendingError,
     ResearchEngineUnavailableError,
+    replay_ohlc_backtest,
 )
 from platforms.shared.adapters.postgres.artifact_repository import PostgresArtifactRepository
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
@@ -242,7 +243,9 @@ class PostgresResearchService:
             if (value := await self._read_json_artifact("strategy", str(row["strategy_id"]), "result")) is not None
         ]
 
-    async def create_backtest(self, mode: str, resource_id: str) -> dict[str, Any]:
+    async def create_backtest(
+        self, mode: str, resource_id: str, initial_cash: float, initial_position: float
+    ) -> dict[str, Any]:
         if mode == "strategy":
             strategy = await self._read_json_artifact("strategy", resource_id, "result")
             factor_id = strategy["factor_id"] if strategy else None
@@ -251,6 +254,7 @@ class PostgresResearchService:
         factor = await self._read_json_artifact("factor", factor_id, "result") if factor_id else None
         if factor is None:
             raise ValueError("未找到可回测的因子或策略版本")
+        replay = await self._replay_backtest(factor, initial_cash, initial_position)
         backtest_run_id = new_uuid7()
         result = {
             "run_id": backtest_run_id,
@@ -260,11 +264,18 @@ class PostgresResearchService:
             "factor_id": factor_id,
             "snapshot_id": factor["snapshot_id"],
             "snapshot_hash": factor["snapshot_hash"],
-            "metrics": dict(factor["metrics"]),
-            "equity_curve": list(factor["equity_curve"]),
-            "trades": list(factor["trades"]),
+            "initial_cash": initial_cash,
+            "initial_position": initial_position,
+            **replay,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "fill_policy": "ohlc-conservative-v1",
+            "fill_policy": "next_open_target_exposure_v1",
+            "execution_assumptions": {
+                "signal_timing": "factor value from bar t executes at open of bar t+1",
+                "fees": "none",
+                "slippage": "none",
+                "lot_policy": "fractional quantity for MVP",
+                "short_policy": "synthetic unmargined short exposure for MVP",
+            },
         }
         pool = await self._get_pool()
         report = await self._store_json_artifact("backtest_run", backtest_run_id, "result", result)
@@ -278,7 +289,7 @@ class PostgresResearchService:
                         dataset_snapshot_id, backtest_profile_id, backtest_profile_revision, engine_id, state,
                         summary_metrics, started_at, finished_at
                     ) values ($1::uuid, $2::uuid, $3, $4, $5::uuid, 1, $6::uuid, $7::uuid, 1,
-                              'deterministic_ohlc_v1', 'SUCCEEDED', $8::jsonb, now(), now())
+                              'deterministic_ohlc_v2', 'SUCCEEDED', $8::jsonb, now(), now())
                     """,
                     backtest_run_id,
                     LOCAL_TENANT_ID,
@@ -523,7 +534,7 @@ class PostgresResearchService:
         )
 
     async def _ensure_backtest_profile(self, connection: Any) -> str:
-        profile_id = "00000000-0000-0000-0000-000000000021"
+        profile_id = "00000000-0000-0000-0000-000000000022"
         await connection.execute(
             """
             insert into backtest.backtest_profiles (
@@ -533,8 +544,8 @@ class PostgresResearchService:
             on conflict do nothing
             """,
             profile_id, LOCAL_TENANT_ID,
-            json.dumps({"id": "ohlc-conservative-v1", "stop_loss_precedes_take_profit": True}),
-            hashlib.sha256(b"ohlc-conservative-v1").hexdigest(),
+            json.dumps({"id": "next_open_target_exposure_v1", "signal_timing": "next_open"}),
+            hashlib.sha256(b"next_open_target_exposure_v1").hexdigest(),
         )
         return profile_id
 
@@ -613,6 +624,24 @@ class PostgresResearchService:
         if not rows:
             raise ValueError("dataset snapshot contains no bars")
         return rows
+
+    async def _replay_backtest(
+        self, factor: dict[str, Any], initial_cash: float, initial_position: float
+    ) -> dict[str, Any]:
+        pool = await self._get_pool()
+        artifact_id = await pool.fetchval(
+            "select parquet_artifact_id from market.dataset_snapshots where snapshot_id = $1::uuid and state = 'READY'",
+            factor["snapshot_id"],
+        )
+        if artifact_id is None:
+            raise ValueError("backtest requires a READY dataset snapshot")
+        bars = await self._read_parquet_rows(str(artifact_id))
+        return replay_ohlc_backtest(
+            bars=bars,
+            positions=list(factor["positions"]),
+            initial_cash=initial_cash,
+            initial_position=initial_position,
+        )
 
     async def _existing_factor_run(self, idempotency_key: str) -> dict[str, Any] | None:
         pool = await self._get_pool()

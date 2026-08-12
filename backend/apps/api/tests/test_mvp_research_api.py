@@ -3,6 +3,32 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from apps.api.src.main import create_app
+from platforms.factor_hub.application.mvp_research_service import replay_ohlc_backtest
+
+
+def test_backtest_replay_generates_auditable_buy_and_sell_fills() -> None:
+    bars = tuple(
+        {
+            "open_time": f"2026-01-0{index + 1}T00:00:00+00:00",
+            "open": str(open_price),
+            "close": str(close_price),
+        }
+        for index, (open_price, close_price) in enumerate(((10, 10), (10, 11), (11, 12), (13, 13)))
+    )
+
+    result = replay_ohlc_backtest(
+        bars=bars,
+        positions=[0.0, 1.0, 0.0, 0.0],
+        initial_cash=1_000.0,
+        initial_position=0.0,
+    )
+
+    assert result["metrics"]["initial_equity"] == 1_000.0
+    assert result["metrics"]["trade_count"] == 2
+    assert [trade["side"] for trade in result["trades"]] == ["BUY", "SELL"]
+    assert result["trades"][0]["price"] == 11.0
+    assert result["trades"][1]["price"] == 13.0
+    assert result["metrics"]["final_equity"] > 1_000.0
 
 
 def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch) -> None:

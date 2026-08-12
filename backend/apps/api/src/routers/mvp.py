@@ -31,6 +31,8 @@ class StrategyRequest(BaseModel):
 class BacktestRequest(BaseModel):
     mode: str = Field(pattern="^(factor|strategy)$")
     resource_id: str = Field(min_length=1, max_length=80)
+    initial_cash: float = Field(ge=0, allow_inf_nan=False)
+    initial_position: float = Field(allow_inf_nan=False)
 
 
 @router.get("/factor-capabilities")
@@ -108,7 +110,14 @@ async def create_strategy(payload: StrategyRequest, services: MvpServices = Depe
 @router.post("/backtest-runs", status_code=201)
 async def create_backtest(payload: BacktestRequest, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
     try:
-        return {"run": await services.research.create_backtest(payload.mode, payload.resource_id)}
+        return {
+            "run": await services.research.create_backtest(
+                payload.mode,
+                payload.resource_id,
+                payload.initial_cash,
+                payload.initial_position,
+            )
+        }
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
