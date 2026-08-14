@@ -554,3 +554,720 @@ body {
     padding-inline: 12px;
   }
 }
+
+/* Terminal convergence --------------------------------------------------
+   The terminal is deliberately a dense, flat workspace.  These feature-level
+   rules apply that same information hierarchy to every other route without
+   changing its data flow or component structure. */
+.app-main {
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-page,
+.paper-page,
+.factor-console-page,
+.backtest-console-page,
+.strategy-authoring-page {
+  max-width: none;
+  min-height: calc(100vh - 34px);
+  margin: 0;
+  padding: 0 14px 14px;
+}
+
+.workspace-page > .page-header,
+.paper-page > .page-header,
+.factor-console-page > .page-header,
+.backtest-console-page > .page-header,
+.strategy-authoring-page > .page-header {
+  min-height: 62px;
+  margin: 0 -14px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.workspace-page > .page-header h2,
+.paper-page > .page-header h2,
+.factor-console-page > .page-header h2,
+.backtest-console-page > .page-header h2,
+.strategy-authoring-page > .page-header h2 {
+  margin-block: 2px;
+  font-size: clamp(18px, 1.5vw, 23px);
+  letter-spacing: -.025em;
+}
+
+.workspace-page > .page-header p,
+.paper-page > .page-header p,
+.factor-console-page > .page-header p,
+.backtest-console-page > .page-header p,
+.strategy-authoring-page > .page-header p {
+  max-width: 820px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+/* Overview: metric cells and action destinations share terminal seams. */
+.workspace-page .strategy-summary {
+  gap: 1px;
+  margin: 0 0 12px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 0;
+  background: var(--color-border-muted);
+}
+
+.workspace-page .strategy-summary > div {
+  min-height: 76px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: #0d0f12;
+}
+
+.workspace-page .strategy-summary span,
+.workspace-page .strategy-summary small {
+  font-size: 9px;
+  letter-spacing: .06em;
+}
+
+.workspace-page .strategy-summary strong {
+  margin-block: 5px 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 22px;
+}
+
+.workspace-page .workspace-grid {
+  gap: 1px;
+  margin: 0;
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-border-muted);
+}
+
+.workspace-page .workspace-card {
+  min-height: 150px;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #0d0f12;
+}
+
+.workspace-page .workspace-card svg {
+  width: 18px;
+  height: 18px;
+  padding: 7px;
+  border: 1px solid rgba(155, 184, 239, .28);
+  border-radius: 0;
+  background: #101c2e;
+  color: var(--color-accent-light);
+}
+
+.workspace-page .workspace-card strong {
+  margin-top: 14px;
+  font-size: 13px;
+}
+
+.workspace-page .workspace-card p {
+  max-width: 34em;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.workspace-page .factor-mining-notice,
+.paper-page .factor-mining-notice {
+  margin: 12px 0 0;
+  border-radius: 0;
+}
+
+/* Market: controls form a compact terminal toolbar; chart and jump list use
+   a one-pixel seam rather than floating cards. */
+.market-page {
+  min-height: calc(100vh - 34px);
+  background: #08090b;
+}
+
+.market-header {
+  min-height: 62px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.market-header h1 {
+  margin-block: 2px;
+  font-size: clamp(18px, 1.5vw, 23px);
+}
+
+.market-header > p {
+  font-size: 10px;
+}
+
+.market-header__stats {
+  gap: 0;
+  border-left: 1px solid var(--color-border-muted);
+}
+
+.market-header__stats div {
+  min-width: 86px;
+  padding: 0 12px;
+  border-right: 1px solid var(--color-border-muted);
+}
+
+.market-query-panel {
+  gap: 1px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0a0c0f;
+}
+
+.market-scope-switch,
+.market-source-picker,
+.market-search-bar,
+.market-search-field,
+.market-search-suggestions,
+.market-search-suggestions button {
+  border-radius: 0 !important;
+}
+
+.market-scope-switch {
+  padding: 2px;
+  background: #07090c;
+}
+
+.market-scope-switch button {
+  min-height: 29px;
+  padding-inline: 10px;
+}
+
+.market-source-picker,
+.market-search-bar {
+  min-height: 33px;
+  background: #0d0f12;
+}
+
+.market-workspace {
+  gap: 1px;
+  min-height: calc(100vh - 151px);
+  background: var(--color-border-muted);
+}
+
+.market-workspace__main,
+.market-quick-jump {
+  background: #090b0e;
+}
+
+.market-instrument-strip {
+  min-height: 48px;
+  padding: 7px 14px;
+  background: #0d0f12;
+}
+
+.market-toolbar {
+  min-height: 42px;
+  padding: 6px 14px;
+  background: #090b0e;
+}
+
+.market-timeframe-control {
+  border-radius: 0;
+  background: #07090c;
+}
+
+.market-timeframe-control button {
+  border-radius: 0;
+}
+
+.market-chart-card {
+  padding: 12px 14px 0;
+  background: #090b0e;
+}
+
+.market-chart-meta {
+  min-height: 31px;
+  padding-inline: 0;
+  border-top-color: var(--color-border-muted);
+}
+
+.market-quick-jump {
+  border-left: 0;
+}
+
+.market-quick-jump > header {
+  min-height: 42px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.market-quick-jump__item {
+  min-height: 52px;
+  border-radius: 0;
+  border-bottom-color: rgba(222, 231, 245, .08);
+}
+
+/* Watchlist: turn its cards into a dense market watch with a persistent
+   hierarchy strip, table, and instrument inspector. */
+.watchlist-page {
+  min-height: calc(100vh - 34px);
+  padding: 0 14px 14px;
+  background: #08090b;
+}
+
+.watchlist-header {
+  min-height: 62px;
+  margin: 0 -14px 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.watchlist-header h2 {
+  font-size: clamp(18px, 1.5vw, 23px);
+}
+
+.watchlist-header__actions {
+  gap: 5px;
+}
+
+.watchlist-summary,
+.watchlist-groups,
+.watchlist-table-card,
+.watchlist-detail {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.watchlist-summary {
+  gap: 1px;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-border-muted);
+}
+
+.watchlist-summary > div {
+  min-height: 62px;
+  padding: 9px 13px;
+  border: 0;
+  background: #0d0f12;
+}
+
+.watchlist-groups {
+  padding: 8px 10px;
+  border-color: var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.watchlist-market-level,
+.watchlist-group-level {
+  border-radius: 0;
+  background: #090b0e;
+}
+
+.watchlist-group-card,
+.watchlist-group-card > button,
+.watchlist-filters button,
+.watchlist-search,
+.watchlist-catalog-source,
+.watchlist-detail__note,
+.watchlist-detail__asset-mark {
+  border-radius: 0 !important;
+}
+
+.watchlist-layout {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.watchlist-table-card,
+.watchlist-detail {
+  border: 0;
+  background: #0d0f12;
+}
+
+.watchlist-table-card__header,
+.watchlist-detail__title {
+  background: #0a0c0f;
+}
+
+.watchlist-table th,
+.watchlist-table td {
+  padding-block: 9px;
+}
+
+.watchlist-detail {
+  padding: 12px;
+}
+
+.watchlist-detail__chart-stack {
+  gap: 1px;
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-border-muted);
+}
+
+.watchlist-detail-chart {
+  border: 0;
+  border-radius: 0;
+  background: #090b0e;
+}
+
+/* Agent workbench: keep the high-density event console and decision area
+   inside a continuous terminal frame. */
+.research-page {
+  min-height: calc(100vh - 34px);
+  background: #08090b;
+}
+
+.research-runbar--workbench {
+  min-height: 68px;
+  padding: 8px 14px;
+  border-bottom-color: var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.research-runbar__title h2 {
+  margin-block: 2px;
+  font-size: clamp(17px, 1.4vw, 21px);
+}
+
+.research-layout--workbench {
+  gap: 1px;
+  height: calc(100vh - 102px);
+  min-height: 600px;
+  background: var(--color-border-muted);
+}
+
+.research-analysis-pane,
+.decision-pane--workbench {
+  background: #090b0e;
+}
+
+.research-analysis-pane__header,
+.research-composer,
+.decision-pane--workbench > header {
+  border-color: var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.research-stage-tab.is-active {
+  background: #14223a;
+  border-color: rgba(155, 184, 239, .45);
+}
+
+.research-stream,
+.research-secondary-grid {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.research-stage-card,
+.research-kline-card,
+.research-live-turn-card,
+.research-reasoning-card,
+.research-activity-card {
+  border: 0 !important;
+  background: #0d0f12 !important;
+}
+
+.research-live-turn-card__header,
+.research-kline-card > header,
+.research-reasoning-card > header {
+  min-height: 38px;
+  padding-inline: 12px;
+  background: #0a0c0f;
+}
+
+/* Strategy, factor and backtest consoles inherit the terminal full-width
+   header while retaining their existing component-specific functionality. */
+.strategy-authoring-create,
+.strategy-authoring-layout,
+.factor-console__launch,
+.factor-console__workbench,
+.factor-console__coefficient-grid,
+.factor-console__candidates,
+.backtest-console__launch,
+.backtest-console__report,
+.backtest-console__trades {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.strategy-authoring-layout,
+.factor-console__workbench,
+.backtest-console__report {
+  gap: 1px;
+  background: var(--color-border-muted);
+}
+
+.strategy-registry,
+.strategy-authoring-main,
+.strategy-authoring-route,
+.factor-console__panel,
+.backtest-console__equity-panel,
+.backtest-console__metrics,
+.backtest-console__trades {
+  border-radius: 0 !important;
+  box-shadow: none;
+}
+
+.strategy-authoring-editor,
+.strategy-authoring-editor > header,
+.strategy-authoring-editor__python,
+.strategy-authoring-route,
+.strategy-authoring-main__header {
+  border-radius: 0 !important;
+}
+
+.factor-console__launch,
+.backtest-console__launch {
+  margin-bottom: 10px;
+}
+
+.factor-console__coefficient-grid,
+.factor-console__candidates,
+.backtest-console__audit,
+.backtest-console__trades {
+  margin-top: 10px;
+}
+
+.factor-console__chart,
+.backtest-console__chart {
+  background-color: #080a0d;
+}
+
+/* Paper orders become a ledger: no floating card rhythm, only clear rows and
+   protection-price cells. */
+.paper-banner {
+  min-height: 40px;
+  margin: 0 0 10px;
+  border-radius: 0;
+  background: rgba(234, 179, 8, .06);
+}
+
+.order-reader {
+  gap: 1px;
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-border-muted);
+}
+
+.order-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #0d0f12;
+}
+
+.order-card__header {
+  min-height: 60px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0a0c0f;
+}
+
+.order-card__header h3 {
+  margin-top: 4px;
+  font-size: 15px;
+}
+
+.order-card .price-grid {
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-muted);
+  border-radius: 0;
+}
+
+.order-card .price-grid div {
+  padding: 10px 14px;
+}
+
+.order-card .price-grid strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+}
+
+.order-card > p {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(222, 231, 245, .08);
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.order-card > p:last-child {
+  border-bottom: 0;
+}
+
+@media (max-width: 1180px) {
+  .market-header__stats {
+    display: none;
+  }
+
+  .market-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .market-quick-jump {
+    display: grid;
+    grid-template-columns: 145px minmax(0, 1fr);
+    border-top: 0;
+  }
+
+  .market-quick-jump > header {
+    border-right: 1px solid var(--color-border-muted);
+    border-bottom: 0;
+    grid-row: 1 / span 2;
+  }
+
+  .market-quick-jump > p {
+    display: none;
+  }
+
+  .market-quick-jump__list {
+    grid-column: 2;
+    display: flex;
+    overflow-x: auto;
+  }
+
+  .market-quick-jump__item {
+    min-width: 166px;
+    border-right: 1px solid rgba(222, 231, 245, .08);
+    border-bottom: 0;
+  }
+
+  .research-layout--workbench {
+    height: auto;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .workspace-page,
+  .paper-page,
+  .factor-console-page,
+  .backtest-console-page,
+  .strategy-authoring-page,
+  .watchlist-page {
+    padding: 0 10px 10px;
+  }
+
+  .workspace-page > .page-header,
+  .paper-page > .page-header,
+  .factor-console-page > .page-header,
+  .backtest-console-page > .page-header,
+  .strategy-authoring-page > .page-header,
+  .watchlist-header {
+    min-height: 56px;
+    margin-inline: -10px;
+    padding-inline: 10px;
+  }
+
+  .workspace-page > .page-header p,
+  .paper-page > .page-header p,
+  .factor-console-page > .page-header p,
+  .backtest-console-page > .page-header p,
+  .strategy-authoring-page > .page-header p,
+  .watchlist-header p {
+    display: none;
+  }
+
+  .workspace-page .strategy-summary,
+  .workspace-page .workspace-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-page .strategy-summary > div {
+    min-height: 60px;
+  }
+
+  .market-header {
+    min-height: 54px;
+    padding-inline: 10px;
+  }
+
+  .market-query-panel {
+    padding: 7px 10px;
+  }
+
+  .market-workspace {
+    min-height: calc(100vh - 150px);
+  }
+
+  .market-instrument-strip,
+  .market-toolbar,
+  .market-chart-card {
+    padding-inline: 10px;
+  }
+
+  .market-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .market-timeframe-control {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .market-quick-jump {
+    display: block;
+  }
+
+  .market-quick-jump > header {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-muted);
+    grid-row: auto;
+  }
+
+  .market-quick-jump__list {
+    display: block;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+
+  .market-quick-jump__item {
+    min-width: 0;
+    border-right: 0;
+    border-bottom: 1px solid rgba(222, 231, 245, .08);
+  }
+
+  .watchlist-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .watchlist-summary > div {
+    border-bottom: 1px solid var(--color-border-muted);
+  }
+
+  .watchlist-summary > div:last-child {
+    border-bottom: 0;
+  }
+
+  .watchlist-layout,
+  .strategy-authoring-layout,
+  .factor-console__workbench,
+  .backtest-console__report {
+    gap: 1px;
+  }
+
+  .research-runbar--workbench {
+    padding: 8px 10px;
+  }
+
+  .research-layout--workbench {
+    min-height: 0;
+  }
+
+  .order-card__header {
+    align-items: flex-start;
+  }
+
+  .order-card .price-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .order-card .price-grid div:nth-child(2) {
+    border-right: 0;
+  }
+
+  .order-card .price-grid div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--color-border-muted);
+  }
+}
