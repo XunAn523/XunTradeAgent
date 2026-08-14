@@ -1,4 +1,4 @@
-"""APIs for user-authored XSDL strategies and their auditable route bindings."""
+"""APIs for user-authored Python strategies and their auditable route bindings."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from apps.strategy_service.bootstrap import StrategyAuthoringServices
 from apps.trading_service.bootstrap import TradingServices
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.shared.kernel.errors import DataHubError
-from platforms.strategy_hub.domain.xsdl import validate_xsdl
+from platforms.strategy_hub.domain.python_dsl import validate_python_strategy
 
 
 router = APIRouter(prefix="/v1/user-strategies", tags=["user-strategies"])
@@ -102,8 +102,8 @@ async def validate_user_strategy(
             "valid": draft["validation_state"] == "VALIDATED",
             "errors": draft["validation_errors"],
             "validation_hash": draft["validation_hash"],
-            "compiler_id": "xsdl_compiler",
-            "compiler_version": "xsdl.v1",
+            "compiler_id": "python_strategy_compiler",
+            "compiler_version": "python_strategy.v1",
         },
     }
 
@@ -172,4 +172,4 @@ async def bind_user_strategy_route(
 @router.post("/validate-source")
 async def validate_user_strategy_source(request: SaveUserStrategyDraftRequest) -> dict[str, object]:
     """Editor-only lint endpoint; it never creates or modifies a strategy."""
-    return {"validation": validate_xsdl(request.source_text).to_dict()}
+    return {"validation": validate_python_strategy(request.source_text).to_dict()}

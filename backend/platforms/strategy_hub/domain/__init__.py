@@ -1,1 +1,1 @@
-"""Pure XSDL validation and canonical strategy contracts."""
+"""Pure Python-strategy validation and canonical strategy contracts."""

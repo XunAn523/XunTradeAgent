@@ -1,4 +1,4 @@
-"""Persistent and in-memory services for user-authored XSDL strategy programs."""
+"""Persistent and in-memory services for user-authored Python strategy programs."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
-from platforms.strategy_hub.domain.xsdl import validate_xsdl
+from platforms.strategy_hub.domain.python_dsl import validate_python_strategy
 
 
 _LOCAL_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000002"
@@ -92,7 +92,7 @@ class MemoryUserStrategyAuthoringService:
         async with self._guard:
             strategy = self._require(strategy_id)
             draft = strategy["draft"]
-            result = validate_xsdl(draft["source_text"])
+            result = validate_python_strategy(draft["source_text"])
             draft.update({
                 "canonical_definition": result.canonical_definition,
                 "validation_state": "VALIDATED" if result.valid else "INVALID",
@@ -107,6 +107,8 @@ class MemoryUserStrategyAuthoringService:
         async with self._guard:
             strategy = self._require(strategy_id)
             draft = strategy["draft"]
+            if draft["source_format"] != "PYTHON":
+                raise ValueError("rewrite the legacy draft as Python before publication")
             if draft["validation_state"] != "VALIDATED" or not draft["canonical_definition"] or not draft["validation_hash"]:
                 raise ValueError("draft must pass validation before publication")
             revision = len(strategy["revisions"]) + 1
@@ -116,11 +118,11 @@ class MemoryUserStrategyAuthoringService:
             record = {
                 "strategy_id": strategy_id,
                 "revision": revision,
-                "source_format": "JSON",
+                "source_format": "PYTHON",
                 "source_text": draft["source_text"],
                 "canonical_definition": draft["canonical_definition"],
-                "compiler_id": "xsdl_compiler",
-                "compiler_version": "xsdl.v1",
+                "compiler_id": "python_strategy_compiler",
+                "compiler_version": "python_strategy.v1",
                 "validation_hash": draft["validation_hash"],
                 "revision_hash": revision_hash,
                 "state": "PUBLISHED",
@@ -165,7 +167,7 @@ class MemoryUserStrategyAuthoringService:
     def _empty_draft(strategy_id: str) -> dict[str, Any]:
         now = _now()
         return {
-            "strategy_id": strategy_id, "source_format": "JSON", "source_text": "",
+            "strategy_id": strategy_id, "source_format": "PYTHON", "source_text": "",
             "canonical_definition": None, "validation_state": "DRAFT", "validation_errors": [],
             "validation_hash": None, "created_at": now, "updated_at": now,
         }
@@ -194,7 +196,7 @@ class MemoryUserStrategyAuthoringService:
 
 
 class PostgresUserStrategyAuthoringService:
-    """PostgreSQL authority for XSDL drafts and immutable published revisions."""
+    """PostgreSQL authority for Python drafts and immutable published revisions."""
 
     def __init__(self, database_url: str) -> None:
         self._database_url = database_url
@@ -225,7 +227,7 @@ class PostgresUserStrategyAuthoringService:
                 await connection.execute(
                     """
                     insert into strategy.user_strategy_drafts (strategy_id, source_format, source_text, validation_state)
-                    values ($1::uuid, 'JSON', '', 'DRAFT')
+                    values ($1::uuid, 'PYTHON', '', 'DRAFT')
                     """,
                     strategy_id,
                 )
@@ -317,7 +319,7 @@ class PostgresUserStrategyAuthoringService:
         await pool.execute(
             """
             update strategy.user_strategy_drafts
-               set source_text = $1, canonical_definition = null, validation_state = 'DRAFT',
+               set source_format = 'PYTHON', source_text = $1, canonical_definition = null, validation_state = 'DRAFT',
                    validation_errors = '[]'::jsonb, validation_hash = null, updated_at = now()
              where strategy_id = $2::uuid
             """, source_text, strategy_id,
@@ -329,7 +331,7 @@ class PostgresUserStrategyAuthoringService:
         value = await self.get(strategy_id)
         if value is None:
             raise ValueError("strategy was not found")
-        result = validate_xsdl(value["draft"]["source_text"])
+        result = validate_python_strategy(value["draft"]["source_text"])
         pool = await self._get_pool()
         await pool.execute(
             """
@@ -349,6 +351,8 @@ class PostgresUserStrategyAuthoringService:
         if value is None:
             raise ValueError("strategy was not found")
         draft = value["draft"]
+        if draft["source_format"] != "PYTHON":
+            raise ValueError("rewrite the legacy draft as Python before publication")
         if draft["validation_state"] != "VALIDATED" or not draft["canonical_definition"] or not draft["validation_hash"]:
             raise ValueError("draft must pass validation before publication")
         pool = await self._get_pool()
@@ -363,8 +367,11 @@ class PostgresUserStrategyAuthoringService:
                     """
                     insert into strategy.user_strategy_revisions (
                         strategy_id, revision, source_format, source_text, canonical_definition,
-                        validation_hash, revision_hash, state
-                    ) values ($1::uuid, $2, 'JSON', $3, $4::jsonb, $5, $6, 'PUBLISHED')
+                        compiler_id, compiler_version, validation_hash, revision_hash, state
+                    ) values (
+                        $1::uuid, $2, 'PYTHON', $3, $4::jsonb,
+                        'python_strategy_compiler', 'python_strategy.v1', $5, $6, 'PUBLISHED'
+                    )
                     """,
                     strategy_id, revision, draft["source_text"], json.dumps(draft["canonical_definition"]),
                     draft["validation_hash"], revision_hash,

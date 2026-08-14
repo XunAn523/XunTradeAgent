@@ -3,13 +3,13 @@ import type { TradingAccountBinding, TradingConnection } from './tradingApi';
 
 const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
-export type XsdlIssue = { path: string; message: string };
+export type StrategySourceIssue = { path: string; message: string };
 export type UserStrategyDraft = {
-  source_format: 'JSON';
+  source_format: 'PYTHON' | 'JSON';
   source_text: string;
   canonical_definition: Record<string, unknown> | null;
   validation_state: 'DRAFT' | 'VALIDATED' | 'INVALID';
-  validation_errors: XsdlIssue[];
+  validation_errors: StrategySourceIssue[];
   validation_hash: string | null;
   created_at: string;
   updated_at: string;
@@ -17,7 +17,7 @@ export type UserStrategyDraft = {
 export type UserStrategyRevision = {
   strategy_id: string;
   revision: number;
-  source_format: 'JSON';
+  source_format: 'PYTHON' | 'JSON';
   source_text: string;
   canonical_definition: Record<string, unknown>;
   compiler_id: string;
@@ -79,7 +79,7 @@ export const createUserStrategy = (name: string) => request<{ strategy: UserStra
 export const saveUserStrategyDraft = (strategyId: string, sourceText: string) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/draft`, {
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_text: sourceText }),
 });
-export const validateUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy; validation: { valid: boolean; errors: XsdlIssue[]; validation_hash: string | null } }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/validate`, { method: 'POST' });
+export const validateUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy; validation: { valid: boolean; errors: StrategySourceIssue[]; validation_hash: string | null } }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/validate`, { method: 'POST' });
 export const publishUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/publish`, { method: 'POST' });
 export const setUserStrategyState = (strategyId: string, state: 'ACTIVE' | 'PAUSED' | 'ARCHIVED') => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/state`, {
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state }),
