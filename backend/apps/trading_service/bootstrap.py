@@ -8,14 +8,20 @@ import os
 from platforms.trading_hub.adapters.brokers.paper.broker import PaperBroker
 from platforms.trading_hub.adapters.brokers.paper.postgres_broker import PostgresPaperBroker
 from platforms.trading_hub.application.order_service import TradingOrderService
+from platforms.trading_hub.application.connection_service import (
+    PostgresTradingConnectionService,
+    TradingConnectionService,
+)
 from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
 
 
 @dataclass(frozen=True, slots=True)
 class TradingServices:
     orders: TradingOrderService
+    connections: TradingConnectionService
 
     async def close(self) -> None:
+        await self.connections.close()
         for capability in self.orders.list_capabilities():
             adapter = self.orders._brokers.create(str(capability["broker_id"]))
             close = getattr(adapter, "close", None)
@@ -36,4 +42,10 @@ def build_trading_services() -> TradingServices:
     else:
         raise ValueError("TRADING_STATE_BACKEND must be 'memory' or 'postgres'")
     brokers = BrokerAdapterFactory([broker])
-    return TradingServices(orders=TradingOrderService(brokers))
+    orders = TradingOrderService(brokers)
+    connections: TradingConnectionService
+    if backend == "postgres":
+        connections = PostgresTradingConnectionService(orders, database_url)
+    else:
+        connections = TradingConnectionService(orders)
+    return TradingServices(orders=orders, connections=connections)

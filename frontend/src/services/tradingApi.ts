@@ -40,8 +40,40 @@ export type TradingOrder = {
   message: string;
 };
 
-export type SubmitTradingOrder = {
+export type TradingConnection = {
+  connection_id: string;
+  broker_id: string | null;
+  broker_kind: string;
+  display_name: string;
+  execution_mode: 'PAPER' | 'LIVE';
+  state: 'ENABLED' | 'RESERVED' | 'DISABLED';
+  asset_classes: AssetClass[];
+  connection_required: boolean;
+  capability_snapshot?: Record<string, unknown>;
+};
+
+export type TradingAccountBinding = {
+  account_binding_id: string;
+  connection_id: string;
+  account_alias: string;
+  account_ref: string | null;
+  asset_scope: AssetClass[];
+  state: 'ENABLED' | 'RESERVED' | 'DISABLED';
+};
+
+export type TradingRoutePreview = {
+  valid: true;
   broker_id: string;
+  connection_id: string | null;
+  account_binding_id: string | null;
+  capability: BrokerCapability;
+  quote: TradingOrder['quote'];
+};
+
+export type SubmitTradingOrder = {
+  broker_id?: string;
+  connection_id?: string;
+  account_binding_id?: string;
   provider_id: string;
   instrument_id: string;
   asset_class: AssetClass;
@@ -92,8 +124,31 @@ export function listTradingBrokers(): Promise<{ brokers: BrokerCapability[] }> {
   return request('/v1/trading/brokers');
 }
 
-export function listTradingOrders(brokerId = 'paper_simulator'): Promise<{ orders: TradingOrder[] }> {
-  return request(`/v1/trading/orders?broker_id=${encodeURIComponent(brokerId)}`);
+export function listTradingConnections(): Promise<{ connections: TradingConnection[] }> {
+  return request('/v1/trading/connections');
+}
+
+export function listTradingConnectionAccounts(connectionId: string): Promise<{ accounts: TradingAccountBinding[] }> {
+  return request(`/v1/trading/connections/${encodeURIComponent(connectionId)}/accounts`);
+}
+
+export function listTradingOrders(
+  connectionId?: string,
+  accountBindingId?: string,
+): Promise<{ orders: TradingOrder[] }> {
+  if (connectionId && accountBindingId) {
+    const query = new URLSearchParams({ connection_id: connectionId, account_binding_id: accountBindingId });
+    return request(`/v1/trading/orders?${query.toString()}`);
+  }
+  return request('/v1/trading/orders');
+}
+
+export function previewTradingRoute(order: SubmitTradingOrder): Promise<{ route_preview: TradingRoutePreview }> {
+  return request('/v1/trading/route-preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(order),
+  });
 }
 
 export function submitTradingOrder(order: SubmitTradingOrder): Promise<{ order: TradingOrder }> {

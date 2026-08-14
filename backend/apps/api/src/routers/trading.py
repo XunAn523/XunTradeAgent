@@ -29,7 +29,12 @@ router = APIRouter(prefix="/v1/trading", tags=["trading-terminal"])
 
 
 class SubmitOrderRequest(BaseModel):
-    broker_id: str = Field(min_length=1, max_length=80)
+    # ``broker_id`` remains as a short-lived backward compatible field for
+    # existing API callers.  New terminal and strategy callers select the
+    # durable connection and account binding instead.
+    broker_id: str | None = Field(default=None, min_length=1, max_length=80)
+    connection_id: str | None = Field(default=None, min_length=1, max_length=80)
+    account_binding_id: str | None = Field(default=None, min_length=1, max_length=80)
     provider_id: str = Field(min_length=1, max_length=80)
     instrument_id: str = Field(min_length=1, max_length=160)
     asset_class: AssetClass
@@ -58,29 +63,12 @@ def _decimal(value: str | None, field: str, *, required: bool = False) -> Decima
     return decimal
 
 
-@router.get("/brokers")
-async def list_brokers(
-    services: TradingServices = Depends(get_trading_services),
-) -> dict[str, object]:
-    return {"brokers": services.orders.list_capabilities()}
-
-
-@router.get("/orders")
-async def list_orders(
-    broker_id: str = Query(default="paper_simulator", min_length=1, max_length=80),
-    services: TradingServices = Depends(get_trading_services),
-) -> dict[str, object]:
-    return {"orders": await services.orders.list_orders(broker_id)}
-
-
-@router.post("/orders")
-async def submit_order(
+async def _intent_from_request(
     request: SubmitOrderRequest,
-    trading_services: TradingServices = Depends(get_trading_services),
-    market_services: MarketGatewayServices = Depends(get_market_services),
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=120),
-) -> dict[str, object]:
-    """Use a crawler-owned cached quote before routing a canonical intent."""
+    market_services: MarketGatewayServices,
+    client_order_id: str | None,
+) -> OrderIntent:
+    """Build one canonical intent from a crawler-owned server quote."""
     quote_query = BarQuery(
         provider_id=request.provider_id,
         instrument_id=request.instrument_id,
@@ -115,9 +103,9 @@ async def submit_order(
         source_hash=sha256(quote_material.encode("utf-8")).hexdigest()[:20],
     )
     quantity = _decimal(request.quantity, "quantity", required=True)
-    if quantity is None:  # Narrowed for the domain's non-null quantity contract.
+    if quantity is None:
         raise TradingOrderValidationError("quantity is required")
-    intent = OrderIntent(
+    return OrderIntent(
         instrument_id=request.instrument_id,
         asset_class=request.asset_class,
         side=request.side,
@@ -128,7 +116,93 @@ async def submit_order(
         take_profit_price=_decimal(request.take_profit_price, "take_profit_price"),
         time_in_force=request.time_in_force,
         quote=quote,
-        client_order_id=idempotency_key,
+        client_order_id=client_order_id,
     )
-    order = await trading_services.orders.submit(SubmitOrder(request.broker_id, intent))
+
+
+async def _resolve_broker_id(request: SubmitOrderRequest, services: TradingServices) -> str:
+    if request.connection_id is not None or request.account_binding_id is not None:
+        if not request.connection_id or not request.account_binding_id:
+            raise TradingOrderValidationError(
+                "connection_id and account_binding_id must be selected together"
+            )
+        return await services.connections.resolve_broker(request.connection_id, request.account_binding_id)
+    if request.broker_id:
+        return request.broker_id
+    raise TradingOrderValidationError("a trading connection and account must be selected")
+
+
+@router.get("/brokers")
+async def list_brokers(
+    services: TradingServices = Depends(get_trading_services),
+) -> dict[str, object]:
+    return {"brokers": services.orders.list_capabilities()}
+
+
+@router.get("/orders")
+async def list_orders(
+    broker_id: str | None = Query(default=None, min_length=1, max_length=80),
+    connection_id: str | None = Query(default=None, min_length=1, max_length=80),
+    account_binding_id: str | None = Query(default=None, min_length=1, max_length=80),
+    services: TradingServices = Depends(get_trading_services),
+) -> dict[str, object]:
+    if connection_id is not None or account_binding_id is not None:
+        if not connection_id or not account_binding_id:
+            raise TradingOrderValidationError("connection_id and account_binding_id must be selected together")
+        resolved_broker_id = await services.connections.resolve_broker(connection_id, account_binding_id)
+    else:
+        # Preserves the first paper-only MVP endpoint for old callers.
+        resolved_broker_id = broker_id or "paper_simulator"
+    return {"orders": await services.orders.list_orders(resolved_broker_id)}
+
+
+@router.get("/connections")
+async def list_connections(
+    services: TradingServices = Depends(get_trading_services),
+) -> dict[str, object]:
+    return {"connections": await services.connections.list_connections()}
+
+
+@router.get("/connections/{connection_id}/accounts")
+async def list_connection_accounts(
+    connection_id: str,
+    services: TradingServices = Depends(get_trading_services),
+) -> dict[str, object]:
+    return {"accounts": await services.connections.list_accounts(connection_id)}
+
+
+@router.post("/route-preview")
+async def preview_order_route(
+    request: SubmitOrderRequest,
+    trading_services: TradingServices = Depends(get_trading_services),
+    market_services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object]:
+    """Run the same canonical validation path without accepting an order."""
+    intent = await _intent_from_request(request, market_services, None)
+    broker_id = await _resolve_broker_id(request, trading_services)
+    capability = trading_services.orders.preview_route(broker_id, intent.asset_class)
+    # Private validation is deliberately reused by submit rather than copied.
+    trading_services.orders._validate(intent, trading_services.orders.capability(broker_id))
+    return {
+        "route_preview": {
+            "valid": True,
+            "broker_id": broker_id,
+            "connection_id": request.connection_id,
+            "account_binding_id": request.account_binding_id,
+            "capability": capability,
+            "quote": intent.quote.to_dict(),
+        }
+    }
+
+
+@router.post("/orders")
+async def submit_order(
+    request: SubmitOrderRequest,
+    trading_services: TradingServices = Depends(get_trading_services),
+    market_services: MarketGatewayServices = Depends(get_market_services),
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=120),
+) -> dict[str, object]:
+    intent = await _intent_from_request(request, market_services, idempotency_key)
+    broker_id = await _resolve_broker_id(request, trading_services)
+    order = await trading_services.orders.submit(SubmitOrder(broker_id, intent))
     return {"order": order}

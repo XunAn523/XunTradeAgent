@@ -1,0 +1,175 @@
+"""APIs for user-authored XSDL strategies and their auditable route bindings."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from apps.api.src.dependencies import get_strategy_authoring_services, get_trading_services
+from apps.strategy_service.bootstrap import StrategyAuthoringServices
+from apps.trading_service.bootstrap import TradingServices
+from platforms.data_hub.domain.instrument import AssetClass
+from platforms.shared.kernel.errors import DataHubError
+from platforms.strategy_hub.domain.xsdl import validate_xsdl
+
+
+router = APIRouter(prefix="/v1/user-strategies", tags=["user-strategies"])
+
+
+class CreateUserStrategyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class SaveUserStrategyDraftRequest(BaseModel):
+    source_text: str = Field(max_length=100_000)
+
+
+class SetUserStrategyStateRequest(BaseModel):
+    state: Literal["ACTIVE", "PAUSED", "ARCHIVED"]
+
+
+class BindUserStrategyRequest(BaseModel):
+    channel: Literal["RESEARCH", "PAPER", "LIVE"]
+    connection_id: str | None = Field(default=None, max_length=80)
+    account_binding_id: str | None = Field(default=None, max_length=80)
+    # The scope is still compiler-checked.  Supplying it here lets the route
+    # preflight reject a connector that cannot trade the strategy's market.
+    asset_class: AssetClass | None = None
+
+
+def _http_error(error: ValueError) -> HTTPException:
+    message = str(error)
+    status = 404 if message in {"strategy was not found", "strategy revision was not found"} else 422
+    return HTTPException(status_code=status, detail=message)
+
+
+@router.get("")
+async def list_user_strategies(
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    return {"strategies": await services.authoring.list()}
+
+
+@router.post("", status_code=201)
+async def create_user_strategy(
+    request: CreateUserStrategyRequest,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    try:
+        return {"strategy": await services.authoring.create(request.name)}
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+@router.get("/{strategy_id}")
+async def get_user_strategy(
+    strategy_id: str,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    value = await services.authoring.get(strategy_id)
+    if value is None:
+        raise HTTPException(status_code=404, detail="strategy was not found")
+    return {"strategy": value}
+
+
+@router.put("/{strategy_id}/draft")
+async def save_user_strategy_draft(
+    strategy_id: str,
+    request: SaveUserStrategyDraftRequest,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    try:
+        return {"strategy": await services.authoring.save_draft(strategy_id, request.source_text)}
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+@router.post("/{strategy_id}/validate")
+async def validate_user_strategy(
+    strategy_id: str,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    try:
+        strategy = await services.authoring.validate(strategy_id)
+    except ValueError as error:
+        raise _http_error(error) from error
+    draft = strategy["draft"]
+    return {
+        "strategy": strategy,
+        "validation": {
+            "valid": draft["validation_state"] == "VALIDATED",
+            "errors": draft["validation_errors"],
+            "validation_hash": draft["validation_hash"],
+            "compiler_id": "xsdl_compiler",
+            "compiler_version": "xsdl.v1",
+        },
+    }
+
+
+@router.post("/{strategy_id}/publish")
+async def publish_user_strategy(
+    strategy_id: str,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    try:
+        return {"strategy": await services.authoring.publish(strategy_id)}
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+@router.patch("/{strategy_id}/state")
+async def set_user_strategy_state(
+    strategy_id: str,
+    request: SetUserStrategyStateRequest,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+) -> dict[str, object]:
+    try:
+        return {"strategy": await services.authoring.set_state(strategy_id, request.state)}
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+@router.post("/{strategy_id}/revisions/{revision}/binding")
+async def bind_user_strategy_route(
+    strategy_id: str,
+    revision: int,
+    request: BindUserStrategyRequest,
+    strategy_services: StrategyAuthoringServices = Depends(get_strategy_authoring_services),
+    trading_services: TradingServices = Depends(get_trading_services),
+) -> dict[str, object]:
+    try:
+        if request.channel == "RESEARCH":
+            preview: dict[str, object] = {
+                "valid": True,
+                "channel": "RESEARCH",
+                "reason": "research routes do not submit to a broker",
+            }
+        else:
+            if not request.connection_id or not request.account_binding_id:
+                raise ValueError("connection_id and account_binding_id are required for PAPER or LIVE")
+            preview = await trading_services.connections.preview_route(
+                request.connection_id, request.account_binding_id, request.asset_class
+            )
+            preview["channel"] = request.channel
+        strategy = await strategy_services.authoring.set_binding(
+            strategy_id,
+            revision,
+            request.channel,
+            request.connection_id,
+            request.account_binding_id,
+            preview,
+            "VALID",
+        )
+        return {"strategy": strategy, "route_preview": preview}
+    except DataHubError:
+        raise
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+@router.post("/validate-source")
+async def validate_user_strategy_source(request: SaveUserStrategyDraftRequest) -> dict[str, object]:
+    """Editor-only lint endpoint; it never creates or modifies a strategy."""
+    return {"validation": validate_xsdl(request.source_text).to_dict()}

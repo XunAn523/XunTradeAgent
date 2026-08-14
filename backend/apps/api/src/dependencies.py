@@ -7,6 +7,7 @@ from apps.agent_service.bootstrap import AgentServices
 from apps.trading_service.bootstrap import TradingServices
 from apps.mvp_service.bootstrap import MvpServices
 from apps.snapshot_service.bootstrap import SnapshotServices
+from apps.strategy_service.bootstrap import StrategyAuthoringServices
 
 
 def get_market_services(request: Request) -> MarketGatewayServices:
@@ -27,3 +28,7 @@ def get_mvp_services(request: Request) -> MvpServices:
 
 def get_snapshot_services(request: Request) -> SnapshotServices:
     return request.app.state.snapshot_services
+
+
+def get_strategy_authoring_services(request: Request) -> StrategyAuthoringServices:
+    return request.app.state.strategy_authoring_services

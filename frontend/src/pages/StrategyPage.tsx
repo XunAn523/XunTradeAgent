@@ -1,176 +1,257 @@
-import { Archive, BadgeCheck, CircleAlert, Clock3, CopyPlus, Pause, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Workflow } from 'lucide-react';
+import { Archive, BadgeCheck, CircleAlert, Code2, FilePlus2, Pause, Play, RefreshCw, Save, Send, ShieldCheck, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import type { AssetClass } from '../services/marketApi';
 import {
-  createStrategy,
-  createStrategyRevision,
-  evaluateStrategy,
-  listFactors,
-  listStrategies,
-  setStrategyState,
-  type Factor,
-  type Strategy,
-} from '../services/mvpApi';
+  bindUserStrategy,
+  createUserStrategy,
+  getUserStrategy,
+  listUserStrategies,
+  publishUserStrategy,
+  saveUserStrategyDraft,
+  setUserStrategyState,
+  type UserStrategy,
+  type UserStrategySummary,
+  validateUserStrategy,
+} from '../services/userStrategyApi';
+import {
+  listTradingConnectionAccounts,
+  listTradingConnections,
+  type TradingAccountBinding,
+  type TradingConnection,
+} from '../services/tradingApi';
 import './pages.css';
 import './strategy.css';
 
-const asOptionalPrice = (value: string) => {
-  if (!value.trim()) return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : Number.NaN;
-};
-const asExposure = (value: string) => {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 && number <= 1 ? number : Number.NaN;
-};
-const formatMoment = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未运行';
-const strategyTone = (state: Strategy['state']) => state === 'ACTIVE' ? 'status-chip--success' : state === 'PAUSED' ? 'status-chip--warning' : '';
+type Channel = 'RESEARCH' | 'PAPER' | 'LIVE';
+const assetClasses: AssetClass[] = ['EQUITY', 'FUND', 'INDEX', 'BOND', 'FUTURE', 'OPTION', 'FX_SPOT', 'FX_FORWARD', 'CFD', 'COMMODITY'];
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : '请求失败，请稍后重试。';
+}
+
+function formatMoment(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString('zh-CN', { hour12: false });
+}
+
+function sourceAssetClass(source: string): AssetClass | null {
+  try {
+    const value = JSON.parse(source) as { scope?: { asset_class?: unknown } };
+    const asset = value.scope?.asset_class;
+    return typeof asset === 'string' && assetClasses.includes(asset as AssetClass) ? asset as AssetClass : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function StrategyPage() {
-  const [factors, setFactors] = useState<Factor[]>([]);
-  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [strategies, setStrategies] = useState<UserStrategySummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [factorId, setFactorId] = useState('');
-  const [name, setName] = useState('');
-  const [exposure, setExposure] = useState('1');
-  const [stopLoss, setStopLoss] = useState('');
-  const [takeProfit, setTakeProfit] = useState('');
-  const [timeInForce, setTimeInForce] = useState<'DAY' | 'GTC'>('DAY');
-  const [revisionFactorId, setRevisionFactorId] = useState('');
-  const [revisionExposure, setRevisionExposure] = useState('1');
-  const [revisionStopLoss, setRevisionStopLoss] = useState('');
-  const [revisionTakeProfit, setRevisionTakeProfit] = useState('');
-  const [revisionTimeInForce, setRevisionTimeInForce] = useState<'DAY' | 'GTC'>('DAY');
-  const [revisionNote, setRevisionNote] = useState('');
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [notice, setNotice] = useState('从已发布因子创建策略 revision；策略信号只在已闭合 K 线上生成，默认仅研究用途。');
-  const navigate = useNavigate();
+  const [selected, setSelected] = useState<UserStrategy | null>(null);
+  const [draft, setDraft] = useState('');
+  const [newName, setNewName] = useState('');
+  const [channel, setChannel] = useState<Channel>('RESEARCH');
+  const [connections, setConnections] = useState<TradingConnection[]>([]);
+  const [accounts, setAccounts] = useState<TradingAccountBinding[]>([]);
+  const [connectionId, setConnectionId] = useState('');
+  const [accountBindingId, setAccountBindingId] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState('新建策略后，在中间编码区编写 XSDL JSON；保存、校验、发布均由后端持久化并审计。');
 
-  const publishedFactors = useMemo(() => factors.filter((item) => item.state === 'PUBLISHED'), [factors]);
-  const selected = strategies.find((item) => item.strategy_id === selectedId) ?? strategies[0] ?? null;
+  const activeConnection = connections.find((item) => item.connection_id === connectionId) ?? null;
+  const activeAccount = accounts.find((item) => item.account_binding_id === accountBindingId) ?? null;
+  const sourceScopeAssetClass = useMemo(() => sourceAssetClass(draft), [draft]);
+  const currentRevision = selected?.current_revision ?? null;
   const activeCount = strategies.filter((item) => item.state === 'ACTIVE').length;
 
   const refresh = async () => {
-    const [factorResult, strategyResult] = await Promise.all([listFactors(), listStrategies()]);
-    const published = factorResult.factors.filter((item) => item.state === 'PUBLISHED');
-    setFactors(factorResult.factors);
+    const [strategyResult, connectionResult] = await Promise.all([listUserStrategies(), listTradingConnections()]);
     setStrategies(strategyResult.strategies);
-    setSelectedId((current) => current && strategyResult.strategies.some((item) => item.strategy_id === current)
-      ? current
-      : strategyResult.strategies[0]?.strategy_id ?? null);
-    if (!factorId && published.length === 1) setFactorId(published[0].factor_id);
+    setConnections(connectionResult.connections);
   };
 
-  useEffect(() => { void refresh().catch((error: Error) => setNotice(error.message)); }, []);
-  useEffect(() => {
-    if (!selected?.risk_rules) return;
-    setRevisionFactorId(selected.factor_id);
-    setRevisionExposure(String(selected.risk_rules.max_target_exposure));
-    setRevisionStopLoss(selected.risk_rules.stop_loss_price ?? '');
-    setRevisionTakeProfit(selected.risk_rules.take_profit_price ?? '');
-    setRevisionTimeInForce(selected.risk_rules.time_in_force);
-    setRevisionNote('');
-  }, [selected?.strategy_id, selected?.revision]);
-
-  const riskPayload = (value: string, stop: string, take: string, tif: 'DAY' | 'GTC') => {
-    const maxTargetExposure = asExposure(value);
-    const stopLossPrice = asOptionalPrice(stop);
-    const takeProfitPrice = asOptionalPrice(take);
-    if (!Number.isFinite(maxTargetExposure) || Number.isNaN(stopLossPrice) || Number.isNaN(takeProfitPrice)) {
-      throw new Error('最大目标暴露必须在 0 到 1 之间；止损、止盈如填写则必须为正数。');
+  const loadStrategy = async (strategyId: string) => {
+    setBusy('load');
+    try {
+      const result = await getUserStrategy(strategyId);
+      setSelectedId(strategyId);
+      setSelected(result.strategy);
+      setDraft(result.strategy.draft.source_text);
+      const currentBinding = result.strategy.bindings.find((binding) => binding.revision === result.strategy.current_revision && binding.channel === 'PAPER')
+        ?? result.strategy.bindings.find((binding) => binding.revision === result.strategy.current_revision && binding.channel === 'LIVE')
+        ?? null;
+      setChannel(currentBinding?.channel ?? 'RESEARCH');
+      setConnectionId(currentBinding?.connection_id ?? '');
+      setAccountBindingId(currentBinding?.account_binding_id ?? '');
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
     }
-    return { max_target_exposure: maxTargetExposure, stop_loss_price: stopLossPrice, take_profit_price: takeProfitPrice, time_in_force: tif };
   };
+
+  useEffect(() => { void refresh().catch((error) => setNotice(errorMessage(error))); }, []);
+
+  useEffect(() => {
+    let alive = true;
+    setAccounts([]);
+    setAccountBindingId('');
+    if (!connectionId) return () => { alive = false; };
+    void listTradingConnectionAccounts(connectionId)
+      .then((result) => { if (alive) setAccounts(result.accounts); })
+      .catch((error) => { if (alive) setNotice(errorMessage(error)); });
+    return () => { alive = false; };
+  }, [connectionId]);
 
   const create = async () => {
-    if (!factorId) return;
+    if (!newName.trim()) {
+      setNotice('请先填写策略名称。');
+      return;
+    }
+    setBusy('create');
     try {
-      setBusyAction('create');
-      const result = await createStrategy({ factor_id: factorId, name, ...riskPayload(exposure, stopLoss, takeProfit, timeInForce) });
-      setNotice(`已创建 ${result.strategy.name} rev ${result.strategy.revision}；已检查最新已闭合 K 线。`);
-      setName('');
+      const result = await createUserStrategy(newName.trim());
+      setNewName('');
       await refresh();
-      setSelectedId(result.strategy.strategy_id);
+      await loadStrategy(result.strategy.strategy_id);
+      setNotice(`已创建 ${result.strategy.name}。现在可在编码区填写 XSDL。`);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : '创建策略失败');
-    } finally { setBusyAction(null); }
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async () => {
+    if (!selected) return;
+    setBusy('save');
+    try {
+      const result = await saveUserStrategyDraft(selected.strategy_id, draft);
+      setSelected(result.strategy);
+      setDraft(result.strategy.draft.source_text);
+      await refresh();
+      setNotice('草稿已保存；修改后需要重新校验。');
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const validate = async () => {
+    if (!selected) return;
+    setBusy('validate');
+    try {
+      await saveUserStrategyDraft(selected.strategy_id, draft);
+      const result = await validateUserStrategy(selected.strategy_id);
+      setSelected(result.strategy);
+      await refresh();
+      setNotice(result.validation.valid
+        ? 'XSDL 校验通过：可发布为不可变版本。'
+        : `XSDL 校验未通过：${result.validation.errors.length} 个字段需要修正。`);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const publish = async () => {
+    if (!selected) return;
+    setBusy('publish');
+    try {
+      const result = await publishUserStrategy(selected.strategy_id);
+      setSelected(result.strategy);
+      await refresh();
+      setNotice(`已发布 revision ${result.strategy.current_revision}；历史发布版本不可改写。`);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const changeState = async (state: 'ACTIVE' | 'PAUSED' | 'ARCHIVED') => {
     if (!selected) return;
+    setBusy(`state:${state}`);
     try {
-      setBusyAction(`state:${state}`);
-      const result = await setStrategyState(selected.strategy_id, state);
-      setStrategies((current) => current.map((item) => item.strategy_id === result.strategy.strategy_id ? result.strategy : item));
+      const result = await setUserStrategyState(selected.strategy_id, state);
+      setSelected(result.strategy);
+      await refresh();
       setNotice(`${result.strategy.name} 已切换为 ${state}。`);
-    } catch (error) { setNotice(error instanceof Error ? error.message : '策略状态更新失败'); }
-    finally { setBusyAction(null); }
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const evaluate = async () => {
-    if (!selected) return;
+  const bindRoute = async () => {
+    if (!selected || currentRevision === null) {
+      setNotice('请先校验并发布策略版本，再绑定运行通道。');
+      return;
+    }
+    if (channel !== 'RESEARCH' && (!activeConnection || !activeAccount)) {
+      setNotice('Paper 或 Live 通道必须明确选择一个已启用的交易连接和账户。');
+      return;
+    }
+    if (!sourceScopeAssetClass) {
+      setNotice('XSDL 的 scope.asset_class 未填写或不合法，无法做路由能力预校验。');
+      return;
+    }
+    setBusy('bind');
     try {
-      setBusyAction('evaluate');
-      const result = await evaluateStrategy(selected.strategy_id);
-      if (result.state === 'PENDING') setNotice(result.message ?? '行情快照正在准备，稍后可再次检查。');
-      else if (result.strategy) {
-        setStrategies((current) => current.map((item) => item.strategy_id === result.strategy!.strategy_id ? result.strategy! : item));
-        setNotice(`已检查 ${result.strategy.name} 的最新已闭合 K 线；信号记录已持久化。`);
-      }
-    } catch (error) { setNotice(error instanceof Error ? error.message : '策略增量检查失败'); }
-    finally { setBusyAction(null); }
-  };
-
-  const createRevision = async () => {
-    if (!selected || !revisionFactorId) return;
-    try {
-      setBusyAction('revision');
-      const result = await createStrategyRevision(selected.strategy_id, {
-        factor_id: revisionFactorId,
-        ...riskPayload(revisionExposure, revisionStopLoss, revisionTakeProfit, revisionTimeInForce),
-        revision_note: revisionNote,
+      const result = await bindUserStrategy(selected.strategy_id, currentRevision, {
+        channel,
+        connection_id: channel === 'RESEARCH' ? null : activeConnection?.connection_id ?? null,
+        account_binding_id: channel === 'RESEARCH' ? null : activeAccount?.account_binding_id ?? null,
+        asset_class: sourceScopeAssetClass,
       });
-      setStrategies((current) => current.map((item) => item.strategy_id === result.strategy.strategy_id ? result.strategy : item));
-      setNotice(`已发布 ${result.strategy.name} rev ${result.strategy.revision}，历史 revision 保留用于审计。`);
-    } catch (error) { setNotice(error instanceof Error ? error.message : '创建策略版本失败'); }
-    finally { setBusyAction(null); }
+      setSelected(result.strategy);
+      await refresh();
+      setNotice(channel === 'RESEARCH'
+        ? '研究通道已绑定：仅产生审计信号，不会下单。'
+        : `路由预校验通过：${String(result.route_preview.broker_id)}。`);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
   };
 
-  return <section className="page page--scroll strategy-page strategy-page--workbench">
-    <header className="page-header strategy-workbench-header">
-      <div><span className="eyebrow">STRATEGY CONTROL · CLOSED-BAR SIGNALS</span><h2>自动化策略</h2><p>策略独立于因子：规则、风险、revision 与信号均可审计。ACTIVE 只允许生成研究信号，不会自动提交外部订单。</p></div>
-      <div className="strategy-workbench-header__status"><span className="status-chip status-chip--success">{activeCount} ACTIVE</span><span className="status-chip">RESEARCH ONLY</span><button className="toolbar-button" type="button" onClick={() => void refresh()} disabled={busyAction !== null}><RefreshCw size={14} /> 同步</button></div>
+  return <section className="page page--scroll strategy-page strategy-authoring-page">
+    <header className="page-header strategy-authoring-header">
+      <div><span className="eyebrow">USER AUTHORED STRATEGIES · XSDL · AUDITABLE ROUTING</span><h2>自动化策略</h2><p>策略由用户在编码区编写。发布版本不可改写；执行连接和账户必须显式选择，交易终端与策略共用同一 Broker Adapter Factory。</p></div>
+      <div className="strategy-authoring-header__status"><span className="status-chip status-chip--success">{activeCount} ACTIVE</span><span className="status-chip">{strategies.length} STRATEGIES</span><button className="toolbar-button" type="button" onClick={() => void refresh()} disabled={busy !== null}><RefreshCw size={14} /> 同步</button></div>
     </header>
 
-    <section className="strategy-create-console" aria-label="创建策略">
-      <div className="strategy-create-console__title"><Workflow size={17} /><div><strong>创建策略 revision</strong><span>止损字段始终进入信号结构，留空即为 null；止盈可选。</span></div></div>
-      <label><span>已发布因子</span><select value={factorId} onChange={(event) => setFactorId(event.target.value)}><option value="">请选择因子</option>{publishedFactors.map((item) => <option key={item.factor_id} value={item.factor_id}>{item.formula} · Sharpe {(item.metrics.sharpe ?? 0).toFixed(2)}</option>)}</select></label>
-      <label><span>策略名称</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：600519 EMA 趋势" /></label>
-      <label><span>最大目标暴露</span><input value={exposure} onChange={(event) => setExposure(event.target.value)} inputMode="decimal" placeholder="0.01–1" /></label>
-      <label><span>止损价格 <small>可空</small></span><input value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} inputMode="decimal" placeholder="留空 = null" /></label>
-      <label><span>止盈价格 <small>可选</small></span><input value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} inputMode="decimal" placeholder="留空" /></label>
-      <label><span>有效期</span><select value={timeInForce} onChange={(event) => setTimeInForce(event.target.value as 'DAY' | 'GTC')}><option value="DAY">DAY</option><option value="GTC">GTC</option></select></label>
-      <button className="primary-button" type="button" disabled={!factorId || busyAction !== null} onClick={() => void create()}>{busyAction === 'create' ? <RefreshCw className="is-spinning" size={15} /> : <Play size={15} />} 创建</button>
+    <section className="strategy-authoring-create">
+      <label><span>策略名称</span><input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="例如：沪深 300 趋势跟随" /></label>
+      <button className="primary-button" type="button" disabled={busy !== null || !newName.trim()} onClick={() => void create()}>{busy === 'create' ? <RefreshCw className="is-spinning" size={15} /> : <FilePlus2 size={15} />} 新建空白策略</button>
+      <span><ShieldCheck size={14} /> 不会自动生成或自动部署策略</span>
     </section>
 
-    <section className="strategy-workbench">
-      <aside className="strategy-registry">
-        <header className="strategy-registry__title"><span>策略登记簿</span><small>{strategies.length} 个 revision</small></header>
-        <div className="strategy-registry__list">{strategies.map((item) => <button key={item.strategy_id} type="button" className={`strategy-list-item${selected?.strategy_id === item.strategy_id ? ' is-selected' : ''}`} onClick={() => setSelectedId(item.strategy_id)}><span className="strategy-list-item__icon"><Workflow size={15} /></span><span><small>{item.instrument_id} · {item.timeframe}</small><strong>{item.name}</strong><em>{item.state} · rev {item.revision}</em></span></button>)}{!strategies.length && <p className="strategy-registry__empty">尚无策略。先发布因子，再创建首个策略 revision。</p>}</div>
+    <section className="strategy-authoring-layout">
+      <aside className="strategy-registry strategy-authoring-registry">
+        <header className="strategy-registry__title"><span>策略登记簿</span><small>{strategies.length} 条</small></header>
+        <div className="strategy-registry__list">{strategies.map((item) => <button key={item.strategy_id} type="button" className={`strategy-list-item${selectedId === item.strategy_id ? ' is-selected' : ''}`} onClick={() => void loadStrategy(item.strategy_id)}><span className="strategy-list-item__icon"><Workflow size={15} /></span><span><small>{item.strategy_id.slice(0, 12)}</small><strong>{item.name}</strong><em>{item.state} · {item.current_revision === null ? '未发布' : `rev ${item.current_revision}`} · {item.draft_validation_state}</em></span></button>)}{!strategies.length && <p className="strategy-registry__empty">尚无用户策略。新建后由你填写规则代码。</p>}</div>
       </aside>
 
-      {selected?.risk_rules && selected.snapshot_hash ? <main className="strategy-detail strategy-detail--workbench">
-        <header className="strategy-detail__header"><div><span className="eyebrow">{selected.strategy_id} · REV {selected.revision}</span><h3>{selected.name}<small>{selected.state}</small></h3><p>{selected.instrument_id} · {selected.provider_id} · {selected.timeframe} · 快照 {selected.snapshot_hash.slice(0, 12)}</p></div><div className="strategy-detail__meta"><span><Clock3 size={13} /> 最近检查：{formatMoment(selected.last_evaluated_at)}</span><span className={`status-chip ${strategyTone(selected.state)}`}>{selected.deployment_channel}</span></div></header>
-        <div className="strategy-detail__facts"><div><span>关联因子</span><strong>{selected.factor_id.slice(0, 12)} · rev {selected.factor_revision}</strong></div><div><span>信号事件</span><strong>{selected.signal_count}</strong></div><div><span>最大目标暴露</span><strong>{(selected.risk_rules.max_target_exposure * 100).toFixed(1)}%</strong></div><div><span>部署边界</span><strong>RESEARCH ONLY</strong></div></div>
+      {selected ? <main className="strategy-authoring-main">
+        <header className="strategy-authoring-main__header"><div><span className="eyebrow">{selected.strategy_id} · {selected.state}</span><h3>{selected.name}</h3><small>草稿状态：{selected.draft.validation_state} · 更新时间：{formatMoment(selected.draft.updated_at)}</small></div><div className="strategy-authoring-main__actions"><button className="toolbar-button" type="button" onClick={() => void save()} disabled={busy !== null}><Save size={14} /> 保存</button><button className="secondary-button" type="button" onClick={() => void validate()} disabled={busy !== null}><BadgeCheck size={14} /> 校验</button><button className="primary-button" type="button" onClick={() => void publish()} disabled={busy !== null || selected.draft.validation_state !== 'VALIDATED'}><Send size={14} /> 发布版本</button></div></header>
+        <section className="strategy-authoring-editor"><header><span><Code2 size={15} /> XSDL JSON 编码区</span><small>仅解析受限 JSON 结构；不会执行浏览器或服务器端任意代码。</small></header><textarea value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} placeholder={'{\n  "schema_version": "xsdl.v1",\n  "name": "...",\n  "scope": { ... }\n}'} aria-label="XSDL 策略代码" /></section>
+        <section className="strategy-authoring-validation"><header><span>编译与校验结果</span><code>{selected.draft.validation_hash ?? '未校验'}</code></header>{selected.draft.validation_errors.length ? <ul>{selected.draft.validation_errors.map((issue, index) => <li key={`${issue.path}-${index}`}><code>{issue.path}</code><span>{issue.message}</span></li>)}</ul> : <p>{selected.draft.validation_state === 'VALIDATED' ? 'XSDL 结构校验通过。发布时将冻结 canonical definition 与哈希。' : '保存后点击“校验”，查看字段级错误。'}</p>}</section>
+      </main> : <main className="strategy-detail strategy-detail--empty"><Workflow size={28} /><strong>选择或新建一条策略</strong><span>策略页面只展示用户编写的 XSDL；因子推导策略和回测数据仍保留在各自页面。</span></main>}
 
-        <section className="strategy-signal-card"><header><span className="strategy-signal-card__schema">strategy.trade_signal.v1</span><span className={`status-chip ${selected.last_signal?.action === 'ENTER_LONG' ? 'status-chip--success' : selected.last_signal?.action === 'ENTER_SHORT' ? 'status-chip--warning' : ''}`}>{selected.last_signal?.action ?? 'WAITING'}</span></header>{selected.last_signal ? <><p>基于 <code>{selected.last_signal.bar_open_time}</code> 的已闭合 K 线生成；该信号尚未进入 Paper 或真实券商路由。</p><div className="strategy-signal-grid"><div><span>方向 / 目标暴露</span><code>{selected.last_signal.side ?? '—'} · {(selected.last_signal.target_exposure * 100).toFixed(2)}%</code></div><div><span>止损价格</span><code className={selected.last_signal.stop_loss_price === null ? 'is-null' : ''}>{selected.last_signal.stop_loss_price ?? 'null'}</code></div><div><span>止盈价格</span><code>{selected.last_signal.take_profit_price ?? '—'}</code></div><div><span>有效期 / 置信度</span><code>{new Date(selected.last_signal.expires_at).toLocaleString('zh-CN')} · {(selected.last_signal.confidence * 100).toFixed(0)}%</code></div></div><div className="strategy-protection"><ShieldCheck size={15} /> 止损字段已进入规范交易信号；null 表示该 revision 未配置价格止损，不会被遗漏。</div></> : <p>当前 revision 尚未取得可审计的已闭合 K 线信号。</p>}</section>
-
-        <section className="strategy-detail__actions"><button className="secondary-button" type="button" onClick={() => void evaluate()} disabled={busyAction !== null || selected.state !== 'ACTIVE'}>{busyAction === 'evaluate' ? <RefreshCw className="is-spinning" size={14} /> : <RefreshCw size={14} />} 检查新 K 线</button><button className="secondary-button" type="button" onClick={() => navigate(`/backtests?mode=strategy&resource=${encodeURIComponent(selected.strategy_id)}`)}>回测此策略</button>{selected.state === 'ACTIVE' ? <button className="toolbar-button" type="button" onClick={() => void changeState('PAUSED')} disabled={busyAction !== null}><Pause size={14} /> 暂停</button> : selected.state === 'PAUSED' ? <button className="primary-button" type="button" onClick={() => void changeState('ACTIVE')} disabled={busyAction !== null}><Play size={14} /> 恢复</button> : null}<button className="toolbar-button" type="button" onClick={() => void changeState('ARCHIVED')} disabled={busyAction !== null || selected.state === 'ARCHIVED'}><Archive size={14} /> 归档</button></section>
-
-        <section className="strategy-revision-editor"><header><span><CopyPlus size={15} /> 新建策略版本</span><small>新版本继承策略身份，规则与风险独立冻结。</small></header><div><label><span>已发布因子</span><select value={revisionFactorId} onChange={(event) => setRevisionFactorId(event.target.value)}>{publishedFactors.map((item) => <option key={item.factor_id} value={item.factor_id}>{item.formula}</option>)}</select></label><label><span>最大目标暴露</span><input value={revisionExposure} onChange={(event) => setRevisionExposure(event.target.value)} inputMode="decimal" /></label><label><span>止损价格 <small>可空</small></span><input value={revisionStopLoss} onChange={(event) => setRevisionStopLoss(event.target.value)} inputMode="decimal" placeholder="null" /></label><label><span>止盈价格</span><input value={revisionTakeProfit} onChange={(event) => setRevisionTakeProfit(event.target.value)} inputMode="decimal" /></label><label><span>有效期</span><select value={revisionTimeInForce} onChange={(event) => setRevisionTimeInForce(event.target.value as 'DAY' | 'GTC')}><option value="DAY">DAY</option><option value="GTC">GTC</option></select></label><label className="strategy-revision-editor__note"><span>版本说明</span><input value={revisionNote} onChange={(event) => setRevisionNote(event.target.value)} placeholder="例如：降低暴露上限" /></label><button className="primary-button" type="button" onClick={() => void createRevision()} disabled={!revisionFactorId || busyAction !== null}>{busyAction === 'revision' ? <RefreshCw className="is-spinning" size={14} /> : <BadgeCheck size={14} />} 发布 rev {selected.revision + 1}</button></div></section>
-
-        <section className="strategy-signal-history"><header><span><SlidersHorizontal size={15} /> 最近信号事件</span><small>仅持久化的已闭合 K 线事件</small></header>{selected.recent_signals.length ? <div>{selected.recent_signals.map((signal) => <article key={signal.signal_id}><time>{formatMoment(signal.generated_at)}</time><strong className={signal.action === 'ENTER_LONG' ? 'is-positive' : signal.action === 'ENTER_SHORT' ? 'is-negative' : ''}>{signal.action}</strong><span>{signal.instrument_id} · {signal.timeframe}</span><code>{(signal.target_exposure * 100).toFixed(2)}%</code><code>SL {signal.stop_loss_price ?? 'null'} / TP {signal.take_profit_price ?? '—'}</code></article>)}</div> : <p>尚无信号事件。</p>}</section>
-      </main> : <main className="strategy-detail strategy-detail--empty"><Workflow size={28} /><strong>{strategies.length ? '后端版本尚未同步' : '选择或创建策略'}</strong><span>{strategies.length ? '当前 API 尚未返回策略风险与信号字段。请重启后端后刷新本页；不会以旧字段伪造策略状态。' : '策略创建后会立即检查当前已闭合 K 线，并把规范信号与快照引用持久化。'}</span></main>}
+      <aside className="strategy-authoring-route">
+        <header><span>运行与交易路由</span><small>必须显式绑定</small></header>
+        <label><span>运行通道</span><select value={channel} onChange={(event) => setChannel(event.target.value as Channel)} disabled={!selected}><option value="RESEARCH">RESEARCH · 只产出信号</option><option value="PAPER">PAPER · 模拟交易</option><option value="LIVE">LIVE · 实盘（需连接）</option></select></label>
+        {channel !== 'RESEARCH' && <><label><span>交易连接</span><select value={connectionId} onChange={(event) => setConnectionId(event.target.value)} disabled={!selected}><option value="">选择交易连接</option>{connections.map((connection) => <option key={connection.connection_id} value={connection.connection_id} disabled={connection.state !== 'ENABLED'}>{connection.display_name} · {connection.execution_mode} · {connection.state}</option>)}</select></label><label><span>交易账户</span><select value={accountBindingId} onChange={(event) => setAccountBindingId(event.target.value)} disabled={!connectionId}><option value="">选择交易账户</option>{accounts.map((account) => <option key={account.account_binding_id} value={account.account_binding_id} disabled={account.state !== 'ENABLED'}>{account.account_alias} · {account.state}</option>)}</select></label></>}
+        <div className="strategy-authoring-route__scope"><span>策略市场范围</span><strong>{sourceScopeAssetClass ?? '等待 XSDL scope.asset_class'}</strong><small>{activeConnection ? `${activeConnection.display_name} · ${activeAccount?.account_alias ?? '请选择账户'}` : '未选择交易连接'}</small></div>
+        <button className="primary-button" type="button" onClick={() => void bindRoute()} disabled={!selected || currentRevision === null || busy !== null || (channel !== 'RESEARCH' && (!activeConnection || !activeAccount))}>{busy === 'bind' ? <RefreshCw className="is-spinning" size={14} /> : <ShieldCheck size={14} />} 校验并绑定当前版本</button>
+        <div className="strategy-authoring-route__bindings"><span>当前版本绑定</span>{selected?.bindings.filter((binding) => binding.revision === currentRevision).map((binding) => <p key={binding.binding_id}><strong>{binding.channel}</strong><code>{binding.state}</code><small>{binding.connection_id ?? '无券商路由'}</small></p>)}{!selected?.bindings.some((binding) => binding.revision === currentRevision) && <p className="is-empty">尚未绑定运行通道。</p>}</div>
+        {selected && <div className="strategy-authoring-route__states">{selected.state === 'ACTIVE' ? <button className="toolbar-button" type="button" onClick={() => void changeState('PAUSED')} disabled={busy !== null}><Pause size={14} /> 暂停</button> : selected.current_revision !== null ? <button className="toolbar-button" type="button" onClick={() => void changeState('ACTIVE')} disabled={busy !== null}><Play size={14} /> 启用</button> : null}<button className="toolbar-button" type="button" onClick={() => void changeState('ARCHIVED')} disabled={busy !== null || selected.state === 'ARCHIVED'}><Archive size={14} /> 归档</button></div>}
+      </aside>
     </section>
     <p className="factor-mining-notice"><CircleAlert size={14} /> {notice}</p>
   </section>;

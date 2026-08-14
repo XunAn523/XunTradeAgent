@@ -29,6 +29,25 @@ class TradingOrderService:
     def list_capabilities(self) -> list[dict[str, object]]:
         return [capability.to_dict() for capability in self._brokers.capabilities()]
 
+    def capability(self, broker_id: str) -> BrokerCapability:
+        """Return one configured adapter capability through the factory seam."""
+        return self._brokers.create(broker_id).capability()
+
+    def preview_route(self, broker_id: str, asset_class: object | None = None) -> dict[str, object]:
+        """Validate a route without creating an order or talking to a broker.
+
+        Both the strategy workbench and the trading terminal use this method.  It
+        deliberately performs only deterministic capability checks: price,
+        quantity and stop/take-profit validation still occurs immediately before
+        an order is submitted with a server-side quote.
+        """
+        capability = self.capability(broker_id)
+        if capability.status is not BrokerStatus.ENABLED:
+            raise TradingBrokerNotAvailableError(f"Broker '{broker_id}' is not enabled")
+        if asset_class is not None and asset_class not in capability.asset_classes:
+            raise TradingOrderValidationError("The selected Broker does not support this asset class")
+        return capability.to_dict()
+
     async def list_orders(self, broker_id: str) -> list[dict[str, object]]:
         return [order.to_dict() for order in await self._brokers.create(broker_id).list_orders()]
 
