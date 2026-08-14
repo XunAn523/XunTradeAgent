@@ -1095,6 +1095,21 @@ body {
   border-bottom: 0;
 }
 
+/* The percentage cell carries the shared positive/negative color class.  It
+   must remain a table cell, otherwise `inline-flex` shrinks its bottom seam
+   and makes this column's divider differ from the rest of Market Watch. */
+.watchlist-table td.is-positive,
+.watchlist-table td.is-negative {
+  display: table-cell;
+  vertical-align: middle;
+}
+
+.watchlist-table td.is-positive > svg,
+.watchlist-table td.is-negative > svg {
+  margin-right: 3px;
+  vertical-align: -2px;
+}
+
 @media (max-width: 1180px) {
   .market-header__stats {
     display: none;
