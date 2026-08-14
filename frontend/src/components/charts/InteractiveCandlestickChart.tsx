@@ -25,7 +25,7 @@ type PriceBar = {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
   turnover: number | null;
   volumeUnit: string;
 };
@@ -76,7 +76,7 @@ function toPriceBars(bars: CanonicalMarketBar[]): PriceBar[] {
     const low = Number(bar.low);
     const close = Number(bar.close);
     if (![open, high, low, close].every(Number.isFinite)) return result;
-    const parsedVolume = Number(bar.volume ?? 0);
+    const parsedVolume = bar.volume === null ? null : Number(bar.volume);
     const parsedTurnover = bar.turnover === null ? null : Number(bar.turnover);
     result.push({
       index: result.length,
@@ -85,7 +85,10 @@ function toPriceBars(bars: CanonicalMarketBar[]): PriceBar[] {
       high,
       low,
       close,
-      volume: Number.isFinite(parsedVolume) && parsedVolume > 0 ? parsedVolume : 0,
+      // Some public FX sources intentionally leave volume empty because they
+      // do not expose a trustworthy traded-volume series. Keep it missing
+      // instead of rendering a misleading zero in a nominal LOT unit.
+      volume: parsedVolume !== null && Number.isFinite(parsedVolume) && parsedVolume >= 0 ? parsedVolume : null,
       turnover: parsedTurnover !== null && Number.isFinite(parsedTurnover) ? parsedTurnover : null,
       volumeUnit: bar.volume_unit,
     });
@@ -140,7 +143,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const priceMax = rawHigh + rawRange * 0.1;
   const priceMin = rawLow - rawRange * 0.1;
   const priceRange = Math.max(priceMax - priceMin, 0.000001);
-  const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume));
+  const hasReportedVolume = series.some((bar) => bar.volume !== null);
+  const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume ?? 0));
   const precision = Math.min(8, Math.max(2, ...visible.map((bar) => (String(bar.close).split('.')[1]?.length ?? 0))));
   const latest = visible.at(-1) ?? series.at(-1);
 
@@ -298,7 +302,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         preserveAspectRatio="xMidYMid meet"
         className="interactive-candle-chart__svg"
         role="img"
-        aria-label={`${name} ${symbol} ${timeframe} K线图，含成交量、缩放、平移和画线工具`}
+        aria-label={`${name} ${symbol} ${timeframe} K线图，${hasReportedVolume ? '含成交量、' : '当前数据源未提供真实成交量，'}缩放、平移和画线工具`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -310,10 +314,17 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <rect x="0" y="0" width={CHART.width} height={CHART.height} className="interactive-candle-chart__background" />
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={CHART.priceTop + CHART.priceHeight * fraction} y2={CHART.priceTop + CHART.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={CHART.priceTop + CHART.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         <line x1={CHART.left} x2={plotRight} y1={CHART.volumeTop - 15} y2={CHART.volumeTop - 15} className="interactive-candle-chart__separator" />
-        <text x={CHART.left} y={CHART.volumeTop - 23} className="interactive-candle-chart__volume-label">成交量 {latest?.volumeUnit ?? ''}</text>
-        <text x={plotRight + 10} y={CHART.volumeTop + 6} className="interactive-candle-chart__axis">{formatCompact(volumeMax)}</text>
-        <text x={plotRight + 10} y={CHART.volumeTop + CHART.volumeHeight + 1} className="interactive-candle-chart__axis">0</text>
-        <g clipPath={`url(#${volumeClipId})`}>{visible.map((bar) => { const up = bar.close >= bar.open; const y = yForVolume(bar.volume); return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'} />; })}</g>
+        {hasReportedVolume ? <>
+          <text x={CHART.left} y={CHART.volumeTop - 23} className="interactive-candle-chart__volume-label">成交量 {latest?.volumeUnit ?? ''}</text>
+          <text x={plotRight + 10} y={CHART.volumeTop + 6} className="interactive-candle-chart__axis">{formatCompact(volumeMax)}</text>
+          <text x={plotRight + 10} y={CHART.volumeTop + CHART.volumeHeight + 1} className="interactive-candle-chart__axis">0</text>
+          <g clipPath={`url(#${volumeClipId})`}>{visible.map((bar) => {
+            if (bar.volume === null) return null;
+            const up = bar.close >= bar.open;
+            const y = yForVolume(bar.volume);
+            return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'} />;
+          })}</g>
+        </> : <text x={(CHART.left + plotRight) / 2} y={CHART.volumeTop + CHART.volumeHeight / 2} textAnchor="middle" className="interactive-candle-chart__hint">当前数据源未提供真实成交量</text>}
         <g clipPath={`url(#${priceClipId})`}>
           {visible.map((bar) => {
             const up = bar.close >= bar.open;
@@ -331,6 +342,6 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <text x={CHART.left} y={CHART.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
     </div>
-    {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span><span>量 <b>{formatCompact(detailBar.volume)} {detailBar.volumeUnit}</b></span><span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}
+    {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span>{hasReportedVolume ? <span>量 <b>{detailBar.volume === null ? '—' : formatCompact(detailBar.volume)} {detailBar.volumeUnit}</b></span> : <span>量 <b>数据源未提供</b></span>}<span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}
   </div>;
 }
