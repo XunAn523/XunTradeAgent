@@ -671,7 +671,7 @@ export default function ResearchRunPage() {
             </section>
 
             <div className="research-secondary-grid">
-              <section className="research-kline-card" aria-label="Agent 输入快照 K 线">
+              <section className="research-kline-card research-kline-card--snapshot" aria-label="Agent 输入快照 K 线">
                 <header>
                   <span><CandlestickChart size={15} /> 输入快照 K 线</span>
                   <small>{snapshot ? `${displayTarget} · ${snapshot.timeframe} · ${snapshot.closed_bar_count} 根已闭合` : '等待后端快照'}</small>

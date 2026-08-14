@@ -402,6 +402,91 @@
   .research-live-turn-card { min-height: 280px; }
 }
 
+/* Snapshot K-line is an input panel, not a small preview.  Its header stays
+   legible and the desktop workspace gives the chart a proportionate frame
+   before placing the live event console below the stage panel. */
+.research-kline-card--snapshot {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.research-kline-card--snapshot > header {
+  flex: 0 0 39px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: 12px;
+}
+
+.research-kline-card--snapshot > header > span,
+.research-kline-card--snapshot > header > small {
+  min-width: 0;
+}
+
+.research-kline-card--snapshot > header > small {
+  max-width: min(54%, 370px);
+  text-align: right;
+}
+
+.research-kline-card--snapshot .interactive-candle-chart--compact {
+  min-width: 0;
+}
+
+@media (min-width: 1101px) and (min-height: 900px) {
+  .research-stream {
+    grid-template-columns: minmax(0, 1.42fr) minmax(300px, .78fr);
+    grid-template-rows: minmax(454px, 1.18fr) minmax(190px, .62fr);
+    grid-template-areas:
+      "chart stage"
+      "events events";
+  }
+
+  .research-kline-card--snapshot {
+    grid-area: chart;
+  }
+
+  .research-stage-card {
+    grid-area: stage;
+  }
+
+  .research-secondary-grid .research-live-turn-card {
+    grid-area: events;
+  }
+
+  .research-kline-card--snapshot .interactive-candle-chart--compact {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .research-kline-card--snapshot .interactive-candle-chart--compact .interactive-candle-chart__surface {
+    min-height: 0;
+    display: grid;
+    flex: 1;
+    place-items: center;
+  }
+
+  .research-kline-card--snapshot .interactive-candle-chart--compact .interactive-candle-chart__svg {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .research-kline-card--snapshot > header {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .research-kline-card--snapshot > header > small {
+    max-width: 52%;
+  }
+}
+
 /* PA-style conversational treatment backed only by server-sent audit events. */
 .research-activity-card--stream > header small { color: var(--color-profit); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; }
 .research-activity-card--stream .message--stream { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; animation: research-stream-in .18s ease-out both; }
