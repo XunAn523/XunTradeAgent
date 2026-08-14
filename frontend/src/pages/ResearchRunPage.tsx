@@ -617,7 +617,7 @@ export default function ResearchRunPage() {
               ) : (
                 <div className="research-decision-brief">
                   <div><span>策略立场</span><strong>{run?.decision?.stance ?? '—'}</strong><p>{run ? '来自后端 Stage 2 决策记录。' : '尚未生成决策。'}</p></div>
-                  <div><span>保护语义</span><strong>{run?.signal?.protection_mode ?? '—'}</strong><p>{run?.signal ? `止损字段：${run.signal.stop_loss_price ?? 'null'}；止盈可选。` : '尚未生成信号。'}</p></div>
+                  <div><span>保护语义</span><strong>{run?.signal?.protection_mode ?? '—'}</strong><p>{run?.signal ? `止损字段：${run.signal.stop_loss_price ?? '未设置'}；止盈可选。` : '尚未生成信号。'}</p></div>
                 </div>
               )}
 
@@ -736,7 +736,7 @@ export default function ResearchRunPage() {
           <section className="decision-score-card"><div><span>市场诊断置信度</span><strong>{run?.diagnosis?.confidence ?? '—'}<small>/100</small></strong></div><div><span>交易决策置信度</span><strong>{run?.decision?.confidence ?? '—'}<small>/100</small></strong></div></section>
           <section className="decision-diagnosis-card"><header><Gauge size={15} /><span>市场诊断摘要</span></header><dl><div><dt>方向</dt><dd className={run?.diagnosis?.trend.direction === 'BEARISH' ? 'is-loss' : 'is-profit'}>{run?.diagnosis?.trend.label ?? '—'}</dd></div><div><dt>支撑</dt><dd>{run?.diagnosis?.key_levels.support ?? '—'}</dd></div><div><dt>波动</dt><dd>{run?.diagnosis?.volatility.label ?? '—'}</dd></div></dl></section>
           <section className="decision-trace-card"><header><Workflow size={15} /><span>准入路径</span></header>{run?.decision?.decision_trace?.length ? run.decision.decision_trace.slice(-4).map((node, index, nodes) => <div className="decision-trace-node" key={`${node.node_id}-${index}`}><span>{node.node_id}</span><strong>{node.question} · {node.answer}</strong>{index < nodes.length - 1 && <i />}</div>) : <p className="research-empty-state">尚未生成后端决策树。</p>}</section>
-          <section className="standard-signal-card"><header><span><Sparkles size={14} /> 标准 TradeSignal</span><small>{run?.signal?.status ?? '未生成'}</small></header><div className="standard-signal-card__direction"><span>倾向</span><strong>{run?.signal?.trade_action ?? '—'}</strong></div><dl><div><dt>标的</dt><dd>{run?.signal?.instrument_id ?? '—'}</dd></div><div><dt>入场参考</dt><dd>{run?.signal?.entry_price ?? '—'}</dd></div><div><dt>止损价格</dt><dd className="is-loss">{run?.signal ? run.signal.stop_loss_price ?? 'null（NO_STOP）' : '—'}</dd></div><div><dt>止盈价格</dt><dd>{run?.signal?.take_profits?.[0] ?? '—'} <small>可选</small></dd></div></dl></section>
+          <section className="standard-signal-card"><header><span><Sparkles size={14} /> 标准 TradeSignal</span><small>{run?.signal?.status ?? '未生成'}</small></header><div className="standard-signal-card__direction"><span>倾向</span><strong>{run?.signal?.trade_action ?? '—'}</strong></div><dl><div><dt>标的</dt><dd>{run?.signal?.instrument_id ?? '—'}</dd></div><div><dt>入场参考</dt><dd>{run?.signal?.entry_price ?? '—'}</dd></div><div><dt>止损价格</dt><dd className="is-loss">{run?.signal ? run.signal.stop_loss_price ?? '未设置（NO_STOP）' : '—'}</dd></div><div><dt>止盈价格</dt><dd>{run?.signal?.take_profits?.[0] ?? '—'} <small>可选</small></dd></div></dl></section>
           <div className="audit-card"><ShieldAlert size={17} /><div><strong>{run?.signal ? `风险预算 ${run.signal.risk_budget.currency} ${run.signal.risk_budget.amount}` : '未创建信号'}</strong><p>{apiError ?? (run?.signal?.status === 'observation_only' ? '该实时来源仅支持观察性分析，订单路径已禁用。' : run ? '研究信号尚未进入交易中台。' : '等待后端快照与研究回合。')}</p></div></div>
         </aside>
       </div>
