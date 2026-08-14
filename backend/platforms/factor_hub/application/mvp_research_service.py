@@ -19,6 +19,13 @@ from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.factor_hub.adapters.alpha_master_runtime import profile as alpha_master_profile
+from platforms.factor_hub.application.strategy_runtime import (
+    default_entry_rules,
+    default_exit_rules,
+    normalize_risk_rules,
+    positions_for_strategy,
+    strategy_signal,
+)
 from platforms.shared.kernel.errors import CacheMissError
 from platforms.shared.kernel.ids import new_uuid7
 
@@ -386,7 +393,7 @@ class MvpResearchService:
             factor["state"] = "PUBLISHED"
             return self._public_factor(factor)
 
-    async def create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
+    async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
         async with self._lock:
             factor = self._factors.get(factor_id)
             if not factor or factor["state"] != "PUBLISHED":
@@ -395,15 +402,124 @@ class MvpResearchService:
             self._strategies[strategy["strategy_id"]] = strategy
             return dict(strategy)
 
-    async def list_strategies(self) -> list[dict[str, Any]]:
+    async def _legacy_list_strategies(self) -> list[dict[str, Any]]:
         async with self._lock:
             return [dict(item) for item in self._strategies.values()]
+
+    async def create_strategy(
+        self,
+        factor_id: str,
+        name: str,
+        risk_rules: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            factor = self._factors.get(factor_id)
+            if not factor or factor["state"] != "PUBLISHED":
+                raise ValueError("strategy requires a published factor revision")
+            clean_name = name.strip() or f"{factor['formula']} strategy"
+            if any(item["name"].casefold() == clean_name.casefold() for item in self._strategies.values()):
+                raise ValueError("strategy name already exists")
+            snapshot = self._snapshots.get(factor["snapshot_id"])
+            if snapshot is None:
+                raise ValueError("strategy input snapshot is unavailable")
+            now = datetime.now(timezone.utc).isoformat()
+            strategy = {
+                "strategy_id": new_uuid7(), "revision": 1, "name": clean_name, "state": "ACTIVE",
+                "deployment_channel": "RESEARCH", "factor_id": factor_id, "factor_revision": factor["revision"],
+                "snapshot_id": factor["snapshot_id"], "snapshot_hash": snapshot.content_hash,
+                "revision_state": "PUBLISHED", "provider_id": snapshot.provider_id,
+                "instrument_id": snapshot.instrument_id, "asset_class": snapshot.instrument_id.split(":", 1)[0],
+                "timeframe": snapshot.timeframe, "entry_rules": default_entry_rules(), "exit_rules": default_exit_rules(),
+                "risk_rules": normalize_risk_rules(risk_rules), "created_at": now, "updated_at": now,
+                "last_signal": None, "signals": [], "revision_note": None,
+            }
+            self._strategies[strategy["strategy_id"]] = strategy
+            self._evaluate_memory_strategy(strategy, factor, snapshot)
+            return self._public_strategy(strategy)
+
+    async def list_strategies(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            return [self._public_strategy(item) for item in sorted(self._strategies.values(), key=lambda item: item["created_at"], reverse=True)]
+
+    async def get_strategy(self, strategy_id: str) -> dict[str, Any] | None:
+        async with self._lock:
+            strategy = self._strategies.get(strategy_id)
+            return self._public_strategy(strategy) if strategy else None
+
+    async def set_strategy_state(self, strategy_id: str, state: str) -> dict[str, Any]:
+        if state not in {"ACTIVE", "PAUSED", "ARCHIVED"}:
+            raise ValueError("strategy state must be ACTIVE, PAUSED or ARCHIVED")
+        async with self._lock:
+            strategy = self._strategies.get(strategy_id)
+            if strategy is None:
+                raise ValueError("strategy was not found")
+            strategy["state"] = state
+            strategy["updated_at"] = datetime.now(timezone.utc).isoformat()
+            return self._public_strategy(strategy)
+
+    async def create_strategy_revision(
+        self,
+        strategy_id: str,
+        factor_id: str,
+        risk_rules: dict[str, Any] | None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock:
+            strategy = self._strategies.get(strategy_id)
+            factor = self._factors.get(factor_id)
+            if strategy is None:
+                raise ValueError("strategy was not found")
+            if not factor or factor["state"] != "PUBLISHED":
+                raise ValueError("strategy revision requires a published factor")
+            snapshot = self._snapshots.get(factor["snapshot_id"])
+            if snapshot is None:
+                raise ValueError("strategy input snapshot is unavailable")
+            strategy.update({
+                "revision": int(strategy["revision"]) + 1, "factor_id": factor_id,
+                "factor_revision": factor["revision"], "snapshot_id": factor["snapshot_id"],
+                "snapshot_hash": snapshot.content_hash, "revision_state": "PUBLISHED",
+                "provider_id": snapshot.provider_id, "instrument_id": snapshot.instrument_id,
+                "asset_class": snapshot.instrument_id.split(":", 1)[0], "timeframe": snapshot.timeframe,
+                "risk_rules": normalize_risk_rules(risk_rules), "revision_note": (note or "").strip() or None,
+                "updated_at": datetime.now(timezone.utc).isoformat(), "last_signal": None,
+            })
+            self._evaluate_memory_strategy(strategy, factor, snapshot)
+            return self._public_strategy(strategy)
+
+    async def evaluate_strategy(self, strategy_id: str) -> dict[str, Any]:
+        async with self._lock:
+            strategy = self._strategies.get(strategy_id)
+            if strategy is None:
+                raise ValueError("strategy was not found")
+            if strategy["state"] != "ACTIVE":
+                return self._public_strategy(strategy)
+            factor = self._factors.get(strategy["factor_id"])
+            snapshot = self._snapshots.get(strategy["snapshot_id"])
+            if factor is None or snapshot is None:
+                raise ValueError("strategy input is unavailable")
+            self._evaluate_memory_strategy(strategy, factor, snapshot)
+            return self._public_strategy(strategy)
+
+    async def evaluate_active_strategies(self) -> list[dict[str, Any]]:
+        async with self._lock:
+            results: list[dict[str, Any]] = []
+            for strategy in self._strategies.values():
+                if strategy["state"] != "ACTIVE":
+                    continue
+                factor = self._factors.get(strategy["factor_id"])
+                snapshot = self._snapshots.get(strategy["snapshot_id"])
+                if factor is not None and snapshot is not None:
+                    self._evaluate_memory_strategy(strategy, factor, snapshot)
+                results.append(self._public_strategy(strategy))
+            return results
 
     async def create_backtest(
         self, mode: str, resource_id: str, initial_cash: float, initial_position: float
     ) -> dict[str, Any]:
         async with self._lock:
             factor: dict[str, Any] | None
+            strategy: dict[str, Any] | None = None
             if mode == "strategy":
                 strategy = self._strategies.get(resource_id)
                 factor = self._factors.get(strategy["factor_id"]) if strategy else None
@@ -416,13 +532,16 @@ class MvpResearchService:
                 raise ValueError("backtest input snapshot is unavailable")
             replay = replay_ohlc_backtest(
                 bars=snapshot.bars,
-                positions=list(factor["positions"]),
+                positions=positions_for_strategy(
+                    list(factor["positions"]), strategy["entry_rules"], strategy["exit_rules"], strategy["risk_rules"],
+                ) if strategy else list(factor["positions"]),
                 initial_cash=initial_cash,
                 initial_position=initial_position,
             )
             result = {
                 "run_id": new_uuid7(), "mode": mode, "resource_id": resource_id, "state": "COMPLETED",
-                "factor_id": factor["factor_id"], "snapshot_id": factor["snapshot_id"],
+                "factor_id": factor["factor_id"], "strategy_revision": strategy["revision"] if strategy else None,
+                "snapshot_id": factor["snapshot_id"],
                 "snapshot_hash": factor["snapshot_hash"], "initial_cash": initial_cash,
                 "initial_position": initial_position, **replay,
                 "created_at": datetime.now(timezone.utc).isoformat(), "fill_policy": "next_open_target_exposure_v1",
@@ -461,6 +580,45 @@ class MvpResearchService:
             },
             alpha_master_profile().to_dict(),
         ]
+
+    @staticmethod
+    def _public_strategy(value: dict[str, Any] | None) -> dict[str, Any]:
+        if value is None:
+            return {}
+        return {
+            key: value.get(key)
+            for key in (
+                "strategy_id", "revision", "name", "state", "revision_state", "deployment_channel", "factor_id", "factor_revision",
+                "snapshot_id", "snapshot_hash", "provider_id", "instrument_id", "asset_class", "timeframe", "entry_rules", "exit_rules",
+                "risk_rules", "revision_note", "created_at", "updated_at", "last_evaluated_at", "last_signal_at", "last_signal",
+            )
+        } | {"signal_count": len(value.get("signals", [])), "recent_signals": list(value.get("signals", []))[-8:]}
+
+    def _evaluate_memory_strategy(
+        self, strategy: dict[str, Any], factor: dict[str, Any], snapshot: _Snapshot,
+    ) -> None:
+        positions = positions_for_strategy(
+            list(factor["positions"]), strategy["entry_rules"], strategy["exit_rules"], strategy["risk_rules"],
+        )
+        latest_bar = snapshot.bars[-1]
+        existing = strategy.get("last_signal")
+        if existing and existing.get("bar_open_time") == latest_bar["open_time"] and existing.get("bar_revision") == latest_bar["revision"]:
+            strategy["last_evaluated_at"] = datetime.now(timezone.utc).isoformat()
+            return
+        signal = strategy_signal(
+            strategy_id=strategy["strategy_id"], strategy_revision=strategy["revision"], factor_id=factor["factor_id"],
+            provider_id=snapshot.provider_id, instrument_id=snapshot.instrument_id,
+            asset_class=snapshot.instrument_id.split(":", 1)[0], timeframe=snapshot.timeframe,
+            snapshot_id=snapshot.snapshot_id, snapshot_hash=snapshot.content_hash,
+            open_time=str(latest_bar["open_time"]), bar_revision=int(latest_bar["revision"]),
+            target_exposure=positions[-1], risk_rules=strategy["risk_rules"],
+        )
+        signal["signal_id"] = new_uuid7()
+        strategy["last_signal"] = signal
+        strategy.setdefault("signals", []).append(signal)
+        strategy["last_evaluated_at"] = signal["generated_at"]
+        strategy["last_signal_at"] = signal["generated_at"]
+        strategy["updated_at"] = signal["generated_at"]
 
     @staticmethod
     def _signal_for_factor(factor: dict[str, Any]) -> dict[str, Any]:

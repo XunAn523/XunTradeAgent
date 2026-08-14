@@ -1,5 +1,6 @@
 import { Activity, ChartNoAxesCombined, CircleAlert, Play, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { createBacktest, listFactors, listStrategies, type Backtest, type Factor, type Strategy } from '../services/mvpApi';
 import './pages.css';
 
@@ -16,10 +17,13 @@ function EquityCurve({ values }: { values: number[] }) {
 }
 
 export default function BacktestPage() {
-  const [mode, setMode] = useState<'factor' | 'strategy'>('factor');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedMode = searchParams.get('mode') === 'strategy' ? 'strategy' : 'factor';
+  const requestedResource = searchParams.get('resource') ?? '';
+  const [mode, setMode] = useState<'factor' | 'strategy'>(requestedMode);
   const [factors, setFactors] = useState<Factor[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
-  const [resource, setResource] = useState('');
+  const [resource, setResource] = useState(requestedResource);
   const [initialCash, setInitialCash] = useState('');
   const [initialPosition, setInitialPosition] = useState('');
   const [run, setRun] = useState<Backtest | null>(null);
@@ -42,7 +46,18 @@ export default function BacktestPage() {
     setStrategies(strategyResult.strategies);
   };
   useEffect(() => { void refresh().catch((error: Error) => setNotice(error.message)); }, []);
-  useEffect(() => { setResource(''); setRun(null); }, [mode]);
+  useEffect(() => {
+    setMode(requestedMode);
+    setResource(requestedResource);
+    setRun(null);
+  }, [requestedMode, requestedResource]);
+
+  const selectMode = (nextMode: 'factor' | 'strategy') => {
+    setMode(nextMode);
+    setResource('');
+    setRun(null);
+    setSearchParams(nextMode === 'factor' ? {} : { mode: nextMode });
+  };
 
   const start = async () => {
     if (!validInputs) return;
@@ -66,7 +81,7 @@ export default function BacktestPage() {
     </header>
     <section className="backtest-console__launch">
       <div className="backtest-console__launch-title"><ChartNoAxesCombined size={17} /><div><strong>启动回测</strong><span>信号在 t 收盘后确定，并在 t+1 开盘价调仓。</span></div></div>
-      <label><span>回测类型</span><select value={mode} onChange={(event) => setMode(event.target.value as 'factor' | 'strategy')}><option value="factor">因子回测</option><option value="strategy">策略回测</option></select></label>
+      <label><span>回测类型</span><select value={mode} onChange={(event) => selectMode(event.target.value as 'factor' | 'strategy')}><option value="factor">因子回测</option><option value="strategy">策略回测</option></select></label>
       <label className="backtest-console__resource"><span>版本</span><select value={resource} onChange={(event) => setResource(event.target.value)}><option value="" disabled>选择已发布 revision</option>{options.map(([id, title]) => <option key={id} value={id}>{id} · {title}</option>)}</select></label>
       <label><span>初始资金</span><input type="number" min="0" step="0.01" inputMode="decimal" value={initialCash} onChange={(event) => setInitialCash(event.target.value)} placeholder="例如 100000" /></label>
       <label><span>初始持仓（数量）</span><input type="number" step="any" inputMode="decimal" value={initialPosition} onChange={(event) => setInitialPosition(event.target.value)} placeholder="例如 0" /></label>

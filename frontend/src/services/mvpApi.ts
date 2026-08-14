@@ -5,7 +5,48 @@ const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').r
 export type FactorCoefficientSummary = { latest_factor_value: number; target_exposure: number; mean: number; stddev: number; positive_ratio: number; direction: 'LONG' | 'SHORT' | 'FLAT' };
 export type Factor = { factor_id: string; revision: number; formula: string; family: string; engine_id: string; state: 'VALIDATED' | 'PUBLISHED'; metrics: Record<string, number>; coefficient_summary: FactorCoefficientSummary; coefficient_series: number[]; equity_curve: number[]; trades: Array<{ index: number; direction: string; price: number; exposure: number }>; snapshot_id: string; snapshot_hash: string };
 export type FactorRun = { run_id: string; state: string; provider_id: string; instrument_id: string; timeframe: string; snapshot_id: string; snapshot_hash: string; created_at: string; candidates: Factor[]; events: Array<{ sequence: number; type: string; message: string }> };
-export type Strategy = { strategy_id: string; revision: number; name: string; state: string; factor_id: string; snapshot_id: string; created_at: string; last_signal: { direction: string; target_exposure: number } };
+export type StrategyRiskRules = {
+  max_target_exposure: number;
+  stop_loss_price: string | null;
+  take_profit_price: string | null;
+  time_in_force: 'DAY' | 'GTC';
+};
+export type StrategySignal = {
+  schema_version: string;
+  signal_id: string;
+  strategy_id: string;
+  strategy_revision: number;
+  factor_id: string;
+  provider_id: string;
+  instrument_id: string;
+  asset_class: string;
+  timeframe: string;
+  snapshot_id: string;
+  snapshot_hash: string;
+  bar_open_time: string;
+  bar_revision: number;
+  action: 'ENTER_LONG' | 'ENTER_SHORT' | 'EXIT_TO_FLAT';
+  side: 'BUY' | 'SELL' | null;
+  position_effect: 'OPEN' | 'CLOSE';
+  order_type: 'MARKET';
+  target_exposure: number;
+  stop_loss_price: string | null;
+  take_profit_price: string | null;
+  time_in_force: 'DAY' | 'GTC';
+  confidence: number;
+  expires_at: string;
+  execution_scope: 'RESEARCH';
+  status: 'RESEARCH_ONLY';
+  generated_at: string;
+};
+export type Strategy = {
+  strategy_id: string; revision: number; name: string; state: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+  revision_state: string; deployment_channel: 'RESEARCH'; factor_id: string; factor_revision: number;
+  snapshot_id: string; snapshot_hash: string; provider_id: string; instrument_id: string; asset_class: string; timeframe: string;
+  entry_rules: Record<string, unknown>; exit_rules: Record<string, unknown>; risk_rules: StrategyRiskRules;
+  revision_note: string | null; created_at: string; updated_at: string; last_evaluated_at: string | null; last_signal_at: string | null;
+  last_signal: StrategySignal | null; signal_count: number; recent_signals: StrategySignal[];
+};
 export type BacktestTrade = {
   sequence: number;
   index: number;
@@ -22,7 +63,7 @@ export type BacktestTrade = {
   cash_after: number;
 };
 export type Backtest = {
-  run_id: string; mode: string; resource_id: string; state: string; factor_id: string;
+  run_id: string; mode: string; resource_id: string; state: string; factor_id: string; strategy_revision: number | null;
   snapshot_id: string; snapshot_hash: string; initial_cash: number; initial_position: number;
   final_cash: number; final_position: number; metrics: Record<string, number>; equity_curve: number[];
   trades: BacktestTrade[]; created_at: string; fill_policy: string;
@@ -50,7 +91,17 @@ export const listStrategies = () => request<{ strategies: Strategy[] }>('/v1/str
 export const getWorkspaceOverview = () => request<{ overview: { factor_runs: number; factors: number; published_factors: number; strategies: number; backtests: number; updated_at: string } }>('/v1/workspace/overview');
 export const createFactorRun = (payload: { provider_id: string; instrument_id: string; timeframe: CanonicalTimeframe; bar_limit: number; engine_id?: string }) => request<{ run?: FactorRun; state?: 'PENDING'; retry_after_ms?: number; message?: string }>('/v1/factor-runs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(payload) });
 export const publishFactor = (factorId: string) => request<{ factor: Factor }>(`/v1/factors/${encodeURIComponent(factorId)}/publish`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() } });
-export const createStrategy = (factorId: string, name: string) => request<{ strategy: Strategy }>('/v1/strategies', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ factor_id: factorId, name }) });
+export const createStrategy = (payload: {
+  factor_id: string; name: string; max_target_exposure: number; stop_loss_price: number | null;
+  take_profit_price: number | null; time_in_force: 'DAY' | 'GTC';
+}) => request<{ strategy: Strategy }>('/v1/strategies', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(payload) });
+export const getStrategy = (strategyId: string) => request<{ strategy: Strategy }>(`/v1/strategies/${encodeURIComponent(strategyId)}`);
+export const setStrategyState = (strategyId: string, state: 'ACTIVE' | 'PAUSED' | 'ARCHIVED') => request<{ strategy: Strategy }>(`/v1/strategies/${encodeURIComponent(strategyId)}/state`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state }) });
+export const createStrategyRevision = (strategyId: string, payload: {
+  factor_id: string; max_target_exposure: number; stop_loss_price: number | null; take_profit_price: number | null;
+  time_in_force: 'DAY' | 'GTC'; revision_note: string;
+}) => request<{ strategy: Strategy }>(`/v1/strategies/${encodeURIComponent(strategyId)}/revisions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+export const evaluateStrategy = (strategyId: string) => request<{ strategy?: Strategy; state?: 'PENDING'; retry_after_ms?: number; message?: string }>(`/v1/strategies/${encodeURIComponent(strategyId)}/evaluate`, { method: 'POST' });
 export const createBacktest = (
   mode: 'factor' | 'strategy', resourceId: string, initialCash: number, initialPosition: number,
 ) => request<{ run: Backtest }>('/v1/backtest-runs', {

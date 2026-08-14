@@ -26,6 +26,13 @@ from platforms.factor_hub.application.mvp_research_service import (
     ResearchEngineUnavailableError,
     replay_ohlc_backtest,
 )
+from platforms.factor_hub.application.strategy_runtime import (
+    default_entry_rules,
+    default_exit_rules,
+    normalize_risk_rules,
+    positions_for_strategy,
+    strategy_signal,
+)
 from platforms.shared.adapters.postgres.artifact_repository import PostgresArtifactRepository
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
 from platforms.shared.kernel.events import EventEnvelope
@@ -171,7 +178,7 @@ class PostgresResearchService:
             factor["state"] = "PUBLISHED"
         return factor
 
-    async def create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
+    async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
         factor = await self._read_json_artifact("factor", factor_id, "result")
         if factor is None or not await self._factor_is_published(factor_id):
             raise ValueError("策略只能引用已发布的因子版本")
@@ -231,7 +238,7 @@ class PostgresResearchService:
         await self._store_json_artifact("strategy", strategy_id, "result", strategy)
         return strategy
 
-    async def list_strategies(self) -> list[dict[str, Any]]:
+    async def _legacy_list_strategies(self) -> list[dict[str, Any]]:
         pool = await self._get_pool()
         rows = await pool.fetch(
             "select strategy_id from strategy.strategies where tenant_id = $1::uuid order by created_at desc",
@@ -243,18 +250,340 @@ class PostgresResearchService:
             if (value := await self._read_json_artifact("strategy", str(row["strategy_id"]), "result")) is not None
         ]
 
+    async def create_strategy(
+        self,
+        factor_id: str,
+        name: str,
+        risk_rules: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        clean_name = name.strip()
+        factor = await self._read_json_artifact("factor", factor_id, "result")
+        if factor is None or not await self._factor_is_published(factor_id):
+            raise ValueError("strategy requires a published factor revision")
+        clean_name = clean_name or f"{factor['formula']} strategy"
+        context = await self._strategy_market_context(factor_id, int(factor.get("revision", 1)))
+        key = idempotency_key or new_uuid7()
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                previous = await connection.fetchval(
+                    "select resource_id from core.idempotency_keys where tenant_id = $1::uuid and scope = 'strategy.create' and idempotency_key = $2",
+                    LOCAL_TENANT_ID, key,
+                )
+                if previous is not None:
+                    existing = await self.get_strategy(str(previous))
+                    if existing is not None:
+                        return existing
+                conflict = await connection.fetchval(
+                    "select 1 from strategy.strategies where tenant_id = $1::uuid and lower(name) = lower($2)",
+                    LOCAL_TENANT_ID, clean_name,
+                )
+                if conflict:
+                    raise ValueError("strategy name already exists")
+                strategy_id = new_uuid7()
+                entry_rules, exit_rules, normalized_risk = default_entry_rules(), default_exit_rules(), normalize_risk_rules(risk_rules)
+                await connection.execute(
+                    """
+                    insert into strategy.strategies (
+                        strategy_id, tenant_id, owner_principal_id, name, state, current_revision
+                    ) values ($1::uuid, $2::uuid, $3::uuid, $4, 'ACTIVE', 1)
+                    """,
+                    strategy_id, LOCAL_TENANT_ID, _LOCAL_PRINCIPAL_ID, clean_name,
+                )
+                revision_hash = self._hash_json({
+                    "strategy_id": strategy_id, "revision": 1, "factor_id": factor_id,
+                    "entry_rules": entry_rules, "exit_rules": exit_rules, "risk_rules": normalized_risk,
+                })
+                await connection.execute(
+                    """
+                    insert into strategy.strategy_revisions (
+                        strategy_id, revision, factor_id, factor_revision, entry_rules, exit_rules,
+                        risk_rules, data_profile_id, state, revision_hash
+                    ) values ($1::uuid, 1, $2::uuid, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7::uuid, 'PUBLISHED', $8)
+                    """,
+                    strategy_id, factor_id, context["factor_revision"], json.dumps(entry_rules), json.dumps(exit_rules),
+                    json.dumps(normalized_risk), context["data_profile_id"], revision_hash,
+                )
+                await connection.execute(
+                    """
+                    insert into strategy.strategy_publications (
+                        publication_id, strategy_id, strategy_revision, channel, state, approved_by, approved_at
+                    ) values ($1::uuid, $2::uuid, 1, 'RESEARCH', 'PUBLISHED', $3::uuid, now())
+                    on conflict (strategy_id, strategy_revision, channel) do update
+                        set state = 'PUBLISHED', approved_by = excluded.approved_by, approved_at = excluded.approved_at
+                    """,
+                    new_uuid7(), strategy_id, _LOCAL_PRINCIPAL_ID,
+                )
+                event = EventEnvelope.create(
+                    "strategy.revision.published.v1", {"strategy_id": strategy_id, "revision": 1},
+                    dedup_key=f"{strategy_id}:1", tenant_id=LOCAL_TENANT_ID,
+                )
+                await self._outbox.append(event, aggregate_type="strategy", aggregate_id=strategy_id, connection=connection)
+                await connection.execute(
+                    """
+                    insert into core.idempotency_keys (
+                        tenant_id, scope, idempotency_key, request_hash, resource_type, resource_id, expires_at
+                    ) values ($1::uuid, 'strategy.create', $2, $3, 'strategy', $4::uuid, now() + interval '7 days')
+                    """,
+                    LOCAL_TENANT_ID, key,
+                    hashlib.sha256(f"{factor_id}:{clean_name}:{json.dumps(normalized_risk, sort_keys=True)}".encode()).hexdigest(),
+                    strategy_id,
+                )
+        await self._store_json_artifact("strategy", strategy_id, "definition", {
+            "strategy_id": strategy_id, "revision": 1, "name": clean_name, "factor_id": factor_id,
+            "entry_rules": entry_rules, "exit_rules": exit_rules, "risk_rules": normalized_risk,
+            "deployment_channel": "RESEARCH", "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        try:
+            return await self.evaluate_strategy(strategy_id)
+        except ResearchDataPendingError:
+            # Registration and publication are durable even when the next
+            # closed-bar snapshot is still being collected.
+            return (await self.get_strategy(strategy_id)) or {"strategy_id": strategy_id, "state": "ACTIVE"}
+
+    async def list_strategies(self) -> list[dict[str, Any]]:
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            "select strategy_id from strategy.strategies where tenant_id = $1::uuid order by created_at desc",
+            LOCAL_TENANT_ID,
+        )
+        return [value for row in rows if (value := await self.get_strategy(str(row["strategy_id"]))) is not None]
+
+    async def get_strategy(self, strategy_id: str) -> dict[str, Any] | None:
+        pool = await self._get_pool()
+        row = await pool.fetchrow(
+            """
+            select s.strategy_id, s.name, s.state as strategy_state, s.current_revision, s.created_at, s.updated_at,
+                   s.last_evaluated_at, s.last_signal_at, r.factor_id, r.factor_revision, r.entry_rules, r.exit_rules,
+                   r.risk_rules, r.revision_note, r.state as revision_state, fr.dataset_snapshot_id as snapshot_id,
+                   ds.snapshot_hash, dp.provider_id, dp.asset_class, member.instrument_id, member.timeframe
+              from strategy.strategies s
+              join strategy.strategy_revisions r on r.strategy_id = s.strategy_id and r.revision = s.current_revision
+              join factor.factor_revisions fr on fr.factor_id = r.factor_id and fr.revision = r.factor_revision
+              join market.dataset_snapshots ds on ds.snapshot_id = fr.dataset_snapshot_id
+              join market.data_profiles dp on dp.data_profile_id = r.data_profile_id
+              join market.dataset_snapshot_members member on member.snapshot_id = fr.dataset_snapshot_id
+             where s.strategy_id = $1::uuid and s.tenant_id = $2::uuid
+             order by member.timeframe asc
+             limit 1
+            """,
+            strategy_id, LOCAL_TENANT_ID,
+        )
+        if row is None:
+            return None
+        recent_rows = await pool.fetch(
+            """
+            select signal_artifact_id from strategy.strategy_signal_runs
+             where strategy_id = $1::uuid and strategy_revision = $2 and state = 'SUCCEEDED'
+             order by generated_at desc limit 8
+            """,
+            strategy_id, row["current_revision"],
+        )
+        signals: list[dict[str, Any]] = []
+        for signal_row in recent_rows:
+            artifact_id = signal_row["signal_artifact_id"]
+            if artifact_id is None:
+                continue
+            artifact = await self._artifacts.find(str(artifact_id))
+            if artifact is not None:
+                signals.append(json.loads((await self._artifact_store.open_verified(artifact)).decode("utf-8")))
+        return {
+            "strategy_id": str(row["strategy_id"]), "revision": row["current_revision"], "name": row["name"],
+            "state": row["strategy_state"], "revision_state": row["revision_state"], "deployment_channel": "RESEARCH",
+            "factor_id": str(row["factor_id"]), "factor_revision": row["factor_revision"], "snapshot_id": str(row["snapshot_id"]),
+            "snapshot_hash": row["snapshot_hash"], "provider_id": row["provider_id"], "asset_class": row["asset_class"],
+            "instrument_id": row["instrument_id"], "timeframe": row["timeframe"],
+            "entry_rules": self._json_object(row["entry_rules"]),
+            "exit_rules": self._json_object(row["exit_rules"]),
+            "risk_rules": normalize_risk_rules(self._json_object(row["risk_rules"])),
+            "revision_note": row["revision_note"],
+            "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat(),
+            "last_evaluated_at": row["last_evaluated_at"].isoformat() if row["last_evaluated_at"] else None,
+            "last_signal_at": row["last_signal_at"].isoformat() if row["last_signal_at"] else None,
+            "last_signal": signals[0] if signals else None, "signal_count": await pool.fetchval(
+                "select count(*) from strategy.strategy_signal_runs where strategy_id = $1::uuid and strategy_revision = $2",
+                strategy_id, row["current_revision"],
+            ), "recent_signals": signals,
+        }
+
+    async def set_strategy_state(self, strategy_id: str, state: str) -> dict[str, Any]:
+        if state not in {"ACTIVE", "PAUSED", "ARCHIVED"}:
+            raise ValueError("strategy state must be ACTIVE, PAUSED or ARCHIVED")
+        pool = await self._get_pool()
+        result = await pool.execute(
+            "update strategy.strategies set state = $1, updated_at = now() where strategy_id = $2::uuid and tenant_id = $3::uuid",
+            state, strategy_id, LOCAL_TENANT_ID,
+        )
+        if result == "UPDATE 0":
+            raise ValueError("strategy was not found")
+        value = await self.get_strategy(strategy_id)
+        if value is None:
+            raise ValueError("strategy was not found")
+        return value
+
+    async def create_strategy_revision(
+        self, strategy_id: str, factor_id: str, risk_rules: dict[str, Any] | None, note: str | None = None,
+    ) -> dict[str, Any]:
+        strategy = await self.get_strategy(strategy_id)
+        factor = await self._read_json_artifact("factor", factor_id, "result")
+        if strategy is None:
+            raise ValueError("strategy was not found")
+        if factor is None or not await self._factor_is_published(factor_id):
+            raise ValueError("strategy revision requires a published factor")
+        context = await self._strategy_market_context(factor_id, int(factor.get("revision", 1)))
+        risk = normalize_risk_rules(risk_rules)
+        revision = int(strategy["revision"]) + 1
+        entry_rules, exit_rules = default_entry_rules(), default_exit_rules()
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                revision_hash = self._hash_json({"strategy_id": strategy_id, "revision": revision, "factor_id": factor_id, "risk_rules": risk})
+                await connection.execute(
+                    """
+                    insert into strategy.strategy_revisions (
+                        strategy_id, revision, factor_id, factor_revision, entry_rules, exit_rules,
+                        risk_rules, revision_note, data_profile_id, state, revision_hash
+                    ) values ($1::uuid, $2, $3::uuid, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9::uuid, 'PUBLISHED', $10)
+                    """,
+                    strategy_id, revision, factor_id, context["factor_revision"], json.dumps(entry_rules), json.dumps(exit_rules),
+                    json.dumps(risk), (note or "").strip() or None, context["data_profile_id"], revision_hash,
+                )
+                await connection.execute(
+                    """
+                    insert into strategy.strategy_publications (
+                        publication_id, strategy_id, strategy_revision, channel, state, approved_by, approved_at
+                    ) values ($1::uuid, $2::uuid, $3, 'RESEARCH', 'PUBLISHED', $4::uuid, now())
+                    on conflict (strategy_id, strategy_revision, channel) do update
+                        set state = 'PUBLISHED', approved_by = excluded.approved_by, approved_at = excluded.approved_at
+                    """,
+                    new_uuid7(), strategy_id, revision, _LOCAL_PRINCIPAL_ID,
+                )
+                await connection.execute(
+                    "update strategy.strategies set current_revision = $1, state = 'ACTIVE', updated_at = now() where strategy_id = $2::uuid",
+                    revision, strategy_id,
+                )
+                event = EventEnvelope.create(
+                    "strategy.revision.published.v1", {"strategy_id": strategy_id, "revision": revision},
+                    dedup_key=f"{strategy_id}:{revision}", tenant_id=LOCAL_TENANT_ID,
+                )
+                await self._outbox.append(event, aggregate_type="strategy", aggregate_id=strategy_id, connection=connection)
+        try:
+            return await self.evaluate_strategy(strategy_id)
+        except ResearchDataPendingError:
+            return (await self.get_strategy(strategy_id)) or {"strategy_id": strategy_id, "state": "ACTIVE"}
+
+    async def evaluate_strategy(self, strategy_id: str) -> dict[str, Any]:
+        strategy = await self.get_strategy(strategy_id)
+        if strategy is None:
+            raise ValueError("strategy was not found")
+        if strategy["state"] != "ACTIVE":
+            return strategy
+        snapshot = await self._snapshots.create(
+            SnapshotRequest(
+                provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"],
+                timeframe=CanonicalTimeframe(strategy["timeframe"]), min_bars=40, max_bars=500,
+            ), idempotency_key=f"strategy-evaluate:{strategy_id}:{strategy['revision']}:{new_uuid7()}",
+        )
+        bars = await self._read_parquet_rows(snapshot["parquet_artifact_id"])
+        factor = await self._read_json_artifact("factor", strategy["factor_id"], "result")
+        if factor is None:
+            raise ValueError("strategy factor artifact is unavailable")
+        calculated = MvpResearchService.deterministic_run_from_snapshot(
+            provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"],
+            timeframe=CanonicalTimeframe(strategy["timeframe"]), snapshot_id=snapshot["snapshot_id"],
+            snapshot_hash=snapshot["snapshot_hash"], created_at=snapshot["created_at"], bars=bars,
+        )
+        candidate = next((item for item in calculated["candidates"] if item["formula"] == factor["formula"]), None)
+        if candidate is None:
+            raise ValueError("strategy factor formula is unavailable in the deterministic runtime")
+        positions = positions_for_strategy(candidate["positions"], strategy["entry_rules"], strategy["exit_rules"], strategy["risk_rules"])
+        latest_bar = bars[-1]
+        signal = strategy_signal(
+            strategy_id=strategy_id, strategy_revision=int(strategy["revision"]), factor_id=strategy["factor_id"],
+            provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"], asset_class=strategy["asset_class"],
+            timeframe=strategy["timeframe"], snapshot_id=snapshot["snapshot_id"], snapshot_hash=snapshot["snapshot_hash"],
+            open_time=str(latest_bar["open_time"]), bar_revision=int(latest_bar["revision"]), target_exposure=positions[-1],
+            risk_rules=strategy["risk_rules"],
+        )
+        signal["signal_id"] = new_uuid7()
+        signal_hash = self._hash_json(signal)
+        pool = await self._get_pool()
+        existing = await pool.fetchval(
+            """
+            select signal_artifact_id from strategy.strategy_signal_runs
+             where strategy_id = $1::uuid and strategy_revision = $2 and instrument_id = $3 and timeframe = $4
+               and open_time = $5::timestamptz and bar_revision = $6
+            """,
+            strategy_id, strategy["revision"], strategy["instrument_id"], strategy["timeframe"], latest_bar["open_time"], latest_bar["revision"],
+        )
+        if existing is not None:
+            await pool.execute("update strategy.strategies set last_evaluated_at = now() where strategy_id = $1::uuid", strategy_id)
+            return (await self.get_strategy(strategy_id)) or strategy
+        artifact = await self._store_json_artifact("strategy_signal", signal["signal_id"], "signal", signal)
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                inserted = await connection.execute(
+                    """
+                    insert into strategy.strategy_signal_runs (
+                        signal_run_id, event_id, strategy_id, strategy_revision, instrument_id, timeframe, open_time,
+                        bar_revision, snapshot_id, signal_artifact_id, signal_hash, state, generated_at
+                    ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::timestamptz, $8, $9::uuid, $10::uuid, $11, 'SUCCEEDED', now())
+                    on conflict (strategy_id, strategy_revision, instrument_id, timeframe, open_time, bar_revision) do nothing
+                    """,
+                    signal["signal_id"], new_uuid7(), strategy_id, strategy["revision"], strategy["instrument_id"],
+                    strategy["timeframe"], latest_bar["open_time"], latest_bar["revision"], snapshot["snapshot_id"],
+                    artifact.artifact_id, signal_hash,
+                )
+                if inserted == "INSERT 0 1":
+                    await connection.execute(
+                        "update strategy.strategies set last_evaluated_at = now(), last_signal_at = now(), updated_at = now() where strategy_id = $1::uuid",
+                        strategy_id,
+                    )
+                    event = EventEnvelope.create(
+                        "strategy.signal.created.v1", {"strategy_id": strategy_id, "signal_id": signal["signal_id"], "snapshot_id": snapshot["snapshot_id"]},
+                        dedup_key=signal_hash, tenant_id=LOCAL_TENANT_ID,
+                    )
+                    await self._outbox.append(event, aggregate_type="strategy_signal", aggregate_id=signal["signal_id"], connection=connection)
+                else:
+                    await connection.execute(
+                        "update strategy.strategies set last_evaluated_at = now() where strategy_id = $1::uuid",
+                        strategy_id,
+                    )
+        return (await self.get_strategy(strategy_id)) or strategy
+
+    async def evaluate_active_strategies(self) -> list[dict[str, Any]]:
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            "select strategy_id from strategy.strategies where tenant_id = $1::uuid and state = 'ACTIVE' order by updated_at asc",
+            LOCAL_TENANT_ID,
+        )
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                results.append(await self.evaluate_strategy(str(row["strategy_id"])))
+            except (ResearchDataPendingError, ValueError):
+                value = await self.get_strategy(str(row["strategy_id"]))
+                if value is not None:
+                    results.append(value)
+        return results
+
     async def create_backtest(
         self, mode: str, resource_id: str, initial_cash: float, initial_position: float
     ) -> dict[str, Any]:
+        strategy: dict[str, Any] | None = None
         if mode == "strategy":
-            strategy = await self._read_json_artifact("strategy", resource_id, "result")
+            strategy = await self.get_strategy(resource_id)
             factor_id = strategy["factor_id"] if strategy else None
         else:
             factor_id = resource_id
         factor = await self._read_json_artifact("factor", factor_id, "result") if factor_id else None
         if factor is None:
             raise ValueError("未找到可回测的因子或策略版本")
-        replay = await self._replay_backtest(factor, initial_cash, initial_position)
+        strategy_positions = positions_for_strategy(
+            list(factor["positions"]), strategy["entry_rules"], strategy["exit_rules"], strategy["risk_rules"],
+        ) if strategy else None
+        replay = await self._replay_backtest(factor, initial_cash, initial_position, strategy_positions)
         backtest_run_id = new_uuid7()
         result = {
             "run_id": backtest_run_id,
@@ -262,6 +591,7 @@ class PostgresResearchService:
             "resource_id": resource_id,
             "state": "COMPLETED",
             "factor_id": factor_id,
+            "strategy_revision": strategy["revision"] if strategy else None,
             "snapshot_id": factor["snapshot_id"],
             "snapshot_hash": factor["snapshot_hash"],
             "initial_cash": initial_cash,
@@ -288,14 +618,15 @@ class PostgresResearchService:
                         backtest_run_id, tenant_id, idempotency_key, resource_type, resource_id, resource_revision,
                         dataset_snapshot_id, backtest_profile_id, backtest_profile_revision, engine_id, state,
                         summary_metrics, started_at, finished_at
-                    ) values ($1::uuid, $2::uuid, $3, $4, $5::uuid, 1, $6::uuid, $7::uuid, 1,
-                              'deterministic_ohlc_v2', 'SUCCEEDED', $8::jsonb, now(), now())
+                    ) values ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6, $7::uuid, $8::uuid, 1,
+                              'deterministic_ohlc_v2', 'SUCCEEDED', $9::jsonb, now(), now())
                     """,
                     backtest_run_id,
                     LOCAL_TENANT_ID,
                     backtest_run_id,
                     "STRATEGY" if mode == "strategy" else "FACTOR",
                     resource_id,
+                    strategy["revision"] if strategy else 1,
                     factor["snapshot_id"],
                     profile_id,
                     json.dumps(result["metrics"]),
@@ -467,6 +798,25 @@ class PostgresResearchService:
                     candidate["factor_id"], name, raw, run_id,
                 )
 
+    async def _strategy_market_context(self, factor_id: str, factor_revision: int) -> dict[str, Any]:
+        pool = await self._get_pool()
+        row = await pool.fetchrow(
+            """
+            select fr.revision as factor_revision, fr.dataset_snapshot_id as snapshot_id, dp.data_profile_id,
+                   dp.provider_id, dp.asset_class, member.instrument_id, member.timeframe
+              from factor.factor_revisions fr
+              join market.dataset_snapshots ds on ds.snapshot_id = fr.dataset_snapshot_id and ds.state = 'READY'
+              join market.data_profiles dp on dp.data_profile_id = ds.data_profile_id
+              join market.dataset_snapshot_members member on member.snapshot_id = ds.snapshot_id
+             where fr.factor_id = $1::uuid and fr.revision = $2
+             order by member.timeframe asc limit 1
+            """,
+            factor_id, factor_revision,
+        )
+        if row is None:
+            raise ValueError("factor revision does not have a READY market snapshot")
+        return {key: str(row[key]) if key in {"snapshot_id", "data_profile_id"} else row[key] for key in row.keys()}
+
     async def _ensure_data_profile(self, connection: Any, provider_id: str, asset_class: str) -> str:
         await connection.execute(
             """
@@ -626,7 +976,11 @@ class PostgresResearchService:
         return rows
 
     async def _replay_backtest(
-        self, factor: dict[str, Any], initial_cash: float, initial_position: float
+        self,
+        factor: dict[str, Any],
+        initial_cash: float,
+        initial_position: float,
+        positions: list[float] | None = None,
     ) -> dict[str, Any]:
         pool = await self._get_pool()
         artifact_id = await pool.fetchval(
@@ -638,7 +992,7 @@ class PostgresResearchService:
         bars = await self._read_parquet_rows(str(artifact_id))
         return replay_ohlc_backtest(
             bars=bars,
-            positions=list(factor["positions"]),
+            positions=positions if positions is not None else list(factor["positions"]),
             initial_cash=initial_cash,
             initial_position=initial_position,
         )
@@ -675,6 +1029,14 @@ class PostgresResearchService:
     @staticmethod
     def _hash_json(value: dict[str, Any]) -> str:
         return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _json_object(value: Any) -> dict[str, Any]:
+        """Accept asyncpg JSONB strings as well as already-decoded mappings."""
+        decoded = json.loads(value) if isinstance(value, str) else value
+        if not isinstance(decoded, dict):
+            raise ValueError("strategy rule payload must be a JSON object")
+        return dict(decoded)
 
     @staticmethod
     def _signal_for_factor(factor: dict[str, Any]) -> dict[str, Any]:

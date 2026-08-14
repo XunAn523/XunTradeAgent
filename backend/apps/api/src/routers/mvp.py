@@ -26,6 +26,27 @@ class FactorRunRequest(BaseModel):
 class StrategyRequest(BaseModel):
     factor_id: str = Field(min_length=1, max_length=80)
     name: str = Field(default="", max_length=120)
+    max_target_exposure: float = Field(default=1.0, gt=0, le=1)
+    # The normalized signal always carries this key; a null value is valid.
+    stop_loss_price: float | None = Field(default=None, gt=0)
+    take_profit_price: float | None = Field(default=None, gt=0)
+    time_in_force: str = Field(default="DAY", pattern="^(DAY|GTC)$")
+
+    def risk_rules(self) -> dict[str, object]:
+        return {
+            "max_target_exposure": self.max_target_exposure,
+            "stop_loss_price": self.stop_loss_price,
+            "take_profit_price": self.take_profit_price,
+            "time_in_force": self.time_in_force,
+        }
+
+
+class StrategyStateRequest(BaseModel):
+    state: str = Field(pattern="^(ACTIVE|PAUSED|ARCHIVED)$")
+
+
+class StrategyRevisionRequest(StrategyRequest):
+    revision_note: str = Field(default="", max_length=240)
 
 
 class BacktestRequest(BaseModel):
@@ -100,11 +121,62 @@ async def list_strategies(services: MvpServices = Depends(get_mvp_services)) -> 
 
 
 @router.post("/strategies", status_code=201)
-async def create_strategy(payload: StrategyRequest, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+async def create_strategy(
+    payload: StrategyRequest,
+    services: MvpServices = Depends(get_mvp_services),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=8, max_length=160),
+) -> dict[str, object]:
     try:
-        return {"strategy": await services.research.create_strategy(payload.factor_id, payload.name)}
+        return {"strategy": await services.research.create_strategy(
+            payload.factor_id, payload.name, payload.risk_rules(), idempotency_key,
+        )}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/strategies/{strategy_id}")
+async def get_strategy(strategy_id: str, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+    value = await services.research.get_strategy(strategy_id)
+    if value is None:
+        raise HTTPException(status_code=404, detail="Strategy not found")
+    return {"strategy": value}
+
+
+@router.patch("/strategies/{strategy_id}/state")
+async def update_strategy_state(
+    strategy_id: str, payload: StrategyStateRequest, services: MvpServices = Depends(get_mvp_services),
+) -> dict[str, object]:
+    try:
+        return {"strategy": await services.research.set_strategy_state(strategy_id, payload.state)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/strategies/{strategy_id}/revisions", status_code=201)
+async def create_strategy_revision(
+    strategy_id: str, payload: StrategyRevisionRequest, services: MvpServices = Depends(get_mvp_services),
+) -> dict[str, object]:
+    try:
+        return {"strategy": await services.research.create_strategy_revision(
+            strategy_id, payload.factor_id, payload.risk_rules(), payload.revision_note,
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/strategies/{strategy_id}/evaluate")
+async def evaluate_strategy(strategy_id: str, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+    try:
+        return {"strategy": await services.research.evaluate_strategy(strategy_id)}
+    except ResearchDataPendingError:
+        return {"state": "PENDING", "retry_after_ms": 500, "message": "closed-bar data collection is pending"}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/strategy-runs/evaluate-active")
+async def evaluate_active_strategies(services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+    return {"strategies": await services.research.evaluate_active_strategies()}
 
 
 @router.post("/backtest-runs", status_code=201)
