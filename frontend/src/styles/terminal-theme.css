@@ -2274,3 +2274,38 @@
     min-height: 0;
   }
 }
+
+/* Charts are terminal work surfaces: every visible layer joins at square seams. */
+:is(
+  .interactive-candle-chart,
+  .interactive-candle-chart__toolbar,
+  .interactive-candle-chart__tools,
+  .interactive-candle-chart__actions,
+  .interactive-candle-chart__toolbar button,
+  .interactive-candle-chart__surface,
+  .interactive-candle-chart__svg,
+  .interactive-candle-chart__readout,
+  .market-chart-card,
+  .market-data-layout,
+  .market-chart-meta,
+  .market-search-empty,
+  .terminal-chart-panel,
+  .terminal-chart-panel__header,
+  .terminal-quote-strip,
+  .terminal-chart,
+  .terminal-chart-empty,
+  .terminal-chart-panel__footer,
+  .watchlist-detail-chart,
+  .watchlist-detail-chart > header,
+  .watchlist-detail-chart__state,
+  .research-kline-card,
+  .research-kline-card > header,
+  .research-kline-card .research-empty-state,
+  .factor-console__chart,
+  .factor-console__empty-chart,
+  .backtest-console__chart,
+  .backtest-console__empty-chart
+) {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
