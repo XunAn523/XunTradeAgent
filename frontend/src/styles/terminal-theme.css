@@ -25,25 +25,6 @@
   --radius-lg: 0;
 }
 
-html,
-body,
-#root {
-  background: var(--color-bg-page);
-}
-
-body {
-  font-size: 13px;
-}
-
-::-webkit-scrollbar-thumb {
-  border-radius: 0;
-  background: #39404b;
-}
-
-::-webkit-scrollbar-track {
-  background: #090b0e;
-}
-
 /* Application frame ----------------------------------------------------- */
 .app-shell,
 .app-main {
@@ -1284,5 +1265,413 @@ body {
 
   .order-card .price-grid div:nth-child(-n + 2) {
     border-bottom: 1px solid var(--color-border-muted);
+  }
+}
+
+/* Final flat-workspace precedence.  This sits after feature styles so every
+   route renders as a joined terminal surface rather than nested card stacks. */
+.workspace-page .strategy-summary,
+.workspace-page .workspace-grid,
+.watchlist-summary,
+.watchlist-layout,
+.strategy-authoring-create,
+.strategy-authoring-layout,
+.factor-console__launch,
+.backtest-console__launch,
+.factor-console__workbench,
+.backtest-console__report,
+.factor-console__coefficient-grid,
+.order-reader {
+  gap: 0 !important;
+  border-inline: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.workspace-page .strategy-summary,
+.workspace-page .workspace-grid,
+.watchlist-summary,
+.strategy-authoring-create,
+.factor-console__launch,
+.backtest-console__launch,
+.factor-console__workbench,
+.backtest-console__report,
+.factor-console__coefficient-grid,
+.order-reader {
+  border-block: 1px solid var(--color-border-muted) !important;
+  background: transparent !important;
+}
+
+.workspace-page .strategy-summary > div,
+.workspace-page .workspace-card,
+.watchlist-summary > div,
+.strategy-authoring-create > *,
+.factor-console__launch > *,
+.backtest-console__launch > *,
+.factor-console__coefficient-grid > article {
+  border: 0 !important;
+  border-right: 1px solid var(--color-border-muted) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #0d0f12 !important;
+}
+
+.workspace-page .strategy-summary > div:last-child,
+.workspace-page .workspace-card:last-child,
+.watchlist-summary > div:last-child,
+.strategy-authoring-create > *:last-child,
+.factor-console__launch > *:last-child,
+.backtest-console__launch > *:last-child,
+.factor-console__coefficient-grid > article:last-child {
+  border-right: 0 !important;
+}
+
+.workspace-page .factor-mining-notice,
+.paper-page .factor-mining-notice {
+  margin-top: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-muted);
+  border-radius: 0;
+  background: #0a0c0f;
+}
+
+/* Direct grid workspaces keep exactly one shared seam between panes. */
+.factor-console__workbench,
+.backtest-console__report,
+.factor-console__coefficient-grid {
+  gap: 1px !important;
+  background: var(--color-border-muted) !important;
+}
+
+/* A chart is a work surface.  Its toolbar and readout use separators instead
+   of wrapping the graphic in a second rounded panel. */
+.market-chart-card,
+.market-data-layout,
+.market-chart-card .interactive-candle-chart,
+.watchlist-detail-chart,
+.watchlist-detail-chart .interactive-candle-chart--compact,
+.research-kline-card .interactive-candle-chart--compact {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.market-chart-card .interactive-candle-chart {
+  margin: 0;
+}
+
+.market-chart-card .interactive-candle-chart__toolbar,
+.market-chart-card .interactive-candle-chart__readout,
+.watchlist-detail-chart > header,
+.watchlist-detail-chart .interactive-candle-chart__readout,
+.research-kline-card .interactive-candle-chart__readout {
+  border-color: var(--color-border-muted);
+  background: #0a0c0f;
+}
+
+.market-chart-card .interactive-candle-chart__toolbar {
+  border-top: 1px solid var(--color-border-muted);
+}
+
+.market-quick-jump > p {
+  margin: 0;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+
+.market-quick-jump__list {
+  gap: 0;
+}
+
+.market-quick-jump__item {
+  border-radius: 0;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+
+.market-quick-jump__item:last-child {
+  border-bottom: 0;
+}
+
+/* Watchlist uses one joined hierarchy strip and a table/inspector split. */
+.watchlist-groups {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border: 0 !important;
+  border-bottom: 1px solid var(--color-border-muted) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #0d0f12 !important;
+}
+
+.watchlist-market-level,
+.watchlist-group-level {
+  margin-inline: -10px;
+  border-top: 1px solid var(--color-border-muted);
+  border-radius: 0;
+  background: transparent;
+}
+
+.watchlist-group-list {
+  gap: 0;
+  background: transparent;
+}
+
+.watchlist-group-card {
+  border: 0 !important;
+  border-right: 1px solid var(--color-border-muted) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.watchlist-group-card:last-child {
+  border-right: 0 !important;
+}
+
+.watchlist-table-card,
+.watchlist-detail {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #0d0f12 !important;
+}
+
+.watchlist-detail {
+  border-left: 1px solid var(--color-border-muted) !important;
+}
+
+.watchlist-table-card__header,
+.watchlist-detail__title {
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0a0c0f;
+}
+
+.watchlist-table th,
+.watchlist-table td {
+  border-bottom-color: var(--color-border-muted);
+}
+
+.watchlist-detail__chart-stack {
+  border: 0;
+  background: #090b0e;
+}
+
+.watchlist-detail-chart + .watchlist-detail-chart {
+  border-top: 1px solid var(--color-border-muted) !important;
+}
+
+.watchlist-detail__note {
+  border: 0;
+  border-left: 2px solid var(--color-accent-primary);
+  border-radius: 0;
+  background: #0a0c0f;
+}
+
+/* Agent workbench: only the primary pane seams remain. */
+.research-stage-card,
+.research-kline-card,
+.research-live-turn-card,
+.research-reasoning-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #0d0f12 !important;
+}
+
+.research-stage-card > header,
+.research-kline-card > header,
+.research-live-turn-card__header,
+.research-reasoning-card > header {
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0a0c0f;
+}
+
+.research-diagnosis-grid,
+.research-decision-brief,
+.decision-score-card {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid var(--color-border-muted);
+  background: transparent;
+}
+
+.research-diagnosis-grid article,
+.research-decision-brief > div,
+.decision-score-card > div {
+  border: 0 !important;
+  border-right: 1px solid var(--color-border-muted) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.research-diagnosis-grid article:last-child,
+.research-decision-brief > div:last-child,
+.decision-score-card > div:last-child {
+  border-right: 0 !important;
+}
+
+.research-reasoning-card {
+  border-bottom: 1px solid var(--color-border-muted) !important;
+}
+
+.research-reasoning-list {
+  gap: 0;
+}
+
+.research-reasoning-list article {
+  border: 0;
+  border-bottom: 1px solid var(--color-border-muted);
+  border-radius: 0;
+  background: transparent;
+}
+
+.research-reasoning-list article:last-child {
+  border-bottom: 0;
+}
+
+.research-tool-list {
+  padding-block: 0;
+}
+
+.decision-pane--workbench {
+  border-left: 1px solid var(--color-border-muted) !important;
+  background: #0d0f12;
+}
+
+.standard-signal-card__direction {
+  margin-block: 8px;
+  padding-block: 8px;
+  border: 0 !important;
+  border-block: 1px solid rgba(15, 237, 190, .25) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.decision-pane--workbench .audit-card,
+.backtest-console__audit {
+  border: 0;
+  border-left: 2px solid #eab308;
+  border-radius: 0;
+  background: rgba(234, 179, 8, .05);
+}
+
+.backtest-console__audit {
+  border-left-color: var(--color-profit);
+  background: rgba(15, 237, 190, .04);
+}
+
+/* The authored-strategy console is a joined three-pane editor. */
+.strategy-authoring-layout {
+  border-bottom: 1px solid var(--color-border-muted);
+  background: transparent;
+}
+
+.strategy-authoring-registry,
+.strategy-authoring-main,
+.strategy-authoring-route,
+.strategy-detail--empty {
+  border: 0 !important;
+  border-right: 1px solid var(--color-border-muted) !important;
+  border-radius: 0 !important;
+  background: #0d0f12;
+}
+
+.strategy-authoring-route {
+  border-right: 0 !important;
+}
+
+.strategy-authoring-validation ul,
+.strategy-authoring-route__bindings p {
+  border-inline: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.strategy-authoring-route__bindings p {
+  margin: 0;
+  border-top: 1px solid var(--color-border-muted);
+}
+
+/* Factor, backtest and paper become continuous consoles and ledgers. */
+.factor-console__candidates,
+.backtest-console__trades {
+  border-inline: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.factor-console__panel,
+.backtest-console__equity-panel,
+.backtest-console__metrics,
+.backtest-console__trades {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #0d0f12;
+}
+
+.factor-console__panel > header,
+.backtest-console__equity-panel > header,
+.backtest-console__metrics > header,
+.backtest-console__trades > header,
+.factor-console__candidates > header {
+  border-bottom-color: var(--color-border-muted);
+  background: #0a0c0f;
+}
+
+.factor-console__engine-note {
+  border-inline: 0;
+  border-radius: 0;
+}
+
+.paper-banner {
+  border: 0;
+  border-left: 2px solid #eab308;
+  border-block: 1px solid rgba(234, 179, 8, .28);
+  border-radius: 0;
+}
+
+.order-card {
+  border: 0 !important;
+  border-bottom: 1px solid var(--color-border-muted) !important;
+  border-radius: 0 !important;
+  background: #0d0f12;
+}
+
+.order-card:last-child {
+  border-bottom: 0 !important;
+}
+
+@media (max-width: 1100px) {
+  .watchlist-detail,
+  .strategy-authoring-route {
+    border-top: 1px solid var(--color-border-muted) !important;
+    border-left: 0 !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .workspace-page .strategy-summary > div,
+  .workspace-page .workspace-card,
+  .watchlist-summary > div,
+  .research-diagnosis-grid article,
+  .research-decision-brief > div,
+  .decision-score-card > div,
+  .strategy-authoring-create > * {
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--color-border-muted) !important;
+  }
+
+  .workspace-page .strategy-summary > div:last-child,
+  .workspace-page .workspace-card:last-child,
+  .watchlist-summary > div:last-child,
+  .research-diagnosis-grid article:last-child,
+  .research-decision-brief > div:last-child,
+  .decision-score-card > div:last-child,
+  .strategy-authoring-create > *:last-child {
+    border-bottom: 0 !important;
+  }
+
+  .watchlist-group-card {
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--color-border-muted) !important;
   }
 }
