@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 
 from platforms.data_hub.adapters.providers.eastmoney_public.client import (
     EastMoneyHttpClient,
@@ -9,7 +10,11 @@ from platforms.data_hub.adapters.providers.eastmoney_public.client import (
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import EastMoneyWatchlistClient
 from platforms.data_hub.adapters.providers.eastmoney_public.provider import EastMoneyProvider
 from platforms.data_hub.factories.timeframe_mapping_factory import TimeframeMappingFactory
-from platforms.data_hub.ports.market_data_provider import ProviderOrderBookRequest
+from platforms.data_hub.domain.canonical_trade_tape import TradeSide
+from platforms.data_hub.ports.market_data_provider import (
+    ProviderOrderBookRequest,
+    ProviderTradeTapeRequest,
+)
 
 
 def test_watchlist_quote_parser_keeps_requested_order_and_normalizes_display_fields() -> None:
@@ -119,3 +124,54 @@ def test_eastmoney_order_book_request_uses_public_detail_profile_that_returns_l1
     assert detail_client.params["dect"] == "1"
     assert str(page.asks[0].price) == "1308.6"
     assert str(page.bids[0].price) == "1308.55"
+
+
+def test_eastmoney_trade_tape_parser_preserves_provider_prices_quantities_and_sides() -> None:
+    prints = EastMoneyProvider._trade_prints(
+        [
+            "09:30:01,1308.55,16,1,1",
+            "09:30:02,1308.60,12,1,2",
+            "09:30:03,1308.58,8,1,4",
+            "not-a-time,1308.58,8,1,1",
+        ],
+        datetime(2026, 8, 15, 2, 0, tzinfo=timezone.utc),
+        60,
+    )
+
+    assert [str(item.price) for item in prints] == ["1308.55", "1308.60", "1308.58"]
+    assert [str(item.quantity) for item in prints] == ["16", "12", "8"]
+    assert [item.side for item in prints] == [
+        TradeSide.BUY,
+        TradeSide.SELL,
+        TradeSide.NEUTRAL,
+    ]
+    assert prints[0].observed_at.isoformat() == "2026-08-15T01:30:01+00:00"
+
+
+def test_eastmoney_trade_tape_request_is_bounded_and_uses_only_public_detail_fields() -> None:
+    class CapturingTradeTapeClient:
+        params: dict[str, str] | None = None
+
+        async def fetch_stock_detail(self, params: dict[str, str]) -> EastMoneyHttpResponse:
+            self.params = params
+            return EastMoneyHttpResponse(
+                {"data": {"details": ["09:30:01,1308.55,16,1,1"]}},
+                "{}",
+                8,
+            )
+
+    detail_client = CapturingTradeTapeClient()
+    provider = EastMoneyProvider(
+        EastMoneyHttpClient(),
+        TimeframeMappingFactory(),
+        trade_tape_client=detail_client,  # type: ignore[arg-type]
+    )
+
+    page = asyncio.run(
+        provider.fetch_trade_tape(ProviderTradeTapeRequest(provider_symbol="1.600519", limit=60))
+    )
+
+    assert detail_client.params is not None
+    assert detail_client.params["secid"] == "1.600519"
+    assert detail_client.params["pos"] == "-60"
+    assert page.trades[0].side is TradeSide.BUY

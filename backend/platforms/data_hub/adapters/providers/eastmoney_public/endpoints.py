@@ -50,6 +50,13 @@ ORDER_BOOK_ENDPOINTS = (
     EastMoneyEndpoint("https://push2.eastmoney.com/api/qt/stock/get"),
 )
 
+# Public A-share recent-print endpoint.  It exposes the quote-page's bounded
+# transaction tape; no login, private channel, or execution data is used.
+TRADE_TAPE_ENDPOINTS = (
+    EastMoneyEndpoint("https://push2delay.eastmoney.com/api/qt/stock/details/get"),
+    EastMoneyEndpoint("https://push2.eastmoney.com/api/qt/stock/details/get"),
+)
+
 
 def eastmoney_headers(*, referer: str, logical_host: str | None = None) -> dict[str, str]:
     """Return bounded browser-compatible headers for public quote endpoints.

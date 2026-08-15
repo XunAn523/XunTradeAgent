@@ -11,9 +11,15 @@ from platforms.data_hub.domain.canonical_order_book import (
     OrderBookSnapshot,
     OrderBookSnapshotStatus,
 )
+from platforms.data_hub.domain.canonical_trade_tape import (
+    TradePrint,
+    TradeSide,
+    TradeTapeSnapshot,
+    TradeTapeSnapshotStatus,
+)
 from platforms.data_hub.domain.quality import QualityStatus
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
-from platforms.data_hub.ports.market_cache import CachedBars, CachedOrderBook
+from platforms.data_hub.ports.market_cache import CachedBars, CachedOrderBook, CachedTradeTape
 
 
 class RedisMarketCache:
@@ -70,6 +76,25 @@ class RedisMarketCache:
 
     async def set_order_book(
         self, key: str, value: CachedOrderBook, ttl_seconds: int
+    ) -> None:
+        payload = {
+            "snapshot": value.snapshot.to_dict(),
+            "created_at": value.created_at.isoformat(),
+        }
+        await self._client.set(key, json.dumps(payload, separators=(",", ":")), ex=ttl_seconds)
+
+    async def get_trade_tape(self, key: str) -> CachedTradeTape | None:
+        payload = await self._client.get(key)
+        if payload is None:
+            return None
+        data = json.loads(payload)
+        return CachedTradeTape(
+            snapshot=self._trade_tape_from_dict(data["snapshot"]),
+            created_at=datetime.fromisoformat(data["created_at"]),
+        )
+
+    async def set_trade_tape(
+        self, key: str, value: CachedTradeTape, ttl_seconds: int
     ) -> None:
         payload = {
             "snapshot": value.snapshot.to_dict(),
@@ -147,4 +172,35 @@ class RedisMarketCache:
             observed_at=datetime.fromisoformat(str(data["observed_at"])),
             provider_latency_ms=int(data["provider_latency_ms"]),
             snapshot_status=OrderBookSnapshotStatus(str(data["snapshot_status"])),
+        )
+
+    @staticmethod
+    def _trade_tape_from_dict(data: dict[str, object]) -> TradeTapeSnapshot:
+        rows = data.get("trades")
+        if not isinstance(rows, list):
+            raise ValueError("cached trade-tape rows are invalid")
+        trades = tuple(
+            TradePrint(
+                sequence=int(item["sequence"]),
+                observed_at=datetime.fromisoformat(str(item["observed_at"])),
+                price=Decimal(str(item["price"])),
+                quantity=(
+                    Decimal(str(item["quantity"]))
+                    if item.get("quantity") is not None
+                    else None
+                ),
+                side=TradeSide(str(item["side"])),
+            )
+            for item in rows
+            if isinstance(item, dict)
+        )
+        return TradeTapeSnapshot(
+            instrument_id=str(data["instrument_id"]),
+            provider_id=str(data["provider_id"]),
+            provider_schema_version=str(data["provider_schema_version"]),
+            trades=trades,
+            fetched_at=datetime.fromisoformat(str(data["fetched_at"])),
+            observed_at=datetime.fromisoformat(str(data["observed_at"])),
+            provider_latency_ms=int(data["provider_latency_ms"]),
+            snapshot_status=TradeTapeSnapshotStatus(str(data["snapshot_status"])),
         )

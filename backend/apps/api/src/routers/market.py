@@ -107,3 +107,28 @@ async def order_book(
                 "message": "已加入盘口采集队列，等待缓存快照。",
             },
         )
+
+
+@router.get("/trade-tape", response_model=None)
+async def trade_tape(
+    provider_id: str,
+    instrument_id: str,
+    limit: int = Query(default=60, ge=1, le=100),
+    services: MarketGatewayServices = Depends(get_market_services),
+) -> dict[str, object] | JSONResponse:
+    """Read cached public recent prints and enqueue one bounded refresh job."""
+
+    await services.collector.request_trade_tape(provider_id, instrument_id, limit)
+    try:
+        return (
+            await services.query_trade_tape.read_cached(provider_id, instrument_id, limit)
+        ).to_dict()
+    except CacheMissError:
+        return JSONResponse(
+            status_code=202,
+            content={
+                "state": "PENDING",
+                "retry_after_ms": 500,
+                "message": "已加入逐笔成交采集队列，等待缓存快照。",
+            },
+        )

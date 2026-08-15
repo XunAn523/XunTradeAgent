@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.application.query_order_book import OrderBookQueryService
+from platforms.data_hub.application.query_trade_tape import TradeTapeQueryService
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 
 
@@ -23,6 +24,7 @@ class _CollectionJob:
     bars_query: BarQuery | None = None
     provider_id: str | None = None
     instrument_id: str | None = None
+    trade_tape_limit: int | None = None
 
 
 class MarketDataCollector:
@@ -37,10 +39,12 @@ class MarketDataCollector:
         self,
         query_bars: MarketQueryService,
         query_order_book: OrderBookQueryService,
+        query_trade_tape: TradeTapeQueryService,
         watchlist: ManageWatchlist,
     ) -> None:
         self._query_bars = query_bars
         self._query_order_book = query_order_book
+        self._query_trade_tape = query_trade_tape
         self._watchlist = watchlist
         self._queue: asyncio.Queue[_CollectionJob] = asyncio.Queue()
         self._pending: set[str] = set()
@@ -90,6 +94,19 @@ class MarketDataCollector:
             )
         )
 
+    async def request_trade_tape(
+        self, provider_id: str, instrument_id: str, limit: int
+    ) -> None:
+        await self._enqueue(
+            _CollectionJob(
+                key=f"trade-tape:{provider_id}:{instrument_id}:{limit}",
+                kind="trade-tape",
+                provider_id=provider_id,
+                instrument_id=instrument_id,
+                trade_tape_limit=limit,
+            )
+        )
+
     async def request_watchlist_quotes(self) -> None:
         await self._enqueue(_CollectionJob(key="watchlist-quotes", kind="watchlist-quotes"))
 
@@ -112,6 +129,15 @@ class MarketDataCollector:
                     and job.instrument_id is not None
                 ):
                     await self._query_order_book.collect(job.provider_id, job.instrument_id)
+                elif (
+                    job.kind == "trade-tape"
+                    and job.provider_id is not None
+                    and job.instrument_id is not None
+                    and job.trade_tape_limit is not None
+                ):
+                    await self._query_trade_tape.collect(
+                        job.provider_id, job.instrument_id, job.trade_tape_limit
+                    )
                 elif job.kind == "watchlist-quotes":
                     await self._watchlist.collect_quotes()
             except Exception:

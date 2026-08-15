@@ -82,7 +82,7 @@ export type MarketCollectionPending = {
 };
 
 export function isMarketCollectionPending(
-  value: MarketBarsResult | MarketOrderBook | MarketCollectionPending,
+  value: MarketBarsResult | MarketOrderBook | MarketTradeTape | MarketCollectionPending,
 ): value is MarketCollectionPending {
   return 'state' in value && value.state === 'PENDING';
 }
@@ -103,6 +103,25 @@ export type MarketOrderBook = {
   provider_schema_version: string;
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
+  fetched_at: string;
+  observed_at: string;
+  provider_latency_ms: number;
+  snapshot_status: 'LIVE' | 'LAST_VALID_SNAPSHOT';
+};
+
+export type MarketTradePrint = {
+  sequence: number;
+  observed_at: string;
+  price: string;
+  quantity: string | null;
+  side: 'BUY' | 'SELL' | 'NEUTRAL' | 'UNKNOWN';
+};
+
+export type MarketTradeTape = {
+  instrument_id: string;
+  provider_id: string;
+  provider_schema_version: string;
+  trades: MarketTradePrint[];
   fetched_at: string;
   observed_at: string;
   provider_latency_ms: number;
@@ -299,5 +318,17 @@ export function getMarketOrderBook(
   return request<MarketOrderBook | MarketCollectionPending>('/v1/market/order-book', {
     provider_id: providerId,
     instrument_id: instrumentId,
+  });
+}
+
+export function getMarketTradeTape(
+  providerId: string,
+  instrumentId: string,
+  limit = 60,
+): Promise<MarketTradeTape | MarketCollectionPending> {
+  return request<MarketTradeTape | MarketCollectionPending>('/v1/market/trade-tape', {
+    provider_id: providerId,
+    instrument_id: instrumentId,
+    limit,
   });
 }

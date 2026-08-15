@@ -8,10 +8,14 @@ import {
   type WatchlistItem,
   addWatchlistItem,
   getMarketBars,
+  getMarketOrderBook,
+  getMarketTradeTape,
   isMarketCollectionPending,
   listMarketProviders,
   listWatchlistItems,
   type MarketBarsResult,
+  type MarketOrderBook,
+  type MarketTradeTape,
   MarketApiError,
   type MarketProvider,
   removeWatchlistItem,
@@ -19,6 +23,7 @@ import {
 } from '../services/marketApi';
 import { useSearchParams } from 'react-router-dom';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
+import MarketDepthTapePanel from '../components/market/MarketDepthTapePanel';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import {
   getRealtimePollingState,
@@ -142,6 +147,12 @@ export default function MarketCanvasPage() {
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [loadingBars, setLoadingBars] = useState(false);
   const [loadingLiveBars, setLoadingLiveBars] = useState(false);
+  const [orderBook, setOrderBook] = useState<MarketOrderBook | null>(null);
+  const [tradeTape, setTradeTape] = useState<MarketTradeTape | null>(null);
+  const [loadingOrderBook, setLoadingOrderBook] = useState(false);
+  const [loadingTradeTape, setLoadingTradeTape] = useState(false);
+  const [orderBookMessage, setOrderBookMessage] = useState('请选择标的以读取真实盘口。');
+  const [tradeTapeMessage, setTradeTapeMessage] = useState('请选择标的以读取真实逐笔成交。');
   const [marketRealtimeActive, setMarketRealtimeActive] = useState(false);
   const [watchlistRealtimeActive, setWatchlistRealtimeActive] = useState(false);
 
@@ -217,6 +228,83 @@ export default function MarketCanvasPage() {
     }
   }, []);
 
+  const loadOrderBook = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument) => {
+    const targetKey = `${provider.provider_id}:${instrument.instrument_id}`;
+    const isCurrentTarget = () => selectedInstrumentKeyRef.current === targetKey;
+    if (!provider.supported_data_kinds.includes('ORDER_BOOK')) {
+      if (isCurrentTarget()) {
+        setOrderBook(null);
+        setOrderBookMessage('当前数据源未声明盘口能力，未展示模拟数据。');
+      }
+      return;
+    }
+
+    setLoadingOrderBook(true);
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const result = await getMarketOrderBook(provider.provider_id, instrument.instrument_id);
+        if (!isCurrentTarget()) return;
+        if (!isMarketCollectionPending(result)) {
+          setOrderBook(result);
+          setOrderBookMessage(result.bids.length || result.asks.length ? '' : '当前来源未返回可展示的盘口档位。');
+          return;
+        }
+        setOrderBookMessage(result.message);
+        if (attempt < 4) await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(result.retry_after_ms, 250)));
+      }
+      if (isCurrentTarget()) setOrderBookMessage('盘口采集仍在等待缓存快照；将随下一次刷新继续读取。');
+    } catch (error) {
+      if (isCurrentTarget()) {
+        setOrderBook(null);
+        setOrderBookMessage(apiErrorMessage(error));
+      }
+    } finally {
+      if (isCurrentTarget()) setLoadingOrderBook(false);
+    }
+  }, []);
+
+  const loadTradeTape = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument) => {
+    const targetKey = `${provider.provider_id}:${instrument.instrument_id}`;
+    const isCurrentTarget = () => selectedInstrumentKeyRef.current === targetKey;
+    if (!provider.supported_data_kinds.includes('TICK')) {
+      if (isCurrentTarget()) {
+        setTradeTape(null);
+        setTradeTapeMessage('当前数据源未声明逐笔成交能力，未展示模拟成交。');
+      }
+      return;
+    }
+
+    setLoadingTradeTape(true);
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const result = await getMarketTradeTape(provider.provider_id, instrument.instrument_id);
+        if (!isCurrentTarget()) return;
+        if (!isMarketCollectionPending(result)) {
+          setTradeTape(result);
+          setTradeTapeMessage(result.trades.length ? '' : '当前来源未返回可展示的逐笔成交。');
+          return;
+        }
+        setTradeTapeMessage(result.message);
+        if (attempt < 4) await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(result.retry_after_ms, 250)));
+      }
+      if (isCurrentTarget()) setTradeTapeMessage('逐笔成交采集仍在等待缓存快照；将随下一次刷新继续读取。');
+    } catch (error) {
+      if (isCurrentTarget()) {
+        setTradeTape(null);
+        setTradeTapeMessage(apiErrorMessage(error));
+      }
+    } finally {
+      if (isCurrentTarget()) setLoadingTradeTape(false);
+    }
+  }, []);
+
+  const loadMarketDetails = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument) => {
+    await Promise.all([
+      loadOrderBook(provider, instrument),
+      loadTradeTape(provider, instrument),
+    ]);
+  }, [loadOrderBook, loadTradeTape]);
+
   useEffect(() => () => {
     if (pendingBarsRetryRef.current !== null) {
       window.clearTimeout(pendingBarsRetryRef.current);
@@ -235,7 +323,10 @@ export default function MarketCanvasPage() {
     const nextTimeframe = providerTimeframes.has(interval) ? interval : instrument.native_timeframes.includes('1d') ? '1d' : instrument.native_timeframes[0];
     setSelected(instrument);
     setInterval(nextTimeframe);
-    await loadBars(source.provider_id, instrument, nextTimeframe);
+    await Promise.all([
+      loadBars(source.provider_id, instrument, nextTimeframe),
+      loadMarketDetails(source, instrument),
+    ]);
   };
 
   const reloadWatchlist = useCallback(async () => {
@@ -307,7 +398,10 @@ export default function MarketCanvasPage() {
       if (refreshNow && polling.isTradingSession && document.visibilityState === 'visible' && !refreshing) {
         refreshing = true;
         try {
-          await loadBars(source.provider_id, selected, interval, { live: true });
+          await Promise.all([
+            loadBars(source.provider_id, selected, interval, { live: true }),
+            loadMarketDetails(source, selected),
+          ]);
         } finally {
           refreshing = false;
         }
@@ -327,7 +421,7 @@ export default function MarketCanvasPage() {
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refreshOnFocus);
     };
-  }, [interval, loadBars, selected, source]);
+  }, [interval, loadBars, loadMarketDetails, selected, source]);
 
   const watchlistHasLiveSession = useMemo(() => watchlistItems.some((item) => getRealtimePollingState({
     providerId: item.provider_id,
@@ -438,6 +532,12 @@ export default function MarketCanvasPage() {
     }
     setSelected(null);
     setBarsResult(null);
+    setOrderBook(null);
+    setTradeTape(null);
+    setLoadingOrderBook(false);
+    setLoadingTradeTape(false);
+    setOrderBookMessage('请选择标的以读取真实盘口。');
+    setTradeTapeMessage('请选择标的以读取真实逐笔成交。');
     setSuggestions([]);
     setSearchMessage(message);
   };
@@ -530,7 +630,10 @@ export default function MarketCanvasPage() {
     selectedInstrumentKeyRef.current = `${provider.provider_id}:${instrument.instrument_id}`;
     setSelected(instrument);
     setInterval(nextTimeframe);
-    await loadBars(provider.provider_id, instrument, nextTimeframe);
+    await Promise.all([
+      loadBars(provider.provider_id, instrument, nextTimeframe),
+      loadMarketDetails(provider, instrument),
+    ]);
   };
 
   const selectTimeframe = (timeframe: CanonicalTimeframe) => {
@@ -540,7 +643,10 @@ export default function MarketCanvasPage() {
   };
 
   const refresh = () => {
-    if (source && selected) void loadBars(source.provider_id, selected, interval, { live: true });
+    if (source && selected) void Promise.all([
+      loadBars(source.provider_id, selected, interval, { live: true }),
+      loadMarketDetails(source, selected),
+    ]);
   };
 
   return <section className="market-page">
@@ -564,6 +670,16 @@ export default function MarketCanvasPage() {
         </>}
       </section>
       <aside className="market-quick-jump" aria-label="自选快捷跳转">
+        <MarketDepthTapePanel
+          orderBook={orderBook}
+          orderBookLoading={loadingOrderBook}
+          orderBookMessage={orderBookMessage}
+          tradeTape={tradeTape}
+          tradeTapeLoading={loadingTradeTape}
+          tradeTapeMessage={tradeTapeMessage}
+          quoteCurrency={selected?.quote_currency ?? null}
+          volumeUnit={selected?.volume_unit ?? null}
+        />
         <header><div><span className="eyebrow">WATCHLIST</span><h3>自选快捷跳转</h3></div><span>{watchlistItems.length}</span></header>
         <p>{watchlistRealtimeActive ? '交易时段内每 3 秒刷新报价；点击标的可直接切换行情与 K 线。' : '非交易时段每 60 秒检查一次；点击标的可直接切换行情与 K 线。'}</p>
         <div className="market-quick-jump__list">{loadingWatchlist ? <p>正在读取自选…</p> : watchlistItems.length ? watchlistItems.map((item) => {

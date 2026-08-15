@@ -6,6 +6,7 @@ from typing import Protocol
 
 from platforms.data_hub.domain.canonical_market_bar import CanonicalMarketBar
 from platforms.data_hub.domain.canonical_order_book import OrderBookSnapshot
+from platforms.data_hub.domain.canonical_trade_tape import TradeTapeSnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,14 @@ class CachedOrderBook:
     created_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class CachedTradeTape:
+    """Recent public prints kept only for market-display subscriptions."""
+
+    snapshot: TradeTapeSnapshot
+    created_at: datetime
+
+
 class MarketCache(Protocol):
     async def get_bars(self, key: str) -> CachedBars | None: ...
 
@@ -34,6 +43,12 @@ class MarketCache(Protocol):
 
     async def set_order_book(
         self, key: str, value: CachedOrderBook, ttl_seconds: int
+    ) -> None: ...
+
+    async def get_trade_tape(self, key: str) -> CachedTradeTape | None: ...
+
+    async def set_trade_tape(
+        self, key: str, value: CachedTradeTape, ttl_seconds: int
     ) -> None: ...
 
     async def set_raw(self, key: str, value: str, ttl_seconds: int) -> None: ...

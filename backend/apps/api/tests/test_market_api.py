@@ -39,6 +39,7 @@ def test_public_market_providers_declare_order_book_capability(client: TestClien
     }
     for provider_id in ("eastmoney_public", "tencent_us_public", "sina_public"):
         assert "ORDER_BOOK" in providers[provider_id]["supported_data_kinds"]
+    assert "TICK" in providers["eastmoney_public"]["supported_data_kinds"]
 
 
 def test_order_book_read_enqueues_collection_without_fetching_in_the_http_request(
@@ -61,6 +62,29 @@ def test_order_book_read_enqueues_collection_without_fetching_in_the_http_reques
     assert response.status_code == 202
     assert response.json()["state"] == "PENDING"
     assert scheduled == [("eastmoney_public", "EQUITY:CN.SSE:600519")]
+
+
+def test_trade_tape_read_enqueues_bounded_collection_without_fetching_in_the_http_request(
+    client: TestClient,
+) -> None:
+    scheduled: list[tuple[str, str, int]] = []
+
+    async def enqueue(provider_id: str, instrument_id: str, limit: int) -> None:
+        scheduled.append((provider_id, instrument_id, limit))
+
+    client.app.state.market_services.collector.request_trade_tape = enqueue
+    response = client.get(
+        "/v1/market/trade-tape",
+        params={
+            "provider_id": "eastmoney_public",
+            "instrument_id": "EQUITY:CN.SSE:600519",
+            "limit": 60,
+        },
+    )
+
+    assert response.status_code == 202
+    assert response.json()["state"] == "PENDING"
+    assert scheduled == [("eastmoney_public", "EQUITY:CN.SSE:600519", 60)]
 
 
 def test_market_api_allows_local_vite_origin_only(client: TestClient) -> None:

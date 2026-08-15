@@ -36,6 +36,7 @@ from platforms.data_hub.adapters.repositories.in_memory_watchlist_repository imp
 )
 from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.application.query_order_book import OrderBookQueryService
+from platforms.data_hub.application.query_trade_tape import TradeTapeQueryService
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.market_data_collector import MarketDataCollector
 from platforms.data_hub.application.search_catalog_instruments import SearchCatalogInstruments
@@ -56,6 +57,7 @@ from platforms.data_hub.domain.market_data_kind import MarketDataKind
 class MarketGatewayServices:
     query_bars: MarketQueryService
     query_order_book: OrderBookQueryService
+    query_trade_tape: TradeTapeQueryService
     watchlist: ManageWatchlist
     collector: MarketDataCollector
     search_instruments: SearchCatalogInstruments
@@ -174,12 +176,16 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
         ingestion_writer,
     )
     query_order_book = OrderBookQueryService(catalog, providers, limiter, cache)
+    query_trade_tape = TradeTapeQueryService(catalog, providers, limiter, cache)
     watchlist = ManageWatchlist(watchlist_repository, catalog, providers)
     return MarketGatewayServices(
         query_bars=query_bars,
         query_order_book=query_order_book,
+        query_trade_tape=query_trade_tape,
         watchlist=watchlist,
-        collector=MarketDataCollector(query_bars, query_order_book, watchlist),
+        collector=MarketDataCollector(
+            query_bars, query_order_book, query_trade_tape, watchlist
+        ),
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,
         catalog_backend=settings.catalog_backend,

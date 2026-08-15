@@ -36,5 +36,6 @@ def eastmoney_capabilities() -> ProviderCapabilities:
             MarketDataKind.BAR,
             MarketDataKind.QUOTE,
             MarketDataKind.ORDER_BOOK,
+            MarketDataKind.TICK,
         }),
     )

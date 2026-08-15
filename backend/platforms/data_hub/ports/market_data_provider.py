@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
+from platforms.data_hub.domain.canonical_trade_tape import TradeSide
 from platforms.data_hub.domain.market_query import Adjustment
 from platforms.data_hub.domain.provider_capability import ProviderCapabilities
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
@@ -62,6 +63,32 @@ class ProviderOrderBookPage:
     raw_response: str
 
 
+@dataclass(frozen=True, slots=True)
+class ProviderTradeTapeRequest:
+    provider_symbol: str
+    limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderTradePrint:
+    sequence: int
+    observed_at: datetime
+    price: Decimal
+    quantity: Decimal | None
+    side: TradeSide
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderTradeTapePage:
+    provider_id: str
+    provider_schema_version: str
+    trades: tuple[ProviderTradePrint, ...]
+    fetched_at: datetime
+    observed_at: datetime
+    provider_latency_ms: int
+    raw_response: str
+
+
 class MarketDataProvider(Protocol):
     """Base contract shared by every source, regardless of payload kinds."""
 
@@ -90,3 +117,12 @@ class OrderBookMarketDataProvider(MarketDataProvider, Protocol):
     async def fetch_order_book(
         self, request: ProviderOrderBookRequest
     ) -> ProviderOrderBookPage: ...
+
+
+@runtime_checkable
+class TradeTapeMarketDataProvider(MarketDataProvider, Protocol):
+    """Optional recent-print feed; providers never manufacture trade prints."""
+
+    async def fetch_trade_tape(
+        self, request: ProviderTradeTapeRequest
+    ) -> ProviderTradeTapePage: ...

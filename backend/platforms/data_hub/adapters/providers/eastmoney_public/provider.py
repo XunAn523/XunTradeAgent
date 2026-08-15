@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from platforms.data_hub.adapters.providers.eastmoney_public.capabilities import eastmoney_capabilities
 from platforms.data_hub.adapters.providers.eastmoney_public.client import EastMoneyHttpClient
-from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import ORDER_BOOK_ENDPOINTS
+from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import (
+    ORDER_BOOK_ENDPOINTS,
+    TRADE_TAPE_ENDPOINTS,
+)
+from platforms.data_hub.domain.canonical_trade_tape import TradeSide
 from platforms.data_hub.adapters.providers.eastmoney_public.watchlist import (
     AshareWatchlistQuote,
     EastMoneyWatchlistClient,
@@ -20,6 +24,9 @@ from platforms.data_hub.ports.market_data_provider import (
     ProviderOrderBookLevel,
     ProviderOrderBookPage,
     ProviderOrderBookRequest,
+    ProviderTradePrint,
+    ProviderTradeTapePage,
+    ProviderTradeTapeRequest,
 )
 from platforms.shared.kernel.errors import HistoryRangeNotAvailableError, UpstreamSchemaInvalidError
 
@@ -44,10 +51,12 @@ class EastMoneyProvider:
         timeframe_mapping: TimeframeMappingFactory,
         watchlist_client: EastMoneyWatchlistClient | None = None,
         order_book_client: EastMoneyHttpClient | None = None,
+        trade_tape_client: EastMoneyHttpClient | None = None,
     ) -> None:
         self._client = client
         self._watchlist_client = watchlist_client or EastMoneyWatchlistClient()
         self._order_book_client = order_book_client or EastMoneyHttpClient(ORDER_BOOK_ENDPOINTS)
+        self._trade_tape_client = trade_tape_client or EastMoneyHttpClient(TRADE_TAPE_ENDPOINTS)
         self._timeframe_mapping = timeframe_mapping
         self._capabilities = eastmoney_capabilities()
 
@@ -136,6 +145,35 @@ class EastMoneyProvider:
             raw_response=response.raw_response,
         )
 
+    async def fetch_trade_tape(
+        self, request: ProviderTradeTapeRequest
+    ) -> ProviderTradeTapePage:
+        """Normalize EastMoney's public recent-print list without guessing side data."""
+
+        response = await self._trade_tape_client.fetch_stock_detail(
+            {
+                "secid": request.provider_symbol,
+                "fields1": "f1,f2,f3,f4,f5",
+                "fields2": "f51,f52,f53,f54,f55",
+                "pos": f"-{request.limit}",
+                "wbp2u": "|0|0|0|web",
+            }
+        )
+        data = response.payload.get("data")
+        if not isinstance(data, dict):
+            raise UpstreamSchemaInvalidError("EastMoney trade-tape response has no data object")
+        now = datetime.now(timezone.utc)
+        rows = data.get("details")
+        return ProviderTradeTapePage(
+            provider_id=self.provider_id,
+            provider_schema_version=f"{self._capabilities.provider_schema_version}:trade-tape-v1",
+            trades=self._trade_prints(rows, now, request.limit),
+            fetched_at=now,
+            observed_at=now,
+            provider_latency_ms=response.latency_ms,
+            raw_response=response.raw_response,
+        )
+
     @staticmethod
     def _depth_levels(
         data: dict[str, object], field_map: tuple[tuple[int, int, int], ...]
@@ -150,6 +188,48 @@ class EastMoneyProvider:
                 continue
             levels.append(ProviderOrderBookLevel(level, price, quantity))
         return tuple(levels)
+
+    @staticmethod
+    def _trade_prints(
+        rows: object, observed_at: datetime, limit: int
+    ) -> tuple[ProviderTradePrint, ...]:
+        """Convert documented detail rows: time, price, quantity, count, side."""
+
+        if not isinstance(rows, list):
+            return ()
+        china_tz = timezone(timedelta(hours=8))
+        local_day = observed_at.astimezone(china_tz).date()
+        prints: list[ProviderTradePrint] = []
+        for index, raw_row in enumerate(rows[:limit], start=1):
+            if not isinstance(raw_row, str):
+                continue
+            fields = [field.strip() for field in raw_row.split(",")]
+            if len(fields) < 3:
+                continue
+            try:
+                trade_time = time.fromisoformat(fields[0])
+            except ValueError:
+                continue
+            price = _decimal_or_none(fields[1])
+            quantity = _decimal_or_none(fields[2])
+            if price is None or price <= 0:
+                continue
+            direction = fields[4] if len(fields) > 4 else ""
+            side = {
+                "1": TradeSide.BUY,
+                "2": TradeSide.SELL,
+                "4": TradeSide.NEUTRAL,
+            }.get(direction, TradeSide.UNKNOWN)
+            prints.append(
+                ProviderTradePrint(
+                    sequence=index,
+                    observed_at=datetime.combine(local_day, trade_time, tzinfo=china_tz).astimezone(timezone.utc),
+                    price=price,
+                    quantity=quantity if quantity is not None and quantity >= 0 else None,
+                    side=side,
+                )
+            )
+        return tuple(prints)
 
     @staticmethod
     def _adjustment_value(adjustment: Adjustment) -> str:
