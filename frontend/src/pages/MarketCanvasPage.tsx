@@ -277,7 +277,7 @@ export default function MarketCanvasPage() {
     setLoadingTradeTape(true);
     try {
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        const result = await getMarketTradeTape(provider.provider_id, instrument.instrument_id, 100);
+        const result = await getMarketTradeTape(provider.provider_id, instrument.instrument_id);
         if (!isCurrentTarget()) return;
         if (!isMarketCollectionPending(result)) {
           setTradeTape(result);

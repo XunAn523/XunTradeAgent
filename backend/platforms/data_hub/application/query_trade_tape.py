@@ -153,8 +153,11 @@ class TradeTapeQueryService:
     async def _resolve(
         self, provider_id: str, instrument_id: str, limit: int
     ) -> tuple[object, str]:
-        if not 1 <= limit <= 100:
-            raise ValueError("Trade-tape limit must be between 1 and 100")
+        # Public sources expose a bounded intraday tape. The UI asks for the
+        # provider's full available page (up to 10,000), then virtualizes it
+        # client-side instead of truncating the collected history.
+        if not 1 <= limit <= 10_000:
+            raise ValueError("Trade-tape limit must be between 1 and 10000")
         provider = self._providers.create(provider_id)
         capabilities = provider.capabilities()
         if capabilities.status is not ProviderStatus.ENABLED:

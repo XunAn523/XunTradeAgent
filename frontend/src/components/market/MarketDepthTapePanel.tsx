@@ -1,5 +1,10 @@
 import { ListOrdered, Rows3 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { MarketOrderBook, MarketTradeTape } from '../../services/marketApi';
+
+const TRADE_TAPE_ROW_HEIGHT = 16;
+const TRADE_TAPE_VISIBLE_ROWS = 20;
+const TRADE_TAPE_OVERSCAN = 3;
 
 type Props = {
   orderBook: MarketOrderBook | null;
@@ -57,6 +62,35 @@ export default function MarketDepthTapePanel({
   // The Market Canvas requests a bounded recent-history page. Keep every
   // provider-returned print in that page so the terminal tape can scroll.
   const trades = tradeTape?.trades ?? [];
+  const tradeRowsRef = useRef<HTMLDivElement | null>(null);
+  const followingLatestRef = useRef(true);
+  const tapeInstrumentRef = useRef<string | null>(null);
+  const [tradeScrollTop, setTradeScrollTop] = useState(0);
+  const tapeInstrumentKey = tradeTape ? `${tradeTape.provider_id}:${tradeTape.instrument_id}` : null;
+  const visibleRowCount = Math.min(TRADE_TAPE_VISIBLE_ROWS, trades.length);
+  const firstVisibleIndex = Math.max(0, Math.floor(tradeScrollTop / TRADE_TAPE_ROW_HEIGHT));
+  const renderStart = Math.max(0, firstVisibleIndex - TRADE_TAPE_OVERSCAN);
+  const renderEnd = Math.min(trades.length, firstVisibleIndex + visibleRowCount + TRADE_TAPE_OVERSCAN);
+
+  useEffect(() => {
+    if (tapeInstrumentRef.current !== tapeInstrumentKey) {
+      tapeInstrumentRef.current = tapeInstrumentKey;
+      followingLatestRef.current = true;
+    }
+    const rows = tradeRowsRef.current;
+    if (rows && followingLatestRef.current) {
+      const nextScrollTop = Math.max(0, rows.scrollHeight - rows.clientHeight);
+      rows.scrollTop = nextScrollTop;
+      setTradeScrollTop(nextScrollTop);
+    }
+  }, [tapeInstrumentKey, trades.length, tradeTape?.observed_at]);
+
+  const handleTapeScroll = () => {
+    const rows = tradeRowsRef.current;
+    if (!rows) return;
+    setTradeScrollTop(rows.scrollTop);
+    followingLatestRef.current = rows.scrollHeight - rows.clientHeight - rows.scrollTop <= 2;
+  };
 
   return <div className="market-depth-tape-panel">
     <section className="market-side-panel market-side-panel--depth" aria-label="实时盘口">
@@ -84,10 +118,14 @@ export default function MarketDepthTapePanel({
       </header>
       {trades.length ? <div className="market-trade-tape">
         <div className="market-trade-tape__head"><span>时间</span><span>价格</span><span>数量</span><span>方向</span></div>
-        <div className="market-trade-tape__rows">
-          {trades.map((trade) => <div key={`${trade.observed_at}-${trade.sequence}`} className={`market-trade-tape__row market-trade-tape__row--${trade.side.toLowerCase()}`}>
-            <time>{timestamp(trade.observed_at)}</time><strong>{formatDecimal(trade.price, quoteCurrency)}</strong><span>{formatQuantity(trade.quantity, volumeUnit)}</span><em>{trade.side === 'BUY' ? '买' : trade.side === 'SELL' ? '卖' : trade.side === 'NEUTRAL' ? '中性' : '未知'}</em>
-          </div>)}
+        <div ref={tradeRowsRef} className="market-trade-tape__rows" onScroll={handleTapeScroll}>
+          <div className="market-trade-tape__virtual-space" style={{ height: trades.length * TRADE_TAPE_ROW_HEIGHT }}>
+            <div className="market-trade-tape__virtual-window" style={{ transform: `translateY(${renderStart * TRADE_TAPE_ROW_HEIGHT}px)` }}>
+              {trades.slice(renderStart, renderEnd).map((trade) => <div key={`${trade.observed_at}-${trade.sequence}`} className={`market-trade-tape__row market-trade-tape__row--${trade.side.toLowerCase()}`}>
+                <time>{timestamp(trade.observed_at)}</time><strong>{formatDecimal(trade.price, quoteCurrency)}</strong><span>{formatQuantity(trade.quantity, volumeUnit)}</span><em>{trade.side === 'BUY' ? '买' : trade.side === 'SELL' ? '卖' : trade.side === 'NEUTRAL' ? '中性' : '未知'}</em>
+              </div>)}
+            </div>
+          </div>
         </div>
       </div> : <p className="market-side-panel__state">{tradeTapeMessage}</p>}
       <footer>{tradeTape ? `${timestamp(tradeTape.observed_at)} · 延迟 ${tradeTape.provider_latency_ms} ms · 公共来源逐笔` : '仅在数据源声明 TICK 能力时展示'}</footer>

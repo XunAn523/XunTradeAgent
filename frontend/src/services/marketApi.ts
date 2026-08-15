@@ -325,7 +325,7 @@ export function getMarketOrderBook(
 export function getMarketTradeTape(
   providerId: string,
   instrumentId: string,
-  limit = 60,
+  limit = 10_000,
 ): Promise<MarketTradeTape | MarketCollectionPending> {
   return request<MarketTradeTape | MarketCollectionPending>('/v1/market/trade-tape', {
     provider_id: providerId,

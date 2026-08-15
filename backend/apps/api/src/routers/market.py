@@ -113,7 +113,7 @@ async def order_book(
 async def trade_tape(
     provider_id: str,
     instrument_id: str,
-    limit: int = Query(default=60, ge=1, le=100),
+    limit: int = Query(default=10_000, ge=1, le=10_000),
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object] | JSONResponse:
     """Read cached public recent prints and enqueue one bounded refresh job."""
