@@ -483,6 +483,7 @@ export default function ResearchRunPage() {
     <section className="research-page">
       <header className="route-title"><h2>Agent 研究</h2></header>
       <div className="research-controlbar research-controlbar--page" aria-label="研究分析控制">
+        <div className="research-controlbar__content">
           <label className="research-source-select">
             <Database size={14} />
             <select value={source} onChange={(event) => { setSource(event.target.value); resetInputState(); }} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
@@ -568,6 +569,7 @@ export default function ResearchRunPage() {
             {isRunning ? '分析中' : '开始分析'}
           </button>
           <span className={`research-run-gate${canStart ? ' is-ready' : ''}`}>{runReadiness}</span>
+        </div>
       </div>
 
       <div className="research-layout research-layout--workbench">

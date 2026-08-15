@@ -518,3 +518,20 @@
 @media (max-width: 1040px) {
   .research-model-capabilities { order: 4; width: 100%; border-left: 0; border-top: 1px solid var(--color-border-muted); padding: 4px 0 0; }
 }
+
+/* The route title now owns the first row. Keep the operation row compact
+   instead of stretching all research controls across the whole terminal. */
+.research-controlbar--page { display: block; min-height: 0; padding: 6px 12px; }
+.research-controlbar--page .research-controlbar__content { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; width: fit-content; max-width: min(100%, 1260px); }
+.research-controlbar--page .research-instrument-picker { width: 220px; min-width: 180px; }
+.research-controlbar--page .research-model-status { max-width: 132px; }
+
+@media (min-width: 1101px) {
+  .research-page { display: flex; flex-direction: column; min-height: 100vh; }
+  .research-layout--workbench { flex: 1 1 auto; min-height: 0; height: auto !important; }
+}
+
+@media (max-width: 767px) {
+  .research-controlbar--page { padding: 7px 10px; }
+  .research-controlbar--page .research-controlbar__content { width: 100%; }
+}
