@@ -1,18 +1,13 @@
-import { Hand, Minus, RotateCcw, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
+import { Hand, Minus, RotateCcw, SlidersHorizontal, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/marketApi';
 
 const CHART = {
   width: 1000,
-  height: 620,
   left: 18,
   right: 94,
   priceTop: 24,
-  priceHeight: 350,
-  volumeTop: 418,
-  volumeHeight: 112,
-  axisY: 576,
 } as const;
 
 const MIN_VISIBLE_BARS = 12;
@@ -37,6 +32,17 @@ type Annotation =
 type DrawPoint = { index: number; price: number };
 type Viewport = { span: number; offset: number };
 type HoverState = { bar: PriceBar; x: number };
+type IndicatorId = 'ema' | 'ma' | 'bollinger' | 'macd' | 'rsi' | 'kdj' | 'atr' | 'volume_ma' | 'vwap' | 'sar';
+type SubPane = { id: IndicatorId; label: string; top: number; height: number };
+type ChartLayout = {
+  height: number;
+  priceTop: number;
+  priceHeight: number;
+  volumeTop: number;
+  volumeHeight: number;
+  axisY: number;
+  subPanes: SubPane[];
+};
 type DragState =
   | { kind: 'pan'; pointerId: number; startX: number; startOffset: number; span: number }
   | { kind: 'draw'; pointerId: number; tool: Exclude<DrawTool, 'pan'>; start: DrawPoint };
@@ -48,7 +54,44 @@ type Props = {
   timeframe: CanonicalTimeframe;
   quoteCurrency: string;
   compact?: boolean;
+  showIndicators?: boolean;
 };
+
+const INDICATOR_OPTIONS: Array<{ id: IndicatorId; label: string; kind: 'overlay' | 'sub' | 'volume' }> = [
+  { id: 'ema', label: 'EMA 20', kind: 'overlay' },
+  { id: 'ma', label: 'MA 20', kind: 'overlay' },
+  { id: 'bollinger', label: 'BOLL 20/2', kind: 'overlay' },
+  { id: 'vwap', label: 'VWAP', kind: 'overlay' },
+  { id: 'sar', label: 'SAR', kind: 'overlay' },
+  { id: 'volume_ma', label: 'VOL MA 20', kind: 'volume' },
+  { id: 'macd', label: 'MACD 12/26/9', kind: 'sub' },
+  { id: 'rsi', label: 'RSI 14', kind: 'sub' },
+  { id: 'kdj', label: 'KDJ 9/3/3', kind: 'sub' },
+  { id: 'atr', label: 'ATR 14', kind: 'sub' },
+];
+
+const SUB_INDICATOR_IDS: IndicatorId[] = ['macd', 'rsi', 'kdj', 'atr'];
+
+function createChartLayout(activeSubIndicatorIds: IndicatorId[]): ChartLayout {
+  const hasSubPanes = activeSubIndicatorIds.length > 0;
+  const priceHeight = activeSubIndicatorIds.length >= 3 ? 264 : hasSubPanes ? 304 : 350;
+  const volumeHeight = activeSubIndicatorIds.length >= 3 ? 76 : hasSubPanes ? 96 : 112;
+  const volumeTop = CHART.priceTop + priceHeight + 44;
+  const subPaneHeight = 76;
+  const subPaneGap = 18;
+  const firstSubPaneTop = volumeTop + volumeHeight + 30;
+  const subPanes = activeSubIndicatorIds.map((id, index) => ({
+    id,
+    label: INDICATOR_OPTIONS.find((option) => option.id === id)?.label ?? id.toUpperCase(),
+    top: firstSubPaneTop + index * (subPaneHeight + subPaneGap),
+    height: subPaneHeight,
+  }));
+  const lastPaneBottom = subPanes.length
+    ? subPanes.at(-1)!.top + subPanes.at(-1)!.height
+    : volumeTop + volumeHeight;
+  const axisY = lastPaneBottom + 46;
+  return { height: axisY + 44, priceTop: CHART.priceTop, priceHeight, volumeTop, volumeHeight, axisY, subPanes };
+}
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.min(Math.max(value, minimum), maximum);
 
@@ -76,6 +119,154 @@ function formatTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', {
     month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }).format(parsed);
+}
+
+function simpleMovingAverage(values: number[], period: number): Array<number | null> {
+  let total = 0;
+  return values.map((value, index) => {
+    total += value;
+    if (index >= period) total -= values[index - period];
+    return index >= period - 1 ? total / period : null;
+  });
+}
+
+function exponentialMovingAverage(values: number[], period: number): number[] {
+  const alpha = 2 / (period + 1);
+  let previous = values[0] ?? 0;
+  return values.map((value, index) => {
+    previous = index === 0 ? value : value * alpha + previous * (1 - alpha);
+    return previous;
+  });
+}
+
+function bollingerBands(values: number[], period: number, deviationMultiplier: number) {
+  const middle = simpleMovingAverage(values, period);
+  const upper: Array<number | null> = [];
+  const lower: Array<number | null> = [];
+  values.forEach((_value, index) => {
+    if (index < period - 1 || middle[index] === null) {
+      upper.push(null);
+      lower.push(null);
+      return;
+    }
+    const window = values.slice(index - period + 1, index + 1);
+    const variance = window.reduce((sum, value) => sum + (value - middle[index]!) ** 2, 0) / period;
+    const deviation = Math.sqrt(variance) * deviationMultiplier;
+    upper.push(middle[index]! + deviation);
+    lower.push(middle[index]! - deviation);
+  });
+  return { middle, upper, lower };
+}
+
+function relativeStrengthIndex(values: number[], period: number): Array<number | null> {
+  const result: Array<number | null> = values.map(() => null);
+  if (values.length <= period) return result;
+  let gains = 0;
+  let losses = 0;
+  for (let index = 1; index <= period; index += 1) {
+    const change = values[index] - values[index - 1];
+    gains += Math.max(change, 0);
+    losses += Math.max(-change, 0);
+  }
+  let averageGain = gains / period;
+  let averageLoss = losses / period;
+  result[period] = averageLoss === 0 ? 100 : 100 - 100 / (1 + averageGain / averageLoss);
+  for (let index = period + 1; index < values.length; index += 1) {
+    const change = values[index] - values[index - 1];
+    averageGain = (averageGain * (period - 1) + Math.max(change, 0)) / period;
+    averageLoss = (averageLoss * (period - 1) + Math.max(-change, 0)) / period;
+    result[index] = averageLoss === 0 ? 100 : 100 - 100 / (1 + averageGain / averageLoss);
+  }
+  return result;
+}
+
+function stochasticKdj(series: PriceBar[], period: number, smoothPeriod: number) {
+  const rawK: Array<number | null> = series.map((_bar, index) => {
+    if (index < period - 1) return null;
+    const window = series.slice(index - period + 1, index + 1);
+    const high = Math.max(...window.map((bar) => bar.high));
+    const low = Math.min(...window.map((bar) => bar.low));
+    return high === low ? 50 : (series[index].close - low) / (high - low) * 100;
+  });
+  const k = simpleMovingAverage(rawK.map((value) => value ?? 50), smoothPeriod).map((value, index) => rawK[index] === null ? null : value);
+  const d = simpleMovingAverage(k.map((value) => value ?? 50), smoothPeriod).map((value, index) => k[index] === null ? null : value);
+  const j = k.map((value, index) => value === null || d[index] === null ? null : 3 * value - 2 * d[index]!);
+  return { k, d, j };
+}
+
+function averageTrueRange(series: PriceBar[], period: number): Array<number | null> {
+  const trueRanges = series.map((bar, index) => index === 0 ? bar.high - bar.low : Math.max(
+    bar.high - bar.low,
+    Math.abs(bar.high - series[index - 1].close),
+    Math.abs(bar.low - series[index - 1].close),
+  ));
+  return simpleMovingAverage(trueRanges, period);
+}
+
+function volumeWeightedAveragePrice(series: PriceBar[]): Array<number | null> {
+  let cumulativePriceVolume = 0;
+  let cumulativeVolume = 0;
+  let sessionKey = '';
+  return series.map((bar) => {
+    const nextSessionKey = bar.time.slice(0, 10);
+    if (nextSessionKey !== sessionKey) {
+      sessionKey = nextSessionKey;
+      cumulativePriceVolume = 0;
+      cumulativeVolume = 0;
+    }
+    if (bar.volume === null) return null;
+    cumulativePriceVolume += ((bar.high + bar.low + bar.close) / 3) * bar.volume;
+    cumulativeVolume += bar.volume;
+    return cumulativeVolume > 0 ? cumulativePriceVolume / cumulativeVolume : null;
+  });
+}
+
+function parabolicSar(series: PriceBar[], step = 0.02, maximum = 0.2): number[] {
+  if (!series.length) return [];
+  const values = [series[0].low];
+  let rising = true;
+  let extremePoint = series[0].high;
+  let acceleration = step;
+  for (let index = 1; index < series.length; index += 1) {
+    const previousSar = values[index - 1];
+    let nextSar = previousSar + acceleration * (extremePoint - previousSar);
+    const previous = series[index - 1];
+    const beforePrevious = series[index - 2];
+    if (rising) {
+      nextSar = Math.min(nextSar, previous.low, beforePrevious?.low ?? previous.low);
+      if (series[index].low < nextSar) {
+        rising = false;
+        nextSar = extremePoint;
+        extremePoint = series[index].low;
+        acceleration = step;
+      } else if (series[index].high > extremePoint) {
+        extremePoint = series[index].high;
+        acceleration = Math.min(maximum, acceleration + step);
+      }
+    } else {
+      nextSar = Math.max(nextSar, previous.high, beforePrevious?.high ?? previous.high);
+      if (series[index].high > nextSar) {
+        rising = true;
+        nextSar = extremePoint;
+        extremePoint = series[index].high;
+        acceleration = step;
+      } else if (series[index].low < extremePoint) {
+        extremePoint = series[index].low;
+        acceleration = Math.min(maximum, acceleration + step);
+      }
+    }
+    values.push(nextSar);
+  }
+  return values;
+}
+
+function finiteRange(values: Array<number | null>, fallbackMin = 0, fallbackMax = 1) {
+  const finite = values.filter((value): value is number => value !== null && Number.isFinite(value));
+  if (!finite.length) return { min: fallbackMin, max: fallbackMax };
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  const padding = Math.max((max - min) * 0.12, Math.abs(max) * 0.03, 0.000001);
+  return { min: min - padding, max: max + padding };
 }
 
 function toPriceBars(bars: CanonicalMarketBar[]): PriceBar[] {
@@ -109,7 +300,7 @@ function defaultViewport(length: number): Viewport {
   return { span: Math.min(length, DEFAULT_VISIBLE_BARS), offset: 0 };
 }
 
-export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false }: Props) {
+export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false, showIndicators = false }: Props) {
   const series = useMemo(() => toPriceBars(bars), [bars]);
   const dataKey = `${series.length}:${series[0]?.time ?? ''}:${series.at(-1)?.time ?? ''}:${timeframe}`;
   const [viewport, setViewport] = useState<Viewport>(() => defaultViewport(series.length));
@@ -117,6 +308,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
+  const [selectedIndicators, setSelectedIndicators] = useState<IndicatorId[]>([]);
+  const [indicatorPanelOpen, setIndicatorPanelOpen] = useState(false);
   const [renderScale, setRenderScale] = useState(1);
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
@@ -156,20 +349,49 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const offset = clamp(Math.round(viewport.offset), 0, maxOffset);
   const start = Math.max(0, count - span - offset);
   const visible = series.slice(start, start + span);
+  const activeIndicatorSet = new Set(selectedIndicators);
+  const activeSubIndicatorIds = SUB_INDICATOR_IDS.filter((id) => activeIndicatorSet.has(id));
+  const layout = createChartLayout(activeSubIndicatorIds);
   const plotRight = CHART.width - CHART.right;
   const plotWidth = plotRight - CHART.left;
-  const priceBottom = CHART.priceTop + CHART.priceHeight;
+  const priceBottom = layout.priceTop + layout.priceHeight;
   const candleStep = plotWidth / Math.max(1, visible.length);
   const candleWidth = Math.max(2, Math.min(14, candleStep * 0.58));
+  const closeValues = useMemo(() => series.map((bar) => bar.close), [series]);
+  const emaValues = useMemo(() => exponentialMovingAverage(closeValues, 20), [closeValues]);
+  const maValues = useMemo(() => simpleMovingAverage(closeValues, 20), [closeValues]);
+  const bollingerValues = useMemo(() => bollingerBands(closeValues, 20, 2), [closeValues]);
+  const macdValues = useMemo(() => {
+    const fast = exponentialMovingAverage(closeValues, 12);
+    const slow = exponentialMovingAverage(closeValues, 26);
+    const line = fast.map((value, index) => value - slow[index]);
+    const signal = exponentialMovingAverage(line, 9);
+    return { line, signal, histogram: line.map((value, index) => value - signal[index]) };
+  }, [closeValues]);
+  const rsiValues = useMemo(() => relativeStrengthIndex(closeValues, 14), [closeValues]);
+  const kdjValues = useMemo(() => stochasticKdj(series, 9, 3), [series]);
+  const atrValues = useMemo(() => averageTrueRange(series, 14), [series]);
+  const volumeMaValues = useMemo(() => simpleMovingAverage(series.map((bar) => bar.volume ?? 0), 20), [series]);
+  const vwapValues = useMemo(() => volumeWeightedAveragePrice(series), [series]);
+  const sarValues = useMemo(() => parabolicSar(series), [series]);
+  const hasReportedVolume = series.some((bar) => bar.volume !== null);
+  const indicatorPriceValues = visible.flatMap((bar) => {
+    const values: Array<number | null> = [];
+    if (activeIndicatorSet.has('ema')) values.push(emaValues[bar.index]);
+    if (activeIndicatorSet.has('ma')) values.push(maValues[bar.index]);
+    if (activeIndicatorSet.has('bollinger')) values.push(bollingerValues.upper[bar.index], bollingerValues.lower[bar.index]);
+    if (activeIndicatorSet.has('vwap')) values.push(vwapValues[bar.index]);
+    if (activeIndicatorSet.has('sar')) values.push(sarValues[bar.index]);
+    return values.filter((value): value is number => value !== null && Number.isFinite(value));
+  });
   const highs = visible.map((bar) => bar.high);
   const lows = visible.map((bar) => bar.low);
-  const rawHigh = Math.max(...highs);
-  const rawLow = Math.min(...lows);
+  const rawHigh = Math.max(...highs, ...indicatorPriceValues);
+  const rawLow = Math.min(...lows, ...indicatorPriceValues);
   const rawRange = Math.max(rawHigh - rawLow, Math.abs(rawHigh) * 0.004, 0.000001);
   const priceMax = rawHigh + rawRange * 0.1;
   const priceMin = rawLow - rawRange * 0.1;
   const priceRange = Math.max(priceMax - priceMin, 0.000001);
-  const hasReportedVolume = series.some((bar) => bar.volume !== null);
   const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume ?? 0));
   const precision = Math.min(8, Math.max(2, ...visible.map((bar) => (String(bar.close).split('.')[1]?.length ?? 0))));
   const latest = visible.at(-1) ?? series.at(-1);
@@ -180,32 +402,25 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const svgStyle = { '--chart-render-scale': svgTextScale } as CSSProperties;
   const fixedSvgLength = (cssPixels: number) => cssPixels / svgTextScale;
 
-  const emaValues = useMemo(() => {
-    const alpha = 2 / 7;
-    let previous = 0;
-    return series.map((bar, index) => {
-      previous = index === 0 ? bar.close : bar.close * alpha + previous * (1 - alpha);
-      return previous;
-    });
-  }, [series]);
-
   const xForIndex = (index: number) => CHART.left + (index - start + 0.5) * candleStep;
-  const yForPrice = (value: number) => CHART.priceTop + (priceMax - value) / priceRange * CHART.priceHeight;
-  const yForVolume = (value: number) => CHART.volumeTop + CHART.volumeHeight - value / volumeMax * CHART.volumeHeight;
+  const yForPrice = (value: number) => layout.priceTop + (priceMax - value) / priceRange * layout.priceHeight;
+  const yForVolume = (value: number) => layout.volumeTop + layout.volumeHeight - value / volumeMax * layout.volumeHeight;
   const pointFromEvent = (event: ReactPointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
       x: (event.clientX - rect.left) / rect.width * CHART.width,
-      y: (event.clientY - rect.top) / rect.height * CHART.height,
+      y: (event.clientY - rect.top) / rect.height * layout.height,
     };
   };
   const pointToDrawPoint = (point: { x: number; y: number }): DrawPoint => ({
     index: clamp(Math.floor((point.x - CHART.left) / candleStep) + start, start, start + visible.length - 1),
-    price: clamp(priceMax - (point.y - CHART.priceTop) / CHART.priceHeight * priceRange, priceMin, priceMax),
+    price: clamp(priceMax - (point.y - layout.priceTop) / layout.priceHeight * priceRange, priceMin, priceMax),
   });
-  const volumeBottom = CHART.volumeTop + CHART.volumeHeight;
-  const isInPricePane = (point: { x: number; y: number }) => point.x >= CHART.left && point.x <= plotRight && point.y >= CHART.priceTop && point.y <= priceBottom;
-  const isInDataPane = (point: { x: number; y: number }) => point.x >= CHART.left && point.x <= plotRight && point.y >= CHART.priceTop && point.y <= volumeBottom;
+  const volumeBottom = layout.volumeTop + layout.volumeHeight;
+  const lastSubPane = layout.subPanes.at(-1);
+  const dataPaneBottom = lastSubPane ? lastSubPane.top + lastSubPane.height : volumeBottom;
+  const isInPricePane = (point: { x: number; y: number }) => point.x >= CHART.left && point.x <= plotRight && point.y >= layout.priceTop && point.y <= priceBottom;
+  const isInDataPane = (point: { x: number; y: number }) => point.x >= CHART.left && point.x <= plotRight && point.y >= layout.priceTop && point.y <= dataPaneBottom;
 
   const updateHover = (point: { x: number; y: number }) => {
     if (!isInDataPane(point)) {
@@ -306,7 +521,45 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const priceGrid = [0, .25, .5, .75, 1];
   const volumeGrid = [0, .5, 1];
   const timeGrid = [0, .25, .5, .75, 1];
-  const emaPoints = visible.map((bar) => `${xForIndex(bar.index)},${yForPrice(emaValues[bar.index])}`).join(' ');
+  const pointsFor = (values: Array<number | null>, scale: (value: number) => number) => visible.flatMap((bar) => {
+    const value = values[bar.index];
+    return value === null || value === undefined || !Number.isFinite(value) ? [] : [`${xForIndex(bar.index)},${scale(value)}`];
+  }).join(' ');
+  const subPaneRange = (pane: SubPane) => {
+    if (pane.id === 'rsi') return { min: 0, max: 100 };
+    if (pane.id === 'kdj') {
+      const values = visible.flatMap((bar) => [kdjValues.k[bar.index], kdjValues.d[bar.index], kdjValues.j[bar.index]]);
+      const range = finiteRange(values, 0, 100);
+      return { min: Math.min(0, range.min), max: Math.max(100, range.max) };
+    }
+    if (pane.id === 'macd') return finiteRange(visible.flatMap((bar) => [macdValues.line[bar.index], macdValues.signal[bar.index], macdValues.histogram[bar.index]]));
+    return finiteRange(visible.map((bar) => atrValues[bar.index]));
+  };
+  const yForSubPane = (pane: SubPane, value: number, range: { min: number; max: number }) => pane.top + (range.max - value) / Math.max(range.max - range.min, 0.000001) * pane.height;
+  const drawSubPane = (pane: SubPane) => {
+    const range = subPaneRange(pane);
+    const yForValue = (value: number) => yForSubPane(pane, value, range);
+    const line = (values: Array<number | null>, className: string) => {
+      const points = pointsFor(values, yForValue);
+      return points ? <polyline points={points} className={className} /> : null;
+    };
+    const guideValues = pane.id === 'rsi' || pane.id === 'kdj' ? [20, 50, 80] : [range.max, (range.max + range.min) / 2, range.min];
+    return <g key={`sub-pane-${pane.id}`} className="interactive-candle-chart__sub-pane">
+      <line x1={CHART.left} x2={plotRight} y1={pane.top - 15} y2={pane.top - 15} className="interactive-candle-chart__separator" />
+      <text x={CHART.left} y={pane.top - 23} className="interactive-candle-chart__volume-label">{pane.label}</text>
+      {guideValues.map((value) => <g key={`${pane.id}-guide-${value}`}><line x1={CHART.left} x2={plotRight} y1={yForValue(value)} y2={yForValue(value)} className="interactive-candle-chart__sub-grid" /><text x={plotRight + 10} y={yForValue(value) + 4} className="interactive-candle-chart__axis">{pane.id === 'rsi' || pane.id === 'kdj' ? value.toFixed(0) : formatPrice(value, precision)}</text></g>)}
+      {pane.id === 'macd' && <>{visible.map((bar) => {
+        const value = macdValues.histogram[bar.index];
+        if (!Number.isFinite(value)) return null;
+        const zeroY = yForValue(0);
+        const y = yForValue(value);
+        return <rect key={`macd-histogram-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={Math.min(y, zeroY)} width={candleWidth} height={Math.max(1, Math.abs(zeroY - y))} className={value >= 0 ? 'interactive-candle-chart__histogram is-up' : 'interactive-candle-chart__histogram is-down'} />;
+      })}{line(macdValues.line, 'interactive-candle-chart__indicator-macd')}{line(macdValues.signal, 'interactive-candle-chart__indicator-signal')}</>}
+      {pane.id === 'rsi' && line(rsiValues, 'interactive-candle-chart__indicator-rsi')}
+      {pane.id === 'kdj' && <>{line(kdjValues.k, 'interactive-candle-chart__indicator-k')}{line(kdjValues.d, 'interactive-candle-chart__indicator-d')}{line(kdjValues.j, 'interactive-candle-chart__indicator-j')}</>}
+      {pane.id === 'atr' && line(atrValues, 'interactive-candle-chart__indicator-atr')}
+    </g>;
+  };
   const drawAnnotation = (annotation: Annotation) => {
     if (annotation.type === 'horizontal') {
       const y = yForPrice(annotation.price);
@@ -315,7 +568,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     return <line key={annotation.id} x1={xForIndex(annotation.start.index)} y1={yForPrice(annotation.start.price)} x2={xForIndex(annotation.end.index)} y2={yForPrice(annotation.end.price)} className="interactive-candle-chart__trendline" />;
   };
 
-  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}`}>
+  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}${layout.subPanes.length ? ' interactive-candle-chart--has-sub-panes' : ''}`}>
     <div className="interactive-candle-chart__toolbar" aria-label="K 线图交互工具">
       <div className="interactive-candle-chart__tools">
         <button type="button" className={tool === 'pan' ? 'is-active' : ''} onClick={() => setTool('pan')} aria-pressed={tool === 'pan'} title="拖拽移动 K 线"><Hand size={14} /> 移动</button>
@@ -324,6 +577,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <span className="interactive-candle-chart__divider" />
         <button type="button" onClick={() => zoomAt(0.82, CHART.left + plotWidth / 2)} title="放大"><ZoomIn size={14} /></button>
         <button type="button" onClick={() => zoomAt(1.22, CHART.left + plotWidth / 2)} title="缩小"><ZoomOut size={14} /></button>
+        {showIndicators && <><span className="interactive-candle-chart__divider" /><button type="button" className={indicatorPanelOpen ? 'is-active' : ''} onClick={() => setIndicatorPanelOpen((open) => !open)} aria-expanded={indicatorPanelOpen} title="指标"><SlidersHorizontal size={14} /> 指标{selectedIndicators.length ? ` ${selectedIndicators.length}` : ''}</button></>}
       </div>
       <div className="interactive-candle-chart__actions">
         <span>{annotations.length ? `${annotations.length} 条本地标注` : '滚轮缩放 · 左键移动'}</span>
@@ -331,9 +585,18 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <button type="button" onClick={() => setAnnotations([])} disabled={!annotations.length} title="清除本地标注"><Trash2 size={14} /> 清除</button>
       </div>
     </div>
+    {showIndicators && indicatorPanelOpen && <div className="interactive-candle-chart__indicator-panel" aria-label="技术指标开关">
+      <span>INDICATORS</span>
+      {INDICATOR_OPTIONS.map((option) => {
+        const needsVolume = option.id === 'volume_ma' || option.id === 'vwap';
+        const unavailable = needsVolume && !hasReportedVolume;
+        const enabled = activeIndicatorSet.has(option.id);
+        return <button key={option.id} type="button" className={enabled ? 'is-active' : ''} disabled={unavailable} title={unavailable ? '当前数据源未提供成交量' : option.label} onClick={() => setSelectedIndicators((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id])}>{option.label}</button>;
+      })}
+    </div>}
     <div ref={surfaceRef} className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
       <svg
-        viewBox={`0 0 ${CHART.width} ${CHART.height}`}
+        viewBox={`0 0 ${CHART.width} ${layout.height}`}
         preserveAspectRatio="xMidYMid meet"
         ref={svgRef}
         style={svgStyle}
@@ -347,15 +610,15 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         onPointerLeave={() => { if (!dragRef.current) setHover(null); }}
         onDoubleClick={() => setViewport(defaultViewport(count))}
       >
-        <defs><clipPath id={priceClipId}><rect x={CHART.left} y={CHART.priceTop} width={plotWidth} height={CHART.priceHeight} /></clipPath><clipPath id={volumeClipId}><rect x={CHART.left} y={CHART.volumeTop} width={plotWidth} height={CHART.volumeHeight} /></clipPath></defs>
-        <rect x="0" y="0" width={CHART.width} height={CHART.height} className="interactive-candle-chart__background" />
-        {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={CHART.priceTop + CHART.priceHeight * fraction} y2={CHART.priceTop + CHART.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={CHART.priceTop + CHART.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
-        <line x1={CHART.left} x2={plotRight} y1={CHART.volumeTop - 15} y2={CHART.volumeTop - 15} className="interactive-candle-chart__separator" />
+        <defs><clipPath id={priceClipId}><rect x={CHART.left} y={layout.priceTop} width={plotWidth} height={layout.priceHeight} /></clipPath><clipPath id={volumeClipId}><rect x={CHART.left} y={layout.volumeTop} width={plotWidth} height={layout.volumeHeight} /></clipPath></defs>
+        <rect x="0" y="0" width={CHART.width} height={layout.height} className="interactive-candle-chart__background" />
+        {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={layout.priceTop + layout.priceHeight * fraction} y2={layout.priceTop + layout.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={layout.priceTop + layout.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
+        <line x1={CHART.left} x2={plotRight} y1={layout.volumeTop - 15} y2={layout.volumeTop - 15} className="interactive-candle-chart__separator" />
         {hasReportedVolume ? <>
-          <text x={CHART.left} y={CHART.volumeTop - 23} className="interactive-candle-chart__volume-label">{`VOL ${detailBar?.volume === null || detailBar?.volume === undefined ? '—' : formatQuantity(detailBar.volume)} ${detailBar?.volumeUnit ?? latest?.volumeUnit ?? ''}`}</text>
+          <text x={CHART.left} y={layout.volumeTop - 23} className="interactive-candle-chart__volume-label">{`VOL ${detailBar?.volume === null || detailBar?.volume === undefined ? '—' : formatQuantity(detailBar.volume)} ${detailBar?.volumeUnit ?? latest?.volumeUnit ?? ''}`}</text>
           {volumeGrid.map((fraction) => {
             const value = volumeMax * (1 - fraction);
-            const y = CHART.volumeTop + CHART.volumeHeight * fraction;
+            const y = layout.volumeTop + layout.volumeHeight * fraction;
             return <g key={`volume-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={y} y2={y} className="interactive-candle-chart__volume-grid" /><text x={plotRight + 10} y={y + 4} className="interactive-candle-chart__axis">{formatCompact(value)}</text></g>;
           })}
           <g clipPath={`url(#${volumeClipId})`}>{visible.map((bar) => {
@@ -363,9 +626,10 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             const up = bar.close >= bar.open;
             const y = yForVolume(bar.volume);
             const isHovered = hover?.bar.index === bar.index;
-            return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={`${up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'}${isHovered ? ' is-hovered' : ''}`} />;
+            return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, layout.volumeTop + layout.volumeHeight - y)} className={`${up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'}${isHovered ? ' is-hovered' : ''}`} />;
           })}</g>
-        </> : <text x={(CHART.left + plotRight) / 2} y={CHART.volumeTop + CHART.volumeHeight / 2} textAnchor="middle" className="interactive-candle-chart__hint">当前数据源未提供真实成交量</text>}
+          {activeIndicatorSet.has('volume_ma') && pointsFor(volumeMaValues, yForVolume) && <polyline points={pointsFor(volumeMaValues, yForVolume)} className="interactive-candle-chart__indicator-volume-ma" />}
+        </> : <text x={(CHART.left + plotRight) / 2} y={layout.volumeTop + layout.volumeHeight / 2} textAnchor="middle" className="interactive-candle-chart__hint">当前数据源未提供真实成交量</text>}
         <g clipPath={`url(#${priceClipId})`}>
           {visible.map((bar) => {
             const up = bar.close >= bar.open;
@@ -373,10 +637,18 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             const bodyBottom = yForPrice(Math.min(bar.open, bar.close));
             return <g key={bar.index} className={up ? 'interactive-candle-chart__candle is-up' : 'interactive-candle-chart__candle is-down'}><line x1={xForIndex(bar.index)} x2={xForIndex(bar.index)} y1={yForPrice(bar.high)} y2={yForPrice(bar.low)} /><rect x={xForIndex(bar.index) - candleWidth / 2} y={bodyTop} width={candleWidth} height={Math.max(1.5, bodyBottom - bodyTop)} /></g>;
           })}
-          {emaPoints && <polyline points={emaPoints} className="interactive-candle-chart__ema" />}
+          {activeIndicatorSet.has('ema') && pointsFor(emaValues, yForPrice) && <polyline points={pointsFor(emaValues, yForPrice)} className="interactive-candle-chart__indicator-ema" />}
+          {activeIndicatorSet.has('ma') && pointsFor(maValues, yForPrice) && <polyline points={pointsFor(maValues, yForPrice)} className="interactive-candle-chart__indicator-ma" />}
+          {activeIndicatorSet.has('bollinger') && <>{pointsFor(bollingerValues.upper, yForPrice) && <polyline points={pointsFor(bollingerValues.upper, yForPrice)} className="interactive-candle-chart__indicator-bollinger" />}{pointsFor(bollingerValues.middle, yForPrice) && <polyline points={pointsFor(bollingerValues.middle, yForPrice)} className="interactive-candle-chart__indicator-bollinger-middle" />}{pointsFor(bollingerValues.lower, yForPrice) && <polyline points={pointsFor(bollingerValues.lower, yForPrice)} className="interactive-candle-chart__indicator-bollinger" />}</>}
+          {activeIndicatorSet.has('vwap') && pointsFor(vwapValues, yForPrice) && <polyline points={pointsFor(vwapValues, yForPrice)} className="interactive-candle-chart__indicator-vwap" />}
+          {activeIndicatorSet.has('sar') && visible.map((bar) => {
+            const value = sarValues[bar.index];
+            return Number.isFinite(value) ? <rect key={`sar-${bar.index}`} x={xForIndex(bar.index) - 1.5} y={yForPrice(value) - 1.5} width="3" height="3" className="interactive-candle-chart__indicator-sar" /> : null;
+          })}
           {annotations.map(drawAnnotation)}
           {draft && drawAnnotation(draft)}
         </g>
+        {layout.subPanes.map(drawSubPane)}
         {latest && <g><line x1={CHART.left} x2={plotRight} y1={yForPrice(latest.close)} y2={yForPrice(latest.close)} className="interactive-candle-chart__last-price" /><rect x={plotRight + fixedSvgLength(4)} y={yForPrice(latest.close) - fixedSvgLength(10)} width={fixedSvgLength(78)} height={fixedSvgLength(20)} className="interactive-candle-chart__last-box" /><text x={plotRight + fixedSvgLength(43)} y={yForPrice(latest.close) + fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__last-text">{formatPrice(latest.close, precision)}</text></g>}
         {hover && (() => {
           const closeY = yForPrice(hover.bar.close);
@@ -386,17 +658,17 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
           const timeLabelX = clamp(hover.x - timeLabelWidth / 2, CHART.left, plotRight - timeLabelWidth);
           const priceLabelWidth = Math.min(CHART.width - plotRight - fixedSvgLength(6), fixedSvgLength(Math.max(78, priceLabel.length * 6.4 + 16)));
           return <g className="interactive-candle-chart__crosshair" aria-hidden="true">
-            <line x1={hover.x} x2={hover.x} y1={CHART.priceTop} y2={CHART.volumeTop + CHART.volumeHeight} />
+            <line x1={hover.x} x2={hover.x} y1={layout.priceTop} y2={dataPaneBottom} />
             <line x1={CHART.left} x2={plotRight} y1={closeY} y2={closeY} />
             <circle cx={hover.x} cy={closeY} r={fixedSvgLength(3)} />
             <rect x={plotRight + fixedSvgLength(4)} y={closeY - fixedSvgLength(10)} width={priceLabelWidth} height={fixedSvgLength(20)} className="interactive-candle-chart__crosshair-axis-box" />
             <text x={plotRight + fixedSvgLength(4) + priceLabelWidth / 2} y={closeY + fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{priceLabel}</text>
-            <rect x={timeLabelX} y={CHART.axisY - fixedSvgLength(18)} width={timeLabelWidth} height={fixedSvgLength(20)} className="interactive-candle-chart__crosshair-axis-box" />
-            <text x={timeLabelX + timeLabelWidth / 2} y={CHART.axisY - fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{timeLabel}</text>
+            <rect x={timeLabelX} y={layout.axisY - fixedSvgLength(18)} width={timeLabelWidth} height={fixedSvgLength(20)} className="interactive-candle-chart__crosshair-axis-box" />
+            <text x={timeLabelX + timeLabelWidth / 2} y={layout.axisY - fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{timeLabel}</text>
           </g>;
         })()}
-        {timeGrid.map((fraction) => { const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1); const bar = visible[index]; return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={CHART.axisY} textAnchor="middle" className="interactive-candle-chart__axis">{formatTime(bar.time)}</text> : null; })}
-        <text x={CHART.left} y={CHART.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
+        {timeGrid.map((fraction) => { const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1); const bar = visible[index]; return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={layout.axisY} textAnchor="middle" className="interactive-candle-chart__axis">{formatTime(bar.time)}</text> : null; })}
+        <text x={CHART.left} y={layout.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
     </div>
     {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span>{hasReportedVolume ? <span>量 <b>{detailBar.volume === null ? '—' : formatQuantity(detailBar.volume)} {detailBar.volumeUnit}</b></span> : <span>量 <b>数据源未提供</b></span>}<span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}
