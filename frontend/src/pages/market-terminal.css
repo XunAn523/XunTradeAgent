@@ -372,8 +372,15 @@
 }
 
 .interactive-candle-chart__volume.is-hovered {
-  fill: #e8edf6;
   opacity: 1;
+}
+
+.interactive-candle-chart__volume.is-up.is-hovered {
+  fill: var(--color-profit);
+}
+
+.interactive-candle-chart__volume.is-down.is-hovered {
+  fill: var(--color-loss);
 }
 
 .interactive-candle-chart__volume-label {
