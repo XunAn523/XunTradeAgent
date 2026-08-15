@@ -81,6 +81,10 @@
   margin: 0 !important;
 }
 
+.market-chart-card .interactive-candle-chart__svg {
+  aspect-ratio: auto !important;
+}
+
 .market-chart-card .interactive-candle-chart__toolbar {
   min-height: 34px;
   padding-block: 3px;

@@ -5,9 +5,9 @@ import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/mark
 
 const CHART = {
   width: 1000,
-  left: 18,
-  right: 94,
-  priceTop: 24,
+  left: 8,
+  right: 76,
+  priceTop: 12,
 } as const;
 
 const MIN_VISIBLE_BARS = 12;
@@ -78,12 +78,12 @@ const SUB_INDICATOR_IDS: IndicatorId[] = ['macd', 'rsi', 'kdj', 'atr'];
 
 function createChartLayout(activeSubIndicatorIds: IndicatorId[]): ChartLayout {
   const hasSubPanes = activeSubIndicatorIds.length > 0;
-  const priceHeight = activeSubIndicatorIds.length >= 3 ? 264 : hasSubPanes ? 304 : 350;
-  const volumeHeight = activeSubIndicatorIds.length >= 3 ? 76 : hasSubPanes ? 96 : 112;
-  const volumeTop = CHART.priceTop + priceHeight + 44;
+  const priceHeight = activeSubIndicatorIds.length >= 3 ? 276 : hasSubPanes ? 320 : 370;
+  const volumeHeight = activeSubIndicatorIds.length >= 3 ? 82 : hasSubPanes ? 102 : 122;
+  const volumeTop = CHART.priceTop + priceHeight + 28;
   const subPaneHeight = 76;
-  const subPaneGap = 18;
-  const firstSubPaneTop = volumeTop + volumeHeight + 30;
+  const subPaneGap = 14;
+  const firstSubPaneTop = volumeTop + volumeHeight + 22;
   const subPanes = activeSubIndicatorIds.map((id, index) => ({
     id,
     label: INDICATOR_OPTIONS.find((option) => option.id === id)?.label ?? id.toUpperCase(),
@@ -93,8 +93,8 @@ function createChartLayout(activeSubIndicatorIds: IndicatorId[]): ChartLayout {
   const lastPaneBottom = subPanes.length
     ? subPanes.at(-1)!.top + subPanes.at(-1)!.height
     : volumeTop + volumeHeight;
-  const axisY = lastPaneBottom + 46;
-  return { height: axisY + 44, priceTop: CHART.priceTop, priceHeight, volumeTop, volumeHeight, axisY, subPanes };
+  const axisY = lastPaneBottom + 30;
+  return { height: axisY + 28, priceTop: CHART.priceTop, priceHeight, volumeTop, volumeHeight, axisY, subPanes };
 }
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.min(Math.max(value, minimum), maximum);
