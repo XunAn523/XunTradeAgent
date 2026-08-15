@@ -54,10 +54,9 @@ export default function MarketDepthTapePanel({
   const asks = [...(orderBook?.asks ?? [])].sort((left, right) => right.level - left.level);
   const bids = [...(orderBook?.bids ?? [])].sort((left, right) => left.level - right.level);
   const hasDepth = asks.length > 0 || bids.length > 0;
-  // The market tape is intentionally a bounded display window. The shared
-  // collector requests 20 rows and this slice protects the UI if an older
-  // cache entry or a future Provider returns more than requested.
-  const trades = (tradeTape?.trades ?? []).slice(0, 20);
+  // The Market Canvas requests a bounded recent-history page. Keep every
+  // provider-returned print in that page so the terminal tape can scroll.
+  const trades = tradeTape?.trades ?? [];
 
   return <div className="market-depth-tape-panel">
     <section className="market-side-panel market-side-panel--depth" aria-label="实时盘口">
