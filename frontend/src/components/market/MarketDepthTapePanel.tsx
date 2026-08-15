@@ -10,7 +10,6 @@ type Props = {
   tradeTapeMessage: string;
   quoteCurrency: string | null;
   volumeUnit: string | null;
-  embedded?: boolean;
 };
 
 function formatDecimal(value: string | null, quoteCurrency: string | null) {
@@ -51,14 +50,13 @@ export default function MarketDepthTapePanel({
   tradeTapeMessage,
   quoteCurrency,
   volumeUnit,
-  embedded = false,
 }: Props) {
   const asks = [...(orderBook?.asks ?? [])].sort((left, right) => right.level - left.level);
   const bids = [...(orderBook?.bids ?? [])].sort((left, right) => left.level - right.level);
   const hasDepth = asks.length > 0 || bids.length > 0;
   const trades = tradeTape?.trades ?? [];
 
-  return <div className={`market-depth-tape-panel${embedded ? ' market-depth-tape-panel--chart' : ''}`}>
+  return <div className="market-depth-tape-panel">
     <section className="market-side-panel market-side-panel--depth" aria-label="实时盘口">
       <header>
         <span><ListOrdered size={14} /> 盘口</span>
