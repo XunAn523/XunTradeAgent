@@ -1,0 +1,218 @@
+/* Market Canvas is a joined terminal work surface: one seam per boundary. */
+.market-page {
+  min-height: calc(100vh - 34px);
+  margin: 0;
+  padding: 0;
+  background: #050505;
+}
+
+.market-header {
+  min-height: 42px !important;
+  padding: 5px 12px !important;
+  border-bottom: 1px solid var(--color-border-muted);
+  background: #0d0f12;
+}
+
+.market-header .eyebrow {
+  display: none;
+}
+
+.market-header h2 {
+  margin: 0 !important;
+  color: #edf3ff;
+  font-size: 14px !important;
+  letter-spacing: .02em;
+}
+
+.market-query-panel {
+  min-height: 44px;
+  gap: 6px !important;
+  padding: 5px 12px !important;
+}
+
+.market-query-panel .market-scope-switch button,
+.market-query-panel .market-source-picker,
+.market-query-panel .market-search-bar label,
+.market-query-panel .market-search-bar .primary-button {
+  min-height: 30px;
+  height: 30px;
+  border-radius: 0 !important;
+}
+
+.market-query-panel .market-scope-switch button {
+  padding-inline: 8px;
+}
+
+.market-query-panel .market-source-picker {
+  min-width: 246px;
+}
+
+.market-query-panel .market-search-bar {
+  gap: 6px;
+}
+
+.market-query-panel .market-search-suggestions {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.market-workspace {
+  min-height: calc(100vh - 130px);
+  grid-template-columns: minmax(0, 1fr) 244px 236px;
+}
+
+.market-workspace__main .market-search-empty {
+  min-height: calc(100vh - 130px);
+}
+
+.market-instrument-strip {
+  min-height: 38px;
+  padding-block: 4px !important;
+}
+
+.market-toolbar {
+  min-height: 34px !important;
+  padding-block: 3px !important;
+}
+
+.market-chart-card > .interactive-candle-chart {
+  width: 100% !important;
+  max-width: none;
+  margin: 0 !important;
+}
+
+.market-chart-card .interactive-candle-chart__toolbar {
+  min-height: 34px;
+  padding-block: 3px;
+}
+
+.market-chart-card .interactive-candle-chart__toolbar button {
+  min-height: 25px;
+}
+
+.market-chart-meta {
+  min-height: 28px;
+  gap: 4px 12px;
+  padding: 0 10px !important;
+  border-top: 1px solid var(--color-border-muted);
+}
+
+.market-depth-tape-aside,
+.market-quick-jump,
+.market-depth-tape-aside .market-side-panel,
+.market-side-panel,
+.market-quick-jump__item {
+  border-radius: 0 !important;
+}
+
+.market-depth-tape-aside .market-side-panel {
+  padding-inline: 10px;
+}
+
+.market-quick-jump > header {
+  min-height: 34px !important;
+  align-items: center !important;
+  padding: 0 10px !important;
+}
+
+.market-quick-jump > header > span {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 0;
+}
+
+.market-quick-jump > p {
+  display: none;
+}
+
+.market-quick-jump__list {
+  align-content: start;
+  padding: 0 !important;
+}
+
+.market-quick-jump__item {
+  height: 42px;
+  min-height: 42px;
+  padding: 5px 10px;
+  border: 0 !important;
+  border-bottom: 1px solid var(--color-border-muted) !important;
+}
+
+.market-quick-jump__item:hover,
+.market-quick-jump__item.is-active {
+  border-bottom-color: var(--color-border-muted) !important;
+}
+
+.interactive-candle-chart__volume-grid {
+  stroke: rgba(147, 156, 170, .16);
+  stroke-width: 1px;
+  stroke-dasharray: 1 3;
+  vector-effect: non-scaling-stroke;
+  shape-rendering: crispEdges;
+}
+
+.interactive-candle-chart__volume.is-hovered {
+  fill: #e8edf6;
+  opacity: 1;
+}
+
+.interactive-candle-chart__volume-label {
+  fill: #c8d4e8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.interactive-candle-chart__readout span:nth-child(6) b {
+  color: #e8edf6;
+  font-weight: 700;
+}
+
+@media (min-width: 768px) and (max-width: 1280px) {
+  .market-workspace {
+    grid-template-columns: minmax(0, 1fr) 236px;
+  }
+
+  .market-quick-jump {
+    grid-column: 1 / -1;
+    max-height: 142px;
+    border-top: 1px solid var(--color-border-muted) !important;
+    border-left: 0 !important;
+  }
+
+  .market-quick-jump__list {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .market-quick-jump__item {
+    min-width: 184px;
+    flex: none;
+    border-right: 1px solid var(--color-border-muted) !important;
+    border-bottom: 0 !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .market-header {
+    min-height: 38px !important;
+    padding-inline: 10px !important;
+  }
+
+  .market-header h2 {
+    font-size: 13px !important;
+  }
+
+  .market-query-panel {
+    padding: 6px 10px !important;
+  }
+
+  .market-query-panel .market-source-picker {
+    min-width: 0;
+  }
+
+  .market-quick-jump > p {
+    display: none;
+  }
+}

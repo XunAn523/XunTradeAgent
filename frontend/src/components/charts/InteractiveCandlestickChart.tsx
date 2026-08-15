@@ -61,6 +61,15 @@ function formatCompact(value: number) {
   return new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
 
+function formatQuantity(value: number) {
+  if (!Number.isFinite(value)) return '—';
+  const absolute = Math.abs(value);
+  const maximumFractionDigits = absolute > 0 && absolute < 1
+    ? Math.min(6, Math.max(2, Math.ceil(-Math.log10(absolute)) + 1))
+    : 0;
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits }).format(value);
+}
+
 function formatTime(value: string) {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
@@ -194,10 +203,12 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     index: clamp(Math.floor((point.x - CHART.left) / candleStep) + start, start, start + visible.length - 1),
     price: clamp(priceMax - (point.y - CHART.priceTop) / CHART.priceHeight * priceRange, priceMin, priceMax),
   });
+  const volumeBottom = CHART.volumeTop + CHART.volumeHeight;
   const isInPricePane = (point: { x: number; y: number }) => point.x >= CHART.left && point.x <= plotRight && point.y >= CHART.priceTop && point.y <= priceBottom;
+  const isInDataPane = (point: { x: number; y: number }) => point.x >= CHART.left && point.x <= plotRight && point.y >= CHART.priceTop && point.y <= volumeBottom;
 
   const updateHover = (point: { x: number; y: number }) => {
-    if (!isInPricePane(point)) {
+    if (!isInDataPane(point)) {
       setHover(null);
       return;
     }
@@ -293,6 +304,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
 
   const detailBar = hover?.bar ?? latest;
   const priceGrid = [0, .25, .5, .75, 1];
+  const volumeGrid = [0, .5, 1];
   const timeGrid = [0, .25, .5, .75, 1];
   const emaPoints = visible.map((bar) => `${xForIndex(bar.index)},${yForPrice(emaValues[bar.index])}`).join(' ');
   const drawAnnotation = (annotation: Annotation) => {
@@ -340,14 +352,18 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={CHART.priceTop + CHART.priceHeight * fraction} y2={CHART.priceTop + CHART.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={CHART.priceTop + CHART.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         <line x1={CHART.left} x2={plotRight} y1={CHART.volumeTop - 15} y2={CHART.volumeTop - 15} className="interactive-candle-chart__separator" />
         {hasReportedVolume ? <>
-          <text x={CHART.left} y={CHART.volumeTop - 23} className="interactive-candle-chart__volume-label">成交量 {latest?.volumeUnit ?? ''}</text>
-          <text x={plotRight + 10} y={CHART.volumeTop + 6} className="interactive-candle-chart__axis">{formatCompact(volumeMax)}</text>
-          <text x={plotRight + 10} y={CHART.volumeTop + CHART.volumeHeight + 1} className="interactive-candle-chart__axis">0</text>
+          <text x={CHART.left} y={CHART.volumeTop - 23} className="interactive-candle-chart__volume-label">{`VOL ${detailBar?.volume === null || detailBar?.volume === undefined ? '—' : formatQuantity(detailBar.volume)} ${detailBar?.volumeUnit ?? latest?.volumeUnit ?? ''}`}</text>
+          {volumeGrid.map((fraction) => {
+            const value = volumeMax * (1 - fraction);
+            const y = CHART.volumeTop + CHART.volumeHeight * fraction;
+            return <g key={`volume-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={y} y2={y} className="interactive-candle-chart__volume-grid" /><text x={plotRight + 10} y={y + 4} className="interactive-candle-chart__axis">{formatCompact(value)}</text></g>;
+          })}
           <g clipPath={`url(#${volumeClipId})`}>{visible.map((bar) => {
             if (bar.volume === null) return null;
             const up = bar.close >= bar.open;
             const y = yForVolume(bar.volume);
-            return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'} />;
+            const isHovered = hover?.bar.index === bar.index;
+            return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, CHART.volumeTop + CHART.volumeHeight - y)} className={`${up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'}${isHovered ? ' is-hovered' : ''}`} />;
           })}</g>
         </> : <text x={(CHART.left + plotRight) / 2} y={CHART.volumeTop + CHART.volumeHeight / 2} textAnchor="middle" className="interactive-candle-chart__hint">当前数据源未提供真实成交量</text>}
         <g clipPath={`url(#${priceClipId})`}>
@@ -383,6 +399,6 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <text x={CHART.left} y={CHART.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
     </div>
-    {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span>{hasReportedVolume ? <span>量 <b>{detailBar.volume === null ? '—' : formatCompact(detailBar.volume)} {detailBar.volumeUnit}</b></span> : <span>量 <b>数据源未提供</b></span>}<span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}
+    {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span>{hasReportedVolume ? <span>量 <b>{detailBar.volume === null ? '—' : formatQuantity(detailBar.volume)} {detailBar.volumeUnit}</b></span> : <span>量 <b>数据源未提供</b></span>}<span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}
   </div>;
 }

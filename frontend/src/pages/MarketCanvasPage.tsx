@@ -31,6 +31,7 @@ import {
   LIVE_MARKET_POLL_INTERVAL_MS,
 } from '../features/market-canvas/tradingSession';
 import './pages.css';
+import './market-terminal.css';
 
 const timeframeOrder: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
 const marketFilters = ['全部', 'A 股', '期货', '美股', '外汇'] as const;
