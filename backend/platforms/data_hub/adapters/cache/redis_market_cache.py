@@ -52,6 +52,7 @@ class RedisMarketCache:
             observed_at=datetime.fromisoformat(data["observed_at"]),
             provider_latency_ms=int(data["provider_latency_ms"]),
             created_at=datetime.fromisoformat(data["created_at"]),
+            history_complete=bool(data.get("history_complete", False)),
         )
 
     async def set_bars(self, key: str, value: CachedBars, ttl_seconds: int) -> None:
@@ -61,6 +62,7 @@ class RedisMarketCache:
             "observed_at": value.observed_at.isoformat(),
             "provider_latency_ms": value.provider_latency_ms,
             "created_at": value.created_at.isoformat(),
+            "history_complete": value.history_complete,
         }
         await self._client.set(key, json.dumps(payload, separators=(",", ":")), ex=ttl_seconds)
 

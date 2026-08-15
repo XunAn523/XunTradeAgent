@@ -64,6 +64,27 @@ def test_order_book_read_enqueues_collection_without_fetching_in_the_http_reques
     assert scheduled == [("eastmoney_public", "EQUITY:CN.SSE:600519")]
 
 
+def test_market_bars_accepts_the_full_bounded_history_window(client: TestClient) -> None:
+    scheduled: list[int] = []
+
+    async def enqueue(query) -> None:  # type: ignore[no-untyped-def]
+        scheduled.append(query.limit)
+
+    client.app.state.market_services.collector.request_bars = enqueue
+    response = client.get(
+        "/v1/market/bars",
+        params={
+            "provider_id": "eastmoney_public",
+            "instrument_id": "EQUITY:CN.SSE:600519",
+            "timeframe": "1d",
+            "limit": 50_000,
+        },
+    )
+
+    assert response.status_code == 202
+    assert scheduled and set(scheduled) == {50_000}
+
+
 def test_trade_tape_read_enqueues_bounded_collection_without_fetching_in_the_http_request(
     client: TestClient,
 ) -> None:

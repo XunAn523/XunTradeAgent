@@ -311,8 +311,12 @@ class SinaPublicProvider:
         )
 
     def _fetch_fx(self, symbol: str, timeframe: CanonicalTimeframe, limit: int) -> ProviderBarPage:
+        # Sina's public FX endpoint is itself a bounded recent-history feed.
+        # Request the full canonical window so that any source-side ceiling is
+        # returned intact rather than applying the old local 500-row cut.
+        requested_length = min(50_000, max(5, limit))
         if timeframe is CanonicalTimeframe.D1:
-            raw, raw_response, latency_ms = self._get_json("https://vip.stock.finance.sina.com.cn/forex/api/json.php/NewForexService.getDayKLine", {"symbol": symbol, "datalen": str(min(500, max(5, limit)))})
+            raw, raw_response, latency_ms = self._get_json("https://vip.stock.finance.sina.com.cn/forex/api/json.php/NewForexService.getDayKLine", {"symbol": symbol, "datalen": str(requested_length)})
             if not isinstance(raw, str):
                 raise UpstreamSchemaInvalidError("Sina FX daily response has an invalid schema")
             rows = []
@@ -323,9 +327,9 @@ class SinaPublicProvider:
                     # The canonical bridge expects ``date, open, close, high, low``.
                     rows.append(",".join((fields[0], fields[1], fields[4], fields[3], fields[2], "", "")))
         else:
-            raw, raw_response, latency_ms = self._get_json("https://vip.stock.finance.sina.com.cn/forex/api/json.php/NewForexService.getMinKline", {"symbol": symbol, "scale": self._minute_scales[timeframe], "datalen": str(min(500, max(5, limit)))})
+            raw, raw_response, latency_ms = self._get_json("https://vip.stock.finance.sina.com.cn/forex/api/json.php/NewForexService.getMinKline", {"symbol": symbol, "scale": self._minute_scales[timeframe], "datalen": str(requested_length)})
             rows = [self._row_from_mapping(item, fx=True) for item in raw if isinstance(raw, list) and isinstance(item, dict)]
-        return self._page(timeframe, rows, raw_response, latency_ms)
+        return self._page(timeframe, rows, raw_response, latency_ms, history_complete=limit >= 50_000)
 
     def _fetch_future(self, symbol: str, timeframe: CanonicalTimeframe, limit: int) -> ProviderBarPage:
         service = "InnerFuturesNewService.getDailyKLine" if timeframe is CanonicalTimeframe.D1 else "InnerFuturesNewService.getFewMinLine"
@@ -334,7 +338,13 @@ class SinaPublicProvider:
             params["type"] = self._minute_scales[timeframe]
         raw, raw_response, latency_ms = self._get_json(f"https://stock2.finance.sina.com.cn/futures/api/json.php/{service}", params)
         rows = [self._row_from_mapping(item, fx=False) for item in raw if isinstance(raw, list) and isinstance(item, dict)]
-        return self._page(timeframe, rows[-limit:], raw_response, latency_ms)
+        return self._page(
+            timeframe,
+            rows[-limit:],
+            raw_response,
+            latency_ms,
+            history_complete=len(rows) <= limit,
+        )
 
     @staticmethod
     def _row_from_mapping(item: dict[str, Any], *, fx: bool) -> str:
@@ -362,11 +372,29 @@ class SinaPublicProvider:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise UpstreamSchemaInvalidError("Sina public response is not valid JSON") from exc
 
-    def _page(self, timeframe: CanonicalTimeframe, rows: list[str], raw_response: str, latency_ms: int) -> ProviderBarPage:
+    def _page(
+        self,
+        timeframe: CanonicalTimeframe,
+        rows: list[str],
+        raw_response: str,
+        latency_ms: int,
+        *,
+        history_complete: bool = False,
+    ) -> ProviderBarPage:
         if not rows:
             raise UpstreamSchemaInvalidError("Sina public response has no usable K-line rows")
         now = datetime.now(timezone.utc)
-        return ProviderBarPage(self.provider_id, self._capabilities.provider_schema_version, timeframe, tuple(rows), now, now, latency_ms, raw_response)
+        return ProviderBarPage(
+            self.provider_id,
+            self._capabilities.provider_schema_version,
+            timeframe,
+            tuple(rows),
+            now,
+            now,
+            latency_ms,
+            raw_response,
+            history_complete=history_complete,
+        )
 
 
 def _decimal_at(fields: list[str], index: int) -> Decimal | None:

@@ -7,7 +7,12 @@ from datetime import datetime, timezone
 from platforms.data_hub.application.derive_4h_bars import derive_4h_bars
 from platforms.data_hub.domain.canonical_market_bar import BarQueryResult, CanonicalMarketBar
 from platforms.data_hub.domain.market_data_kind import MarketDataKind
-from platforms.data_hub.domain.market_query import Adjustment, BarQuery, CachePolicy
+from platforms.data_hub.domain.market_query import (
+    MAX_BAR_QUERY_LIMIT,
+    Adjustment,
+    BarQuery,
+    CachePolicy,
+)
 from platforms.data_hub.domain.quality import CacheStatus, Freshness
 from platforms.data_hub.domain.provider_capability import ProviderStatus
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
@@ -106,12 +111,11 @@ class MarketQueryService:
     ) -> tuple[CanonicalMarketBar, ...]:
         """Fetch a bounded server-side historical page and enqueue it durably.
 
-        This is intentionally separate from :class:`BarQuery`: browser-facing
-        chart requests remain capped at 500 rows, whereas snapshot preparation
-        may request up to 50,000 canonical rows without exposing a provider's
-        raw response to a client.
+        This is intentionally separate from :class:`BarQuery`: it also writes
+        durable facts, whereas the market canvas serves a cached bounded page
+        directly to the browser.
         """
-        if not 1 <= limit <= 50_000:
+        if not 1 <= limit <= MAX_BAR_QUERY_LIMIT:
             raise ValueError("historical collection limit must be between 1 and 50000")
         provider = self._providers.create(provider_id)
         capabilities = provider.capabilities()
@@ -202,13 +206,18 @@ class MarketQueryService:
             instrument_id=query.instrument_id,
             timeframe=CanonicalTimeframe.H1,
             adjustment=query.adjustment,
-            limit=min(500, max(8, query.limit * 4)),
+            # A derived four-hour chart may need four hourly bars per output
+            # bar.  The native public-provider maximum is still respected;
+            # returning fewer derived bars is then an upstream-history fact,
+            # not a hidden market-UI truncation.
+            limit=min(MAX_BAR_QUERY_LIMIT, max(8, query.limit * 4)),
             include_forming=query.include_forming,
             cache_policy=query.cache_policy,
         )
         hourly_result = await self._execute_native(hourly_query)
         calendar = await self._calendars.get_for_instrument(query.instrument_id)
-        bars = derive_4h_bars(hourly_result.bars, calendar, query.include_forming)[-query.limit :]
+        derived_bars = derive_4h_bars(hourly_result.bars, calendar, query.include_forming)
+        bars = derived_bars[-query.limit :]
         return BarQueryResult(
             bars=bars,
             cache_status=hourly_result.cache_status,
@@ -217,6 +226,7 @@ class MarketQueryService:
             observed_at=hourly_result.observed_at,
             stale_age_ms=hourly_result.stale_age_ms,
             provider_latency_ms=hourly_result.provider_latency_ms,
+            history_complete=hourly_result.history_complete and len(derived_bars) <= query.limit,
         )
 
     async def _refresh(self, query: BarQuery, cache_key: str, requested_created_at: datetime | None) -> CachedBars:
@@ -238,12 +248,21 @@ class MarketQueryService:
             provider = self._providers.create(query.provider_id)
             await self._limiter.acquire(query.provider_id)
             try:
+                # Once a full bounded history snapshot exists, a live refresh
+                # only needs its changing tail.  Re-fetching tens of thousands
+                # of public-web rows every polling cycle would add latency and
+                # needlessly exhaust provider request budgets.
+                incremental_refresh = (
+                    current is not None
+                    and current.history_complete
+                    and query.limit == MAX_BAR_QUERY_LIMIT
+                )
                 page = await provider.fetch_bars(
                     ProviderBarRequest(
                         provider_symbol=mapping.provider_symbol,
                         timeframe=query.timeframe,
                         adjustment=query.adjustment,
-                        limit=query.limit,
+                        limit=2 if incremental_refresh else query.limit,
                     )
                 )
                 transformer = self._transformers.resolve_bar(
@@ -251,16 +270,33 @@ class MarketQueryService:
                     instrument.asset_class,
                     page.provider_schema_version,
                 )
-                bars = tuple(transformer.to_canonical(page, instrument, mapping, calendar))
+                incoming_bars = tuple(transformer.to_canonical(page, instrument, mapping, calendar))
                 if not query.include_forming:
-                    bars = tuple(bar for bar in bars if bar.is_closed)
-                bars = bars[-query.limit :]
+                    incoming_bars = tuple(bar for bar in incoming_bars if bar.is_closed)
+                if incremental_refresh:
+                    # `open_time` is the canonical identity of a bar revision
+                    # in one instrument/timeframe.  A forming tail bar is thus
+                    # atomically replaced while older complete history stays
+                    # untouched in the full cache entry.
+                    bars_by_open_time = {bar.open_time: bar for bar in current.bars}
+                    bars_by_open_time.update({bar.open_time: bar for bar in incoming_bars})
+                    all_bars = tuple(
+                        bar for _, bar in sorted(bars_by_open_time.items(), key=lambda item: item[0])
+                    )
+                    history_complete = current.history_complete
+                    durable_bars = incoming_bars
+                else:
+                    all_bars = incoming_bars
+                    history_complete = page.history_complete and len(all_bars) <= query.limit
+                    durable_bars = all_bars
+                bars = all_bars[-query.limit :]
                 value = CachedBars(
                     bars=bars,
                     fetched_at=page.fetched_at,
                     observed_at=page.observed_at,
                     provider_latency_ms=page.provider_latency_ms,
                     created_at=datetime.now(timezone.utc),
+                    history_complete=history_complete,
                 )
                 _, hard_ttl = self._ttl_seconds[query.timeframe]
                 await self._cache.set_bars(cache_key, value, hard_ttl)
@@ -277,7 +313,7 @@ class MarketQueryService:
                     try:
                         await self._ingestion_writer.record_bars(
                             asset_class=instrument.asset_class,
-                            bars=bars,
+                            bars=durable_bars,
                         )
                     except Exception:
                         # The collector can still return an authentic provider response
@@ -295,7 +331,7 @@ class MarketQueryService:
                     try:
                         await self._fact_store.append_bar_revisions(
                             asset_class=instrument.asset_class,
-                            bars=bars,
+                            bars=durable_bars,
                         )
                     except Exception:
                         logger.warning(
@@ -338,8 +374,9 @@ class MarketQueryService:
         transformer_version: str,
     ) -> str:
         return (
-            f"market:bars:v1:{query.provider_id}:{query.instrument_id}:{query.timeframe.value}:"
-            f"{query.adjustment.value}:{query.range_bucket}:{provider_schema_version}:"
+            f"market:bars:v2:{query.provider_id}:{query.instrument_id}:{query.timeframe.value}:"
+            f"{query.adjustment.value}:{query.range_bucket}:forming-{str(query.include_forming).lower()}:"
+            f"{provider_schema_version}:"
             f"{transformer_version}:{mapping_version}"
         )
 
@@ -350,8 +387,9 @@ class MarketQueryService:
         provider_schema_version: str,
     ) -> str:
         return (
-            f"market:raw:v1:{query.provider_id}:{provider_symbol}:{query.timeframe.value}:"
-            f"{query.adjustment.value}:{query.range_bucket}:{provider_schema_version}"
+            f"market:raw:v2:{query.provider_id}:{provider_symbol}:{query.timeframe.value}:"
+            f"{query.adjustment.value}:{query.range_bucket}:forming-{str(query.include_forming).lower()}:"
+            f"{provider_schema_version}"
         )
 
     @staticmethod
@@ -366,4 +404,5 @@ class MarketQueryService:
             observed_at=cached.observed_at,
             stale_age_ms=age_ms,
             provider_latency_ms=cached.provider_latency_ms,
+            history_complete=cached.history_complete,
         )

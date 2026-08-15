@@ -29,6 +29,10 @@ class ProviderBarPage:
     observed_at: datetime
     provider_latency_ms: int
     raw_response: str
+    # True means this page contains the complete history currently exposed by
+    # the public source for the requested symbol/timeframe, rather than only a
+    # caller-selected trailing window.
+    history_complete: bool = False
 
 
 @dataclass(frozen=True, slots=True)

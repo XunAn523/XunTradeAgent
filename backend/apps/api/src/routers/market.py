@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from apps.api.src.dependencies import get_market_services
 from apps.market_gateway.bootstrap import MarketGatewayServices
 from platforms.data_hub.domain.instrument import AssetClass
-from platforms.data_hub.domain.market_query import Adjustment, BarQuery, CachePolicy
+from platforms.data_hub.domain.market_query import MAX_BAR_QUERY_LIMIT, Adjustment, BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.shared.kernel.errors import CacheMissError
 
@@ -55,7 +55,7 @@ async def bars(
     instrument_id: str,
     timeframe: CanonicalTimeframe,
     adjustment: Adjustment = Adjustment.NONE,
-    limit: int = Query(default=300, ge=1, le=500),
+    limit: int = Query(default=MAX_BAR_QUERY_LIMIT, ge=1, le=MAX_BAR_QUERY_LIMIT),
     include_forming: bool = False,
     cache_policy: CachePolicy = CachePolicy.CACHE_FIRST,
     services: MarketGatewayServices = Depends(get_market_services),

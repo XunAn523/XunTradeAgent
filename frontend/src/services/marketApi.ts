@@ -73,6 +73,8 @@ export type MarketBarsResult = {
   observed_at: string;
   stale_age_ms: number;
   provider_latency_ms: number;
+  history_complete: boolean;
+  history_row_count: number;
 };
 
 export type MarketCollectionPending = {
@@ -306,7 +308,9 @@ export function getMarketBars(
     instrument_id: instrumentId,
     timeframe,
     adjustment: 'NONE',
-    limit: 120,
+    // The market canvas must retain the whole history the current public
+    // source exposes.  The backend/provider contract keeps this bounded.
+    limit: 50_000,
     include_forming: 'true',
     cache_policy: options.cachePolicy ?? 'CACHE_FIRST',
   });

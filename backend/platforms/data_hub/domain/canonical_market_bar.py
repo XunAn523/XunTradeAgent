@@ -74,6 +74,7 @@ class BarQueryResult:
     observed_at: datetime
     stale_age_ms: int
     provider_latency_ms: int
+    history_complete: bool = False
 
     def to_dict(self) -> dict[str, object]:
         provider_id = self.bars[-1].source.provider_id if self.bars else None
@@ -86,4 +87,6 @@ class BarQueryResult:
             "observed_at": self.observed_at.isoformat(),
             "stale_age_ms": self.stale_age_ms,
             "provider_latency_ms": self.provider_latency_ms,
+            "history_complete": self.history_complete,
+            "history_row_count": len(self.bars),
         }

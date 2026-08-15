@@ -37,6 +37,11 @@ class TencentUsPublicProvider:
     _endpoint = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
     _quote_endpoint = "https://qt.gtimg.cn/q="
     _max_quote_symbols = 12
+    # The public K-line endpoint caps one response at 640 rows.  Historical
+    # completeness therefore comes from date-window pagination, not from
+    # pretending a larger `count` parameter is honoured.
+    _max_kline_page_size = 640
+    _max_history_rows = 50_000
     _periods = {
         CanonicalTimeframe.D1: "day",
         CanonicalTimeframe.MONTH1: "month",
@@ -226,15 +231,69 @@ class TencentUsPublicProvider:
         )
 
     def _fetch_sync(self, symbol: str, period: str, timeframe: CanonicalTimeframe, limit: int) -> ProviderBarPage:
-        requested_limit = min(640, max(2, limit))
-        start_date, end_date = self._date_range(timeframe, requested_limit, datetime.now(timezone.utc).date())
-        # Tencent's US endpoint only returns a complete history when both the
-        # exchange-qualified symbol (e.g. ``usAAPL.OQ``) and a date range are
-        # supplied.  A bare ``usAAPL`` with empty dates can return just the
-        # oldest and newest row, which must never reach the chart.
-        param = f"{symbol},{period},{start_date.isoformat()},{end_date.isoformat()},{requested_limit},qfq"
-        request = Request(f"{self._endpoint}?param={quote(param, safe=',')}", headers={"Accept": "application/json", "Referer": "https://gu.qq.com/", "User-Agent": "Mozilla/5.0"})
+        requested_limit = min(self._max_history_rows, max(2, limit))
         started = time.perf_counter()
+        end_date = datetime.now(timezone.utc).date()
+        rows_by_label: dict[str, str] = {}
+        raw_pages: list[str] = []
+        history_complete = False
+
+        while len(rows_by_label) < requested_limit:
+            page_size = min(self._max_kline_page_size, requested_limit - len(rows_by_label))
+            page_rows, raw = self._fetch_page(symbol, period, timeframe, page_size, end_date)
+            raw_pages.append(raw)
+            if len(page_rows) >= 2:
+                self._validate_series(page_rows, timeframe)
+            before_count = len(rows_by_label)
+            rows_by_label.update({row.split(",", 1)[0]: row for row in page_rows})
+            if len(page_rows) < page_size:
+                # A short dated page is the source's explicit beginning of
+                # available history for this symbol/timeframe.
+                history_complete = True
+                break
+            if len(rows_by_label) == before_count:
+                raise UpstreamSchemaInvalidError("Tencent public history pagination did not advance")
+            try:
+                earliest_label = min(rows_by_label)
+                earliest_date = datetime.strptime(earliest_label, "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise UpstreamSchemaInvalidError("Tencent public response has an unsupported K-line date") from exc
+            if earliest_date >= end_date:
+                raise UpstreamSchemaInvalidError("Tencent public history pagination did not move backward")
+            end_date = earliest_date - timedelta(days=1)
+
+        rows = tuple(row for _, row in sorted(rows_by_label.items()))[-requested_limit:]
+        if not rows:
+            raise UpstreamSchemaInvalidError("Tencent public response has no usable K-line rows")
+        self._validate_series(rows, timeframe)
+        now = datetime.now(timezone.utc)
+        return ProviderBarPage(
+            self.provider_id,
+            self._capabilities.provider_schema_version,
+            timeframe,
+            rows,
+            now,
+            now,
+            round((time.perf_counter() - started) * 1000),
+            "\n".join(raw_pages),
+            history_complete=history_complete,
+        )
+
+    def _fetch_page(
+        self,
+        symbol: str,
+        period: str,
+        timeframe: CanonicalTimeframe,
+        page_size: int,
+        end_date: date,
+    ) -> tuple[tuple[str, ...], str]:
+        start_date, end_date = self._date_range(timeframe, page_size, end_date)
+        # Tencent's US endpoint only returns a complete contiguous page when
+        # both the exchange-qualified symbol (e.g. ``usAAPL.OQ``) and a date
+        # range are supplied.  A bare ``usAAPL`` with empty dates can return
+        # just the oldest and newest row, which must never reach the chart.
+        param = f"{symbol},{period},{start_date.isoformat()},{end_date.isoformat()},{page_size},qfq"
+        request = Request(f"{self._endpoint}?param={quote(param, safe=',')}", headers={"Accept": "application/json", "Referer": "https://gu.qq.com/", "User-Agent": "Mozilla/5.0"})
         try:
             with urlopen(request, timeout=6) as response:  # noqa: S310 - fixed endpoint
                 raw = response.read(2_500_001).decode("utf-8")
@@ -255,9 +314,7 @@ class TencentUsPublicProvider:
         )
         if not rows:
             raise UpstreamSchemaInvalidError("Tencent public response has no usable K-line rows")
-        self._validate_series(rows, timeframe)
-        now = datetime.now(timezone.utc)
-        return ProviderBarPage(self.provider_id, self._capabilities.provider_schema_version, timeframe, rows, now, now, round((time.perf_counter() - started) * 1000), raw)
+        return rows, raw
 
     @staticmethod
     def _date_range(timeframe: CanonicalTimeframe, limit: int, end_date: date) -> tuple[date, date]:

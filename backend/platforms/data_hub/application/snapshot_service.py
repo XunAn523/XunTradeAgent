@@ -257,15 +257,18 @@ class DatasetSnapshotService:
             except Exception:
                 # The fact store is a preferred read authority, not a reason to
                 # silently fabricate a snapshot.  The provider fallback below is
-                # still canonicalized by the data hub and has an explicit cap.
+                # still canonicalized by the data hub and follows the request's
+                # explicit bounded max_bars contract.
                 pass
-        provider_limit = min(request.max_bars, 500)
         result = await self._query_bars.execute(
             BarQuery(
                 provider_id=request.provider_id,
                 instrument_id=request.instrument_id,
                 timeframe=request.timeframe,
-                limit=provider_limit,
+                # The provider fallback follows the snapshot's own bounded
+                # max_bars contract; it must not silently collapse a complete
+                # source history request back to the former 500-row chart cap.
+                limit=request.max_bars,
                 include_forming=False,
                 cache_policy=CachePolicy.CACHE_FIRST,
             )

@@ -11,7 +11,7 @@ from platforms.data_hub.adapters.rate_limit.in_memory_provider_limiter import In
 from platforms.data_hub.adapters.repositories.postgres.market_calendar_repository import ChinaEquityCalendarReader
 from platforms.data_hub.adapters.repositories.postgres.seeded_catalog_repository import SeededInstrumentCatalogRepository
 from platforms.data_hub.application.query_bars import MarketQueryService
-from platforms.data_hub.domain.market_query import BarQuery
+from platforms.data_hub.domain.market_query import MAX_BAR_QUERY_LIMIT, BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.factories.data_source_factory import DataSourceFactory
 from platforms.data_hub.factories.format_transformer_factory import (
@@ -28,10 +28,17 @@ from platforms.data_hub.domain.market_data_kind import MarketDataKind
 class FakeEastMoneyProvider:
     provider_id = "eastmoney_public"
 
-    def __init__(self, rows: tuple[str, ...], delay_seconds: float = 0.0) -> None:
+    def __init__(
+        self,
+        rows: tuple[str, ...],
+        delay_seconds: float = 0.0,
+        history_complete: bool = False,
+    ) -> None:
         self.rows = rows
         self.delay_seconds = delay_seconds
+        self.history_complete = history_complete
         self.calls = 0
+        self.request_limits: list[int] = []
 
     def capabilities(self):
         return eastmoney_capabilities()
@@ -41,6 +48,7 @@ class FakeEastMoneyProvider:
 
     async def fetch_bars(self, request: ProviderBarRequest) -> ProviderBarPage:
         self.calls += 1
+        self.request_limits.append(request.limit)
         if self.delay_seconds:
             await asyncio.sleep(self.delay_seconds)
         return ProviderBarPage(
@@ -52,6 +60,7 @@ class FakeEastMoneyProvider:
             observed_at=datetime.now(timezone.utc),
             provider_latency_ms=4,
             raw_response='{"data":{"klines":[]}}',
+            history_complete=self.history_complete,
         )
 
 
@@ -190,3 +199,47 @@ class MarketQueryServiceTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(len(bars), 1)
         self.assertEqual(len(writer.calls), 1)
+
+    async def test_market_query_accepts_the_full_bounded_history_window(self) -> None:
+        provider = FakeEastMoneyProvider(("2026-07-31 09:35,100,101,102,99,1000,100000",))
+        service = build_service(provider)
+
+        result = await service.execute(
+            BarQuery(
+                provider_id="eastmoney_public",
+                instrument_id="EQUITY:CN.SSE:600519",
+                timeframe=CanonicalTimeframe.D1,
+                limit=MAX_BAR_QUERY_LIMIT,
+            )
+        )
+
+        self.assertEqual(provider.request_limits, [MAX_BAR_QUERY_LIMIT])
+        self.assertEqual(len(result.bars), 1)
+
+    async def test_live_refresh_merges_the_latest_tail_into_full_history(self) -> None:
+        provider = FakeEastMoneyProvider(
+            ("2026-07-31 09:35,100,101,102,99,1000,100000",),
+            history_complete=True,
+        )
+        service = build_service(provider)
+        query = BarQuery(
+            provider_id="eastmoney_public",
+            instrument_id="EQUITY:CN.SSE:600519",
+            timeframe=CanonicalTimeframe.D1,
+            limit=MAX_BAR_QUERY_LIMIT,
+        )
+
+        await service.execute(query)
+        refreshed = await service.execute(
+            BarQuery(
+                provider_id=query.provider_id,
+                instrument_id=query.instrument_id,
+                timeframe=query.timeframe,
+                limit=query.limit,
+                cache_policy=CachePolicy.REFRESH,
+            ),
+            allow_refresh=True,
+        )
+
+        self.assertEqual(provider.request_limits, [MAX_BAR_QUERY_LIMIT, 2])
+        self.assertTrue(refreshed.history_complete)

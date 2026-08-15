@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -88,6 +89,46 @@ def test_tencent_us_provider_rejects_sparse_oldest_latest_fallback() -> None:
         return_value=_Response(payload),
     ), pytest.raises(UpstreamSchemaInvalidError, match="too sparse"):
         provider._fetch_sync("usAAPL.OQ", "day", CanonicalTimeframe.D1, 120)
+
+
+def test_tencent_us_provider_paginates_public_640_row_history_pages() -> None:
+    provider = TencentUsPublicProvider()
+
+    def make_rows(start: date, count: int) -> list[list[str]]:
+        return [
+            [
+                (start + timedelta(days=index)).isoformat(),
+                "300",
+                "301",
+                "302",
+                "299",
+                "100",
+            ]
+            for index in range(count)
+        ]
+
+    # The first page is full, forcing a second, older dated request.  The
+    # second short page tells the adapter it has reached source history.
+    payloads = iter(
+        (
+            _daily_payload(make_rows(date(2024, 1, 1), 640)),
+            _daily_payload(make_rows(date(2023, 12, 20), 10)),
+        )
+    )
+    calls = 0
+
+    def fake_urlopen(_: object, timeout: int) -> _Response:
+        nonlocal calls
+        calls += 1
+        assert timeout == 6
+        return _Response(next(payloads))
+
+    with patch("platforms.data_hub.adapters.providers.tencent_public.provider.urlopen", fake_urlopen):
+        page = provider._fetch_sync("usAAPL.OQ", "day", CanonicalTimeframe.D1, 800)
+
+    assert calls == 2
+    assert len(page.rows) == 650
+    assert page.history_complete is True
 
 
 def test_tencent_us_watchlist_quote_uses_bare_quote_ticker_and_preserves_mapping() -> None:

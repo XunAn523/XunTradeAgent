@@ -16,6 +16,7 @@ class CachedBars:
     observed_at: datetime
     provider_latency_ms: int
     created_at: datetime
+    history_complete: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -72,9 +72,10 @@ class EastMoneyProvider:
         )
 
     async def fetch_bars(self, request: ProviderBarRequest) -> ProviderBarPage:
-        # The market-facing API intentionally caps short-window charts at 500.
-        # The same public endpoint can return a larger bounded historical page,
-        # which is consumed only by the server-side backfill/snapshot path.
+        # The public endpoint returns its complete currently exposed history
+        # (which varies by timeframe) when asked for the bounded full window.
+        # Do not truncate it here: the canonical query service owns the shared
+        # 50,000-row safety boundary.
         if not 1 <= request.limit <= 50_000:
             raise HistoryRangeNotAvailableError("EastMoney historical request limit must be between 1 and 50000")
         klt = self._timeframe_mapping.resolve_provider_timeframe(self.provider_id, request.timeframe)
@@ -103,6 +104,7 @@ class EastMoneyProvider:
             observed_at=datetime.now(timezone.utc),
             provider_latency_ms=response.latency_ms,
             raw_response=response.raw_response,
+            history_complete=len(rows) < 50_000,
         )
         return page
 
