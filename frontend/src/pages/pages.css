@@ -112,6 +112,39 @@
 .interactive-candle-chart__crosshair-axis-box { fill: #171717; stroke: rgba(201,217,246,.62); stroke-width: 1; }
 .interactive-candle-chart__crosshair-axis-text { fill: #eef4ff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 700; }
 
+/* MT5-style chart primitives: square candles and physical one-pixel strokes. */
+.interactive-candle-chart { border-radius: 0; background: #000; }
+.interactive-candle-chart__toolbar button { border-radius: 0; }
+.interactive-candle-chart__background { fill: #000; }
+.interactive-candle-chart__grid,
+.interactive-candle-chart__separator,
+.interactive-candle-chart__last-price,
+.interactive-candle-chart__trendline,
+.interactive-candle-chart__level,
+.interactive-candle-chart__crosshair line,
+.interactive-candle-chart__candle line,
+.interactive-candle-chart__candle rect,
+.interactive-candle-chart__crosshair circle,
+.interactive-candle-chart__crosshair-axis-box {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1px !important;
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+.interactive-candle-chart__candle line,
+.interactive-candle-chart__candle rect,
+.interactive-candle-chart__grid,
+.interactive-candle-chart__separator { shape-rendering: crispEdges; }
+.interactive-candle-chart__trendline { stroke-linecap: butt; }
+.interactive-candle-chart__grid { stroke: rgba(147, 156, 170, .19); stroke-dasharray: 1 3; }
+.interactive-candle-chart__crosshair line { stroke: rgba(222, 228, 237, .64); }
+.interactive-candle-chart__svg .interactive-candle-chart__axis,
+.interactive-candle-chart__svg .interactive-candle-chart__volume-label,
+.interactive-candle-chart__svg .interactive-candle-chart__crosshair-axis-text { font-size: calc(10px / var(--chart-render-scale, 1)); }
+.interactive-candle-chart__svg .interactive-candle-chart__hint,
+.interactive-candle-chart__svg .interactive-candle-chart__annotation-label,
+.interactive-candle-chart__svg .interactive-candle-chart__last-text { font-size: calc(9px / var(--chart-render-scale, 1)); }
+
 /* Keep the latest 20 prints in view; the virtualized tape scrolls through the
    rest of the source-returned intraday history without growing this panel. */
 .market-trade-tape__virtual-space { position: relative; }.market-trade-tape__virtual-window { position: absolute; inset: 0 0 auto; }.market-trade-tape__row { box-sizing: border-box; height: 16px; min-height: 16px; }.market-depth-tape-aside .market-trade-tape__rows { flex: 0 1 320px; height: 320px; max-height: 320px; }

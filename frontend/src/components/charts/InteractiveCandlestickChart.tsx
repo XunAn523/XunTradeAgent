@@ -1,6 +1,6 @@
 import { Hand, Minus, RotateCcw, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/marketApi';
 
 const CHART = {
@@ -108,9 +108,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
+  const [renderScale, setRenderScale] = useState(1);
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const chartInstanceId = useId().replaceAll(':', '');
   const priceClipId = `interactive-candle-chart-price-clip-${chartInstanceId}`;
   const volumeClipId = `interactive-candle-chart-volume-clip-${chartInstanceId}`;
@@ -122,6 +124,21 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     setHover(null);
     setTool('pan');
   }, [dataKey]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return undefined;
+    const updateScale = () => {
+      const width = svg.getBoundingClientRect().width;
+      if (!width) return;
+      const nextScale = width / CHART.width;
+      setRenderScale((current) => Math.abs(current - nextScale) < 0.001 ? current : nextScale);
+    };
+    updateScale();
+    const observer = new ResizeObserver(updateScale);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
 
   const count = series.length;
   const minimumSpan = Math.min(MIN_VISIBLE_BARS, Math.max(1, count));
@@ -147,6 +164,12 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume ?? 0));
   const precision = Math.min(8, Math.max(2, ...visible.map((bar) => (String(bar.close).split('.')[1]?.length ?? 0))));
   const latest = visible.at(-1) ?? series.at(-1);
+  // On wide work surfaces, keep terminal text in physical pixels instead of
+  // enlarging it along with the responsive SVG. Compact chart panels retain
+  // their existing reduction so labels still fit their constrained axis area.
+  const svgTextScale = Math.max(1, renderScale);
+  const svgStyle = { '--chart-render-scale': svgTextScale } as CSSProperties;
+  const fixedSvgLength = (cssPixels: number) => cssPixels / svgTextScale;
 
   const emaValues = useMemo(() => {
     const alpha = 2 / 7;
@@ -300,6 +323,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       <svg
         viewBox={`0 0 ${CHART.width} ${CHART.height}`}
         preserveAspectRatio="xMidYMid meet"
+        ref={svgRef}
+        style={svgStyle}
         className="interactive-candle-chart__svg"
         role="img"
         aria-label={`${name} ${symbol} ${timeframe} K线图，${hasReportedVolume ? '含成交量、' : '当前数据源未提供真实成交量，'}缩放、平移和画线工具`}
@@ -330,28 +355,28 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             const up = bar.close >= bar.open;
             const bodyTop = yForPrice(Math.max(bar.open, bar.close));
             const bodyBottom = yForPrice(Math.min(bar.open, bar.close));
-            return <g key={bar.index} className={up ? 'interactive-candle-chart__candle is-up' : 'interactive-candle-chart__candle is-down'}><line x1={xForIndex(bar.index)} x2={xForIndex(bar.index)} y1={yForPrice(bar.high)} y2={yForPrice(bar.low)} /><rect x={xForIndex(bar.index) - candleWidth / 2} y={bodyTop} width={candleWidth} height={Math.max(1.5, bodyBottom - bodyTop)} rx="1" /></g>;
+            return <g key={bar.index} className={up ? 'interactive-candle-chart__candle is-up' : 'interactive-candle-chart__candle is-down'}><line x1={xForIndex(bar.index)} x2={xForIndex(bar.index)} y1={yForPrice(bar.high)} y2={yForPrice(bar.low)} /><rect x={xForIndex(bar.index) - candleWidth / 2} y={bodyTop} width={candleWidth} height={Math.max(1.5, bodyBottom - bodyTop)} /></g>;
           })}
           {emaPoints && <polyline points={emaPoints} className="interactive-candle-chart__ema" />}
           {annotations.map(drawAnnotation)}
           {draft && drawAnnotation(draft)}
         </g>
-        {latest && <g><line x1={CHART.left} x2={plotRight} y1={yForPrice(latest.close)} y2={yForPrice(latest.close)} className="interactive-candle-chart__last-price" /><rect x={plotRight + 4} y={yForPrice(latest.close) - 10} width="78" height="20" rx="3" className="interactive-candle-chart__last-box" /><text x={plotRight + 43} y={yForPrice(latest.close) + 4} textAnchor="middle" className="interactive-candle-chart__last-text">{formatPrice(latest.close, precision)}</text></g>}
+        {latest && <g><line x1={CHART.left} x2={plotRight} y1={yForPrice(latest.close)} y2={yForPrice(latest.close)} className="interactive-candle-chart__last-price" /><rect x={plotRight + fixedSvgLength(4)} y={yForPrice(latest.close) - fixedSvgLength(10)} width={fixedSvgLength(78)} height={fixedSvgLength(20)} className="interactive-candle-chart__last-box" /><text x={plotRight + fixedSvgLength(43)} y={yForPrice(latest.close) + fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__last-text">{formatPrice(latest.close, precision)}</text></g>}
         {hover && (() => {
           const closeY = yForPrice(hover.bar.close);
           const timeLabel = formatTime(hover.bar.time);
           const priceLabel = formatPrice(hover.bar.close, precision);
-          const timeLabelWidth = Math.max(76, timeLabel.length * 6.4 + 16);
+          const timeLabelWidth = fixedSvgLength(Math.max(76, timeLabel.length * 6.4 + 16));
           const timeLabelX = clamp(hover.x - timeLabelWidth / 2, CHART.left, plotRight - timeLabelWidth);
-          const priceLabelWidth = Math.min(CHART.width - plotRight - 6, Math.max(78, priceLabel.length * 6.4 + 16));
+          const priceLabelWidth = Math.min(CHART.width - plotRight - fixedSvgLength(6), fixedSvgLength(Math.max(78, priceLabel.length * 6.4 + 16)));
           return <g className="interactive-candle-chart__crosshair" aria-hidden="true">
             <line x1={hover.x} x2={hover.x} y1={CHART.priceTop} y2={CHART.volumeTop + CHART.volumeHeight} />
             <line x1={CHART.left} x2={plotRight} y1={closeY} y2={closeY} />
-            <circle cx={hover.x} cy={closeY} r="3" />
-            <rect x={plotRight + 4} y={closeY - 10} width={priceLabelWidth} height="20" className="interactive-candle-chart__crosshair-axis-box" />
-            <text x={plotRight + 4 + priceLabelWidth / 2} y={closeY + 4} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{priceLabel}</text>
-            <rect x={timeLabelX} y={CHART.axisY - 18} width={timeLabelWidth} height="20" className="interactive-candle-chart__crosshair-axis-box" />
-            <text x={timeLabelX + timeLabelWidth / 2} y={CHART.axisY - 4} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{timeLabel}</text>
+            <circle cx={hover.x} cy={closeY} r={fixedSvgLength(3)} />
+            <rect x={plotRight + fixedSvgLength(4)} y={closeY - fixedSvgLength(10)} width={priceLabelWidth} height={fixedSvgLength(20)} className="interactive-candle-chart__crosshair-axis-box" />
+            <text x={plotRight + fixedSvgLength(4) + priceLabelWidth / 2} y={closeY + fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{priceLabel}</text>
+            <rect x={timeLabelX} y={CHART.axisY - fixedSvgLength(18)} width={timeLabelWidth} height={fixedSvgLength(20)} className="interactive-candle-chart__crosshair-axis-box" />
+            <text x={timeLabelX + timeLabelWidth / 2} y={CHART.axisY - fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{timeLabel}</text>
           </g>;
         })()}
         {timeGrid.map((fraction) => { const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1); const bar = visible[index]; return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={CHART.axisY} textAnchor="middle" className="interactive-candle-chart__axis">{formatTime(bar.time)}</text> : null; })}
