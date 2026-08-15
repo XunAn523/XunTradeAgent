@@ -32,7 +32,7 @@ type Annotation =
 type DrawPoint = { index: number; price: number };
 type Viewport = { span: number; offset: number };
 type HoverState = { bar: PriceBar; x: number };
-type IndicatorId = 'ema' | 'ma' | 'bollinger' | 'macd' | 'rsi' | 'kdj' | 'atr' | 'volume_ma' | 'vwap' | 'sar';
+type IndicatorId = 'ema' | 'ma5' | 'ma10' | 'ma20' | 'ma30' | 'ma60' | 'bollinger' | 'macd' | 'rsi' | 'kdj' | 'atr' | 'volume_ma' | 'vwap' | 'sar';
 type SubPane = { id: IndicatorId; label: string; top: number; height: number };
 type ChartLayout = {
   height: number;
@@ -59,7 +59,11 @@ type Props = {
 
 const INDICATOR_OPTIONS: Array<{ id: IndicatorId; label: string; kind: 'overlay' | 'sub' | 'volume' }> = [
   { id: 'ema', label: 'EMA 20', kind: 'overlay' },
-  { id: 'ma', label: 'MA 20', kind: 'overlay' },
+  { id: 'ma5', label: 'MA 5', kind: 'overlay' },
+  { id: 'ma10', label: 'MA 10', kind: 'overlay' },
+  { id: 'ma20', label: 'MA 20', kind: 'overlay' },
+  { id: 'ma30', label: 'MA 30', kind: 'overlay' },
+  { id: 'ma60', label: 'MA 60', kind: 'overlay' },
   { id: 'bollinger', label: 'BOLL 20/2', kind: 'overlay' },
   { id: 'vwap', label: 'VWAP', kind: 'overlay' },
   { id: 'sar', label: 'SAR', kind: 'overlay' },
@@ -359,7 +363,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const candleWidth = Math.max(2, Math.min(14, candleStep * 0.58));
   const closeValues = useMemo(() => series.map((bar) => bar.close), [series]);
   const emaValues = useMemo(() => exponentialMovingAverage(closeValues, 20), [closeValues]);
-  const maValues = useMemo(() => simpleMovingAverage(closeValues, 20), [closeValues]);
+  const ma5Values = useMemo(() => simpleMovingAverage(closeValues, 5), [closeValues]);
+  const ma10Values = useMemo(() => simpleMovingAverage(closeValues, 10), [closeValues]);
+  const ma20Values = useMemo(() => simpleMovingAverage(closeValues, 20), [closeValues]);
+  const ma30Values = useMemo(() => simpleMovingAverage(closeValues, 30), [closeValues]);
+  const ma60Values = useMemo(() => simpleMovingAverage(closeValues, 60), [closeValues]);
   const bollingerValues = useMemo(() => bollingerBands(closeValues, 20, 2), [closeValues]);
   const macdValues = useMemo(() => {
     const fast = exponentialMovingAverage(closeValues, 12);
@@ -378,7 +386,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const indicatorPriceValues = visible.flatMap((bar) => {
     const values: Array<number | null> = [];
     if (activeIndicatorSet.has('ema')) values.push(emaValues[bar.index]);
-    if (activeIndicatorSet.has('ma')) values.push(maValues[bar.index]);
+    if (activeIndicatorSet.has('ma5')) values.push(ma5Values[bar.index]);
+    if (activeIndicatorSet.has('ma10')) values.push(ma10Values[bar.index]);
+    if (activeIndicatorSet.has('ma20')) values.push(ma20Values[bar.index]);
+    if (activeIndicatorSet.has('ma30')) values.push(ma30Values[bar.index]);
+    if (activeIndicatorSet.has('ma60')) values.push(ma60Values[bar.index]);
     if (activeIndicatorSet.has('bollinger')) values.push(bollingerValues.upper[bar.index], bollingerValues.lower[bar.index]);
     if (activeIndicatorSet.has('vwap')) values.push(vwapValues[bar.index]);
     if (activeIndicatorSet.has('sar')) values.push(sarValues[bar.index]);
@@ -526,7 +538,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const formatIndicatorValue = (value: number | null) => value === null || !Number.isFinite(value) ? '—' : formatPrice(value, precision);
   const mainChartReadouts = [
     activeIndicatorSet.has('ema') ? { key: 'ema', text: `EMA(20) ${formatIndicatorValue(indicatorValue(emaValues))}` } : null,
-    activeIndicatorSet.has('ma') ? { key: 'ma', text: `MA(20) ${formatIndicatorValue(indicatorValue(maValues))}` } : null,
+    activeIndicatorSet.has('ma5') ? { key: 'ma5', text: `MA(5) ${formatIndicatorValue(indicatorValue(ma5Values))}` } : null,
+    activeIndicatorSet.has('ma10') ? { key: 'ma10', text: `MA(10) ${formatIndicatorValue(indicatorValue(ma10Values))}` } : null,
+    activeIndicatorSet.has('ma20') ? { key: 'ma20', text: `MA(20) ${formatIndicatorValue(indicatorValue(ma20Values))}` } : null,
+    activeIndicatorSet.has('ma30') ? { key: 'ma30', text: `MA(30) ${formatIndicatorValue(indicatorValue(ma30Values))}` } : null,
+    activeIndicatorSet.has('ma60') ? { key: 'ma60', text: `MA(60) ${formatIndicatorValue(indicatorValue(ma60Values))}` } : null,
     activeIndicatorSet.has('bollinger') ? { key: 'bollinger', text: `BOLL(20,2) ${formatIndicatorValue(indicatorValue(bollingerValues.upper))} / ${formatIndicatorValue(indicatorValue(bollingerValues.middle))} / ${formatIndicatorValue(indicatorValue(bollingerValues.lower))}` } : null,
     activeIndicatorSet.has('vwap') ? { key: 'vwap', text: `VWAP ${formatIndicatorValue(indicatorValue(vwapValues))}` } : null,
     activeIndicatorSet.has('sar') ? { key: 'sar', text: `SAR ${formatIndicatorValue(indicatorValue(sarValues))}` } : null,
@@ -655,7 +671,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             return <g key={bar.index} className={up ? 'interactive-candle-chart__candle is-up' : 'interactive-candle-chart__candle is-down'}><line x1={xForIndex(bar.index)} x2={xForIndex(bar.index)} y1={yForPrice(bar.high)} y2={yForPrice(bar.low)} /><rect x={xForIndex(bar.index) - candleWidth / 2} y={bodyTop} width={candleWidth} height={Math.max(1.5, bodyBottom - bodyTop)} /></g>;
           })}
           {activeIndicatorSet.has('ema') && pointsFor(emaValues, yForPrice) && <polyline points={pointsFor(emaValues, yForPrice)} className="interactive-candle-chart__indicator-ema" />}
-          {activeIndicatorSet.has('ma') && pointsFor(maValues, yForPrice) && <polyline points={pointsFor(maValues, yForPrice)} className="interactive-candle-chart__indicator-ma" />}
+          {activeIndicatorSet.has('ma5') && pointsFor(ma5Values, yForPrice) && <polyline points={pointsFor(ma5Values, yForPrice)} className="interactive-candle-chart__indicator-ma5" />}
+          {activeIndicatorSet.has('ma10') && pointsFor(ma10Values, yForPrice) && <polyline points={pointsFor(ma10Values, yForPrice)} className="interactive-candle-chart__indicator-ma10" />}
+          {activeIndicatorSet.has('ma20') && pointsFor(ma20Values, yForPrice) && <polyline points={pointsFor(ma20Values, yForPrice)} className="interactive-candle-chart__indicator-ma20" />}
+          {activeIndicatorSet.has('ma30') && pointsFor(ma30Values, yForPrice) && <polyline points={pointsFor(ma30Values, yForPrice)} className="interactive-candle-chart__indicator-ma30" />}
+          {activeIndicatorSet.has('ma60') && pointsFor(ma60Values, yForPrice) && <polyline points={pointsFor(ma60Values, yForPrice)} className="interactive-candle-chart__indicator-ma60" />}
           {activeIndicatorSet.has('bollinger') && <>{pointsFor(bollingerValues.upper, yForPrice) && <polyline points={pointsFor(bollingerValues.upper, yForPrice)} className="interactive-candle-chart__indicator-bollinger" />}{pointsFor(bollingerValues.middle, yForPrice) && <polyline points={pointsFor(bollingerValues.middle, yForPrice)} className="interactive-candle-chart__indicator-bollinger-middle" />}{pointsFor(bollingerValues.lower, yForPrice) && <polyline points={pointsFor(bollingerValues.lower, yForPrice)} className="interactive-candle-chart__indicator-bollinger" />}</>}
           {activeIndicatorSet.has('vwap') && pointsFor(vwapValues, yForPrice) && <polyline points={pointsFor(vwapValues, yForPrice)} className="interactive-candle-chart__indicator-vwap" />}
           {activeIndicatorSet.has('sar') && visible.map((bar) => {
