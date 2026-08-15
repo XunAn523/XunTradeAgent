@@ -143,6 +143,7 @@ class EastMoneyProvider:
             observed_at=now,
             provider_latency_ms=response.latency_ms,
             raw_response=response.raw_response,
+            last_price=_decimal_or_none(data.get("f43")),
         )
 
     async def fetch_trade_tape(

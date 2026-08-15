@@ -71,7 +71,7 @@ class OrderBookQueryService:
         )
         if mapping is None:
             raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
-        cache_prefix = f"market:order-book:v1:{provider_id}:{instrument_id}:{mapping.mapping_version}"
+        cache_prefix = f"market:order-book:v2:{provider_id}:{instrument_id}:{mapping.mapping_version}"
         cached = await self._cache.get_order_book(f"{cache_prefix}:current")
         if cached is not None:
             return cached.snapshot
@@ -111,7 +111,7 @@ class OrderBookQueryService:
         )
         if mapping is None:
             raise UnknownInstrumentMappingError("No effective Provider symbol mapping exists")
-        cache_prefix = f"market:order-book:v1:{provider_id}:{instrument_id}:{mapping.mapping_version}"
+        cache_prefix = f"market:order-book:v2:{provider_id}:{instrument_id}:{mapping.mapping_version}"
         current_cache_key = f"{cache_prefix}:current"
         last_valid_cache_key = f"{cache_prefix}:last-valid"
         cached = await self._cache.get_order_book(current_cache_key)
@@ -148,8 +148,9 @@ class OrderBookQueryService:
                     fetched_at=page.fetched_at,
                     observed_at=page.observed_at,
                     provider_latency_ms=page.provider_latency_ms,
+                    last_price=page.last_price,
                 )
-                if snapshot.bids or snapshot.asks:
+                if snapshot.bids or snapshot.asks or snapshot.last_price is not None:
                     cached_snapshot = CachedOrderBook(
                         snapshot=snapshot,
                         created_at=datetime.now(timezone.utc),

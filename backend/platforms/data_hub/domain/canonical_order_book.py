@@ -40,6 +40,7 @@ class OrderBookSnapshot:
     observed_at: datetime
     provider_latency_ms: int
     snapshot_status: OrderBookSnapshotStatus = OrderBookSnapshotStatus.LIVE
+    last_price: Decimal | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -48,6 +49,7 @@ class OrderBookSnapshot:
             "provider_schema_version": self.provider_schema_version,
             "bids": [level.to_dict() for level in self.bids],
             "asks": [level.to_dict() for level in self.asks],
+            "last_price": format(self.last_price, "f") if self.last_price is not None else None,
             "fetched_at": self.fetched_at.isoformat(),
             "observed_at": self.observed_at.isoformat(),
             "provider_latency_ms": self.provider_latency_ms,

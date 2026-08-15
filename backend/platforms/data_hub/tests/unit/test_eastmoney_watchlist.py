@@ -97,6 +97,7 @@ def test_eastmoney_order_book_request_uses_public_detail_profile_that_returns_l1
             return EastMoneyHttpResponse(
                 {
                     "data": {
+                        "f43": 1308.58,
                         "f39": 1308.60,
                         "f40": 12,
                         "f11": 1308.55,
@@ -124,6 +125,7 @@ def test_eastmoney_order_book_request_uses_public_detail_profile_that_returns_l1
     assert detail_client.params["dect"] == "1"
     assert str(page.asks[0].price) == "1308.6"
     assert str(page.bids[0].price) == "1308.55"
+    assert str(page.last_price) == "1308.58"
 
 
 def test_eastmoney_trade_tape_parser_preserves_provider_prices_quantities_and_sides() -> None:

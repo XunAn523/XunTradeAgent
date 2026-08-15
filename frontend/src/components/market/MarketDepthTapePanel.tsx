@@ -67,6 +67,7 @@ export default function MarketDepthTapePanel({
         <div className="market-depth-grid__side market-depth-grid__side--ask">
           {asks.map((level) => <div key={`ask-${level.level}`}><span>卖{level.level}</span><strong>{formatDecimal(level.price, quoteCurrency)}</strong><span>{formatQuantity(level.quantity, volumeUnit)}</span></div>)}
         </div>
+        <div className="market-depth-grid__last" aria-label="盘口快照最新价"><span>LAST</span><strong>{formatDecimal(orderBook?.last_price ?? null, quoteCurrency)}</strong><small>{orderBook?.last_price === null || orderBook?.last_price === undefined ? '来源未返回' : '实时价'}</small></div>
         <div className="market-depth-grid__side market-depth-grid__side--bid">
           {bids.map((level) => <div key={`bid-${level.level}`}><span>买{level.level}</span><strong>{formatDecimal(level.price, quoteCurrency)}</strong><span>{formatQuantity(level.quantity, volumeUnit)}</span></div>)}
         </div>

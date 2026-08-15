@@ -61,6 +61,7 @@ class ProviderOrderBookPage:
     observed_at: datetime
     provider_latency_ms: int
     raw_response: str
+    last_price: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

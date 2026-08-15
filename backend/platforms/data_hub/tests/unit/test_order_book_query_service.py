@@ -59,6 +59,7 @@ class FakeOrderBookProvider:
             observed_at=now,
             provider_latency_ms=4,
             raw_response='{"data":{"f39":1308.55}}',
+            last_price=Decimal("1308.58"),
         )
 
 
@@ -89,6 +90,7 @@ class OrderBookQueryServiceTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(provider.calls, 2)
         self.assertEqual(live.snapshot_status, OrderBookSnapshotStatus.LIVE)
+        self.assertEqual(live.last_price, Decimal("1308.58"))
         self.assertEqual(closed.snapshot_status, OrderBookSnapshotStatus.LAST_VALID_SNAPSHOT)
         self.assertEqual(closed.bids, live.bids)
         self.assertEqual(closed.asks, live.asks)

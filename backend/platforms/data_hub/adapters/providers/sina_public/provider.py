@@ -120,15 +120,18 @@ class SinaPublicProvider:
             # The public FX quote supplies bid/ask prices but no resting size.
             bids = self._top_level(fields, price_index=1, quantity_index=None)
             asks = self._top_level(fields, price_index=2, quantity_index=None)
+            last_price = _decimal_at(fields, 8) or _decimal_at(fields, 1)
         elif provider_symbol.upper() in self._cffex_symbols:
             # CFFEX compact quote layout keeps bid one at 7/8 and ask one at
             # 16/17.  A zero queue is preserved as a real reported value.
             bids = self._top_level(fields, price_index=7, quantity_index=8)
             asks = self._top_level(fields, price_index=16, quantity_index=17)
+            last_price = _decimal_at(fields, 3)
         else:
             # Domestic commodity futures: buy one 6/11, sell one 7/12.
             bids = self._top_level(fields, price_index=6, quantity_index=11)
             asks = self._top_level(fields, price_index=7, quantity_index=12)
+            last_price = _decimal_at(fields, 5)
         now = datetime.now(timezone.utc)
         return ProviderOrderBookPage(
             provider_id=self.provider_id,
@@ -139,6 +142,7 @@ class SinaPublicProvider:
             observed_at=now,
             provider_latency_ms=round((time.perf_counter() - started) * 1000),
             raw_response=body,
+            last_price=last_price,
         )
 
     def _fetch_watchlist_quotes_sync(

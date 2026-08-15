@@ -172,6 +172,11 @@ class RedisMarketCache:
             observed_at=datetime.fromisoformat(str(data["observed_at"])),
             provider_latency_ms=int(data["provider_latency_ms"]),
             snapshot_status=OrderBookSnapshotStatus(str(data["snapshot_status"])),
+            last_price=(
+                Decimal(str(data["last_price"]))
+                if data.get("last_price") is not None
+                else None
+            ),
         )
 
     @staticmethod

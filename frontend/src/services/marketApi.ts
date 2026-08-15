@@ -103,6 +103,7 @@ export type MarketOrderBook = {
   provider_schema_version: string;
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
+  last_price: string | null;
   fetched_at: string;
   observed_at: string;
   provider_latency_ms: number;

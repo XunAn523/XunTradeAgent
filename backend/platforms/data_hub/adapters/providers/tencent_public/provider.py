@@ -122,6 +122,7 @@ class TencentUsPublicProvider:
             observed_at=now,
             provider_latency_ms=round((time.perf_counter() - started) * 1000),
             raw_response=body,
+            last_price=_decimal_at(fields, 3),
         )
 
     def _fetch_watchlist_quotes_sync(
