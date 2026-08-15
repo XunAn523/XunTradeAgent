@@ -315,6 +315,7 @@ export default function ResearchRunPage() {
 
   const resetInputState = () => {
     runPollVersion.current += 1;
+    setRunningStage(null);
     setDataSnapshotState('ready');
     setSnapshot(null);
     setRun(null);
@@ -384,7 +385,6 @@ export default function ResearchRunPage() {
         snapshot_id: snapshot.snapshot_id,
         snapshot_hash: snapshot.snapshot_hash,
         objective: objective.trim(),
-        parent_run_id: run?.run_id ?? null,
         model_provider_id: selectedModelProviderId || undefined,
         idempotency_key: crypto.randomUUID(),
       });
@@ -393,6 +393,7 @@ export default function ResearchRunPage() {
       setLiveTurnTab('progress');
       void watchRun(response.run);
     } catch (error) {
+      setRunningStage(null);
       setApiError(error instanceof Error ? error.message : 'Agent 分析请求失败。');
     }
   };
@@ -439,7 +440,19 @@ export default function ResearchRunPage() {
           await streamTask;
           setRunningStage(null);
           if (latestRun.decision) setActiveStage('decision');
-          if (latestRun.error) setApiError(latestRun.error.message);
+          if (latestRun.error) {
+            const detail = latestRun.error.detail ? `（${latestRun.error.detail}）` : '';
+            if (
+              latestRun.error.code === 'AGENT_MODEL_UNAVAILABLE'
+              && latestRun.model_provider_id !== 'deterministic'
+              && modelProviders.some((provider) => provider.provider_id === 'deterministic')
+            ) {
+              setSelectedModelProviderId('deterministic');
+              setApiError(`${latestRun.error.message}${detail}。远程模型不可用，已切换为 deterministic；可直接重新开始分析。`);
+            } else {
+              setApiError(`${latestRun.error.message}${detail}`);
+            }
+          }
           if (streamState.failure) setApiError(streamState.failure.message);
           return;
         } else {

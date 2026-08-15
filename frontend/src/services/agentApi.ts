@@ -91,7 +91,7 @@ export type AgentRun = {
   diagnosis: AgentDiagnosis | null;
   decision: AgentDecision | null;
   signal: AgentTradeSignal | null;
-  error: { code: string; message: string } | null;
+  error: { code: string; message: string; detail?: string } | null;
 };
 
 export type AgentRunEvent = {
