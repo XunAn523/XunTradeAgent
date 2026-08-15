@@ -107,6 +107,11 @@
 /* The right-hand quick jump is a terminal list, never a height-filling grid. */
 @media (min-width: 768px) { .market-quick-jump__list { align-content: start; grid-auto-rows: 42px; }.market-quick-jump__item { box-sizing: border-box; height: 42px; min-height: 42px; } }
 
+/* Crosshair labels stay attached to the actual candle close and its timestamp. */
+.interactive-candle-chart__crosshair { pointer-events: none; }
+.interactive-candle-chart__crosshair-axis-box { fill: #171717; stroke: rgba(201,217,246,.62); stroke-width: 1; }
+.interactive-candle-chart__crosshair-axis-text { fill: #eef4ff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 700; }
+
 /* Keep the latest 20 prints in view; the virtualized tape scrolls through the
    rest of the source-returned intraday history without growing this panel. */
 .market-trade-tape__virtual-space { position: relative; }.market-trade-tape__virtual-window { position: absolute; inset: 0 0 auto; }.market-trade-tape__row { box-sizing: border-box; height: 16px; min-height: 16px; }.market-depth-tape-aside .market-trade-tape__rows { flex: 0 1 320px; height: 320px; max-height: 320px; }

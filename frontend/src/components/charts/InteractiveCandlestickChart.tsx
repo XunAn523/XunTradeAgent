@@ -36,7 +36,7 @@ type Annotation =
   | { id: number; type: 'horizontal'; price: number };
 type DrawPoint = { index: number; price: number };
 type Viewport = { span: number; offset: number };
-type HoverState = { bar: PriceBar; x: number; y: number };
+type HoverState = { bar: PriceBar; x: number };
 type DragState =
   | { kind: 'pan'; pointerId: number; startX: number; startOffset: number; span: number }
   | { kind: 'draw'; pointerId: number; tool: Exclude<DrawTool, 'pan'>; start: DrawPoint };
@@ -180,7 +180,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     }
     const index = clamp(Math.floor((point.x - CHART.left) / candleStep), 0, visible.length - 1);
     const bar = visible[index];
-    if (bar) setHover({ bar, x: xForIndex(bar.index), y: clamp(point.y, CHART.priceTop, priceBottom) });
+    if (bar) setHover({ bar, x: xForIndex(bar.index) });
   };
 
   const zoomAt = useCallback((factor: number, anchorX: number) => {
@@ -337,7 +337,23 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
           {draft && drawAnnotation(draft)}
         </g>
         {latest && <g><line x1={CHART.left} x2={plotRight} y1={yForPrice(latest.close)} y2={yForPrice(latest.close)} className="interactive-candle-chart__last-price" /><rect x={plotRight + 4} y={yForPrice(latest.close) - 10} width="78" height="20" rx="3" className="interactive-candle-chart__last-box" /><text x={plotRight + 43} y={yForPrice(latest.close) + 4} textAnchor="middle" className="interactive-candle-chart__last-text">{formatPrice(latest.close, precision)}</text></g>}
-        {hover && <g className="interactive-candle-chart__crosshair"><line x1={hover.x} x2={hover.x} y1={CHART.priceTop} y2={CHART.volumeTop + CHART.volumeHeight} /><line x1={CHART.left} x2={plotRight} y1={hover.y} y2={hover.y} /><circle cx={hover.x} cy={yForPrice(hover.bar.close)} r="3" /></g>}
+        {hover && (() => {
+          const closeY = yForPrice(hover.bar.close);
+          const timeLabel = formatTime(hover.bar.time);
+          const priceLabel = formatPrice(hover.bar.close, precision);
+          const timeLabelWidth = Math.max(76, timeLabel.length * 6.4 + 16);
+          const timeLabelX = clamp(hover.x - timeLabelWidth / 2, CHART.left, plotRight - timeLabelWidth);
+          const priceLabelWidth = Math.min(CHART.width - plotRight - 6, Math.max(78, priceLabel.length * 6.4 + 16));
+          return <g className="interactive-candle-chart__crosshair" aria-hidden="true">
+            <line x1={hover.x} x2={hover.x} y1={CHART.priceTop} y2={CHART.volumeTop + CHART.volumeHeight} />
+            <line x1={CHART.left} x2={plotRight} y1={closeY} y2={closeY} />
+            <circle cx={hover.x} cy={closeY} r="3" />
+            <rect x={plotRight + 4} y={closeY - 10} width={priceLabelWidth} height="20" className="interactive-candle-chart__crosshair-axis-box" />
+            <text x={plotRight + 4 + priceLabelWidth / 2} y={closeY + 4} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{priceLabel}</text>
+            <rect x={timeLabelX} y={CHART.axisY - 18} width={timeLabelWidth} height="20" className="interactive-candle-chart__crosshair-axis-box" />
+            <text x={timeLabelX + timeLabelWidth / 2} y={CHART.axisY - 4} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{timeLabel}</text>
+          </g>;
+        })()}
         {timeGrid.map((fraction) => { const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1); const bar = visible[index]; return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={CHART.axisY} textAnchor="middle" className="interactive-candle-chart__axis">{formatTime(bar.time)}</text> : null; })}
         <text x={CHART.left} y={CHART.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
