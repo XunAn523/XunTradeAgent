@@ -10,7 +10,10 @@ from pydantic import BaseModel, Field
 
 from apps.agent_service.bootstrap import AgentServices
 from apps.api.src.dependencies import get_agent_services
-from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputRequest
+from platforms.agent_trading_hub.application.resolve_analysis_input import (
+    MAX_AGENT_SNAPSHOT_BAR_LIMIT,
+    AnalysisInputRequest,
+)
 from platforms.agent_trading_hub.domain.models import RunMode
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 
@@ -22,7 +25,7 @@ class SnapshotRequest(BaseModel):
     provider_id: str = Field(min_length=1, max_length=80)
     instrument_id: str = Field(min_length=5, max_length=160)
     timeframe: CanonicalTimeframe
-    bar_limit: int = Field(default=300, ge=1, le=500)
+    bar_limit: int = Field(default=300, ge=1, le=MAX_AGENT_SNAPSHOT_BAR_LIMIT)
     include_forming_context: bool = True
     refresh: bool = False
 

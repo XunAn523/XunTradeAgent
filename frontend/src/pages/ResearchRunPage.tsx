@@ -237,7 +237,7 @@ export default function ResearchRunPage() {
     && provider.supports_instrument_search
   )) ?? null;
   const parsedKlineCount = Number(klineCount);
-  const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 500;
+  const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 5000;
   const selectedGroup = stageGroups.find((group) => group.id === activeStage)!;
   const isRunning = runningStage !== null;
   const displayTarget = displayInstrument(snapshot?.instrument_id ?? instrumentId);
@@ -335,7 +335,7 @@ export default function ResearchRunPage() {
       return;
     }
     if (!hasValidKlineCount) {
-      setApiError('K 线数量必须是 1–500 的整数。');
+      setApiError('K 线数量必须是 1–5000 的整数。');
       return;
     }
     if (!instrumentId) {
@@ -559,9 +559,9 @@ export default function ResearchRunPage() {
           <div className="research-timeframes" aria-label="K线周期">
             {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => { setTimeframe(item); resetInputState(); }} disabled={dataSnapshotState === 'loading'}>{item}</button>)}
           </div>
-          <label className={`research-bar-count-input${hasValidKlineCount ? '' : ' is-invalid'}`} title="输入需要获取的K线根数（1–500）">
+          <label className={`research-bar-count-input${hasValidKlineCount ? '' : ' is-invalid'}`} title="输入需要获取的K线根数（1–5000）">
             <span>K线</span>
-            <input type="number" min="1" max="500" step="1" inputMode="numeric" value={klineCount} onChange={(event) => { setKlineCount(event.target.value); resetInputState(); }} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
+            <input type="number" min="1" max="5000" step="1" inputMode="numeric" value={klineCount} onChange={(event) => { setKlineCount(event.target.value); resetInputState(); }} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
             <span>根</span>
           </label>
           <button type="button" className="primary-button research-run-button" onClick={runAnalysis} disabled={!canStart} title={!snapshot ? '请先获取并验证数据' : !objective.trim() ? '请填写研究目标' : undefined}>

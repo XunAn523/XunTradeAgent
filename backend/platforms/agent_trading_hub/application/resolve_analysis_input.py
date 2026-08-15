@@ -26,6 +26,12 @@ from platforms.shared.kernel.errors import (
 )
 
 
+# Agent research accepts a materially wider historical context than a single
+# chart viewport.  Keep this bounded so a public provider or an LLM prompt
+# cannot be expanded without an explicit product-level capacity decision.
+MAX_AGENT_SNAPSHOT_BAR_LIMIT = 5_000
+
+
 @dataclass(frozen=True, slots=True)
 class AnalysisInputRequest:
     provider_id: str
@@ -216,7 +222,7 @@ class AnalysisInputGateway:
         The Adapter keeps fixture semantics separate from live data.  Replacing this
         built-in fixture with a Parquet reader later does not affect Agent contracts.
         """
-        count = max(1, min(limit, 500))
+        count = max(1, min(limit, MAX_AGENT_SNAPSHOT_BAR_LIMIT))
         close_time = datetime(2026, 7, 31, 7, tzinfo=timezone.utc)
         interval = {
             CanonicalTimeframe.M1: timedelta(minutes=1),
