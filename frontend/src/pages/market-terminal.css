@@ -341,6 +341,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+.interactive-candle-chart__indicator-readout,
+.interactive-candle-chart__indicator-pane-label {
+  paint-order: stroke;
+  stroke: #000;
+  stroke-width: 2px;
+  stroke-linejoin: miter;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(10px / var(--chart-render-scale, 1));
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.interactive-candle-chart__indicator-readout--ema { fill: #9eb7e5; }
+.interactive-candle-chart__indicator-readout--ma { fill: #f4d27d; }
+.interactive-candle-chart__indicator-readout--bollinger { fill: #c9afe9; }
+.interactive-candle-chart__indicator-readout--vwap { fill: #75dce0; }
+.interactive-candle-chart__indicator-readout--sar { fill: #f4d27d; }
+.interactive-candle-chart__indicator-pane-label { fill: #c8d4e8; }
+
 .interactive-candle-chart__readout span:nth-child(6) b {
   color: #e8edf6;
   font-weight: 700;
