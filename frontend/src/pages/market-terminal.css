@@ -1,6 +1,6 @@
 /* Market Canvas is a joined terminal work surface: one seam per boundary. */
 .market-page {
-  min-height: calc(100vh - 34px);
+  min-height: 100vh;
   margin: 0;
   padding: 0;
   background: #050505;

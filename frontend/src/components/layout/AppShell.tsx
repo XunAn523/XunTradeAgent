@@ -48,7 +48,7 @@ export default function AppShell({ children }: AppShellProps) {
         </div>}
       </aside>
 
-      <main className="app-main app-main--full"><div className="app-main__topbar"><span>XunTrade Agent · 本地开发环境</span></div>{children}</main>
+      <main className="app-main app-main--full">{children}</main>
     </div>
   );
 }
