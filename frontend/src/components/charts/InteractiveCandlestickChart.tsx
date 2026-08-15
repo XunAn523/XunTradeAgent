@@ -1,6 +1,6 @@
 import { Hand, Minus, RotateCcw, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/marketApi';
 
 const CHART = {
@@ -48,6 +48,7 @@ type Props = {
   timeframe: CanonicalTimeframe;
   quoteCurrency: string;
   compact?: boolean;
+  sidePanel?: ReactNode;
 };
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.min(Math.max(value, minimum), maximum);
@@ -100,7 +101,7 @@ function defaultViewport(length: number): Viewport {
   return { span: Math.min(length, DEFAULT_VISIBLE_BARS), offset: 0 };
 }
 
-export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false }: Props) {
+export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false, sidePanel }: Props) {
   const series = useMemo(() => toPriceBars(bars), [bars]);
   const dataKey = `${series.length}:${series[0]?.time ?? ''}:${series.at(-1)?.time ?? ''}:${timeframe}`;
   const [viewport, setViewport] = useState<Viewport>(() => defaultViewport(series.length));
@@ -130,7 +131,9 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const offset = clamp(Math.round(viewport.offset), 0, maxOffset);
   const start = Math.max(0, count - span - offset);
   const visible = series.slice(start, start + span);
-  const plotRight = CHART.width - CHART.right;
+  // Market Canvas can reserve the right side of the SVG background for a
+  // depth/tape panel. The chart itself then never renders underneath it.
+  const plotRight = CHART.width - (sidePanel ? 350 : CHART.right);
   const plotWidth = plotRight - CHART.left;
   const priceBottom = CHART.priceTop + CHART.priceHeight;
   const candleStep = plotWidth / Math.max(1, visible.length);
@@ -202,6 +205,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     if (!surface) return undefined;
 
     const handleNativeWheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest('.interactive-candle-chart__side-panel')) return;
       event.preventDefault();
       event.stopPropagation();
       const rect = surface.getBoundingClientRect();
@@ -280,7 +284,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     return <line key={annotation.id} x1={xForIndex(annotation.start.index)} y1={yForPrice(annotation.start.price)} x2={xForIndex(annotation.end.index)} y2={yForPrice(annotation.end.price)} className="interactive-candle-chart__trendline" />;
   };
 
-  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}`}>
+  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}${sidePanel ? ' interactive-candle-chart--with-side-panel' : ''}`}>
     <div className="interactive-candle-chart__toolbar" aria-label="K 线图交互工具">
       <div className="interactive-candle-chart__tools">
         <button type="button" className={tool === 'pan' ? 'is-active' : ''} onClick={() => setTool('pan')} aria-pressed={tool === 'pan'} title="拖拽移动 K 线"><Hand size={14} /> 移动</button>
@@ -341,6 +345,9 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         {timeGrid.map((fraction) => { const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1); const bar = visible[index]; return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={CHART.axisY} textAnchor="middle" className="interactive-candle-chart__axis">{formatTime(bar.time)}</text> : null; })}
         <text x={CHART.left} y={CHART.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
+      {sidePanel && <aside className="interactive-candle-chart__side-panel" aria-label="盘口与逐笔成交">
+        {sidePanel}
+      </aside>}
     </div>
     {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span>{hasReportedVolume ? <span>量 <b>{detailBar.volume === null ? '—' : formatCompact(detailBar.volume)} {detailBar.volumeUnit}</b></span> : <span>量 <b>数据源未提供</b></span>}<span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}
   </div>;

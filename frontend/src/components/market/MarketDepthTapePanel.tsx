@@ -10,6 +10,7 @@ type Props = {
   tradeTapeMessage: string;
   quoteCurrency: string | null;
   volumeUnit: string | null;
+  embedded?: boolean;
 };
 
 function formatDecimal(value: string | null, quoteCurrency: string | null) {
@@ -50,13 +51,14 @@ export default function MarketDepthTapePanel({
   tradeTapeMessage,
   quoteCurrency,
   volumeUnit,
+  embedded = false,
 }: Props) {
   const asks = [...(orderBook?.asks ?? [])].sort((left, right) => right.level - left.level);
   const bids = [...(orderBook?.bids ?? [])].sort((left, right) => left.level - right.level);
   const hasDepth = asks.length > 0 || bids.length > 0;
   const trades = tradeTape?.trades ?? [];
 
-  return <>
+  return <div className={`market-depth-tape-panel${embedded ? ' market-depth-tape-panel--chart' : ''}`}>
     <section className="market-side-panel market-side-panel--depth" aria-label="实时盘口">
       <header>
         <span><ListOrdered size={14} /> 盘口</span>
@@ -89,5 +91,5 @@ export default function MarketDepthTapePanel({
       </div> : <p className="market-side-panel__state">{tradeTapeMessage}</p>}
       <footer>{tradeTape ? `${timestamp(tradeTape.observed_at)} · 延迟 ${tradeTape.provider_latency_ms} ms · 公共来源逐笔` : '仅在数据源声明 TICK 能力时展示'}</footer>
     </section>
-  </>;
+  </div>;
 }
