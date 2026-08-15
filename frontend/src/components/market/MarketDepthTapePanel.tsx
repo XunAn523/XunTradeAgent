@@ -2,7 +2,7 @@ import { ListOrdered, Rows3 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { MarketOrderBook, MarketTradeTape } from '../../services/marketApi';
 
-const TRADE_TAPE_ROW_HEIGHT = 16;
+const TRADE_TAPE_ROW_HEIGHT = 18;
 const TRADE_TAPE_VISIBLE_ROWS = 20;
 const TRADE_TAPE_OVERSCAN = 3;
 
