@@ -75,10 +75,7 @@ export default function BacktestPage() {
   };
 
   return <section className="page page--scroll backtest-console-page">
-    <header className="page-header backtest-console-page__header">
-      <div><span className="eyebrow">BACKTEST · SNAPSHOT REPLAY CONSOLE</span><h2>因子与策略回测</h2><p>从已冻结快照生成资金曲线与逐笔买卖点；不会向交易中台提交真实订单。</p></div>
-      <div className="header-status"><span className="status-chip status-chip--success">CLOSED-BAR REPLAY</span><button className="toolbar-button" type="button" onClick={() => void refresh()} disabled={busy}><RefreshCw size={14} /> 同步版本</button></div>
-    </header>
+    <header className="route-title"><h2>回测</h2></header>
     <section className="backtest-console__launch">
       <div className="backtest-console__launch-title"><ChartNoAxesCombined size={17} /><div><strong>启动回测</strong><span>信号在 t 收盘后确定，并在 t+1 开盘价调仓。</span></div></div>
       <label><span>回测类型</span><select value={mode} onChange={(event) => selectMode(event.target.value as 'factor' | 'strategy')}><option value="factor">因子回测</option><option value="strategy">策略回测</option></select></label>

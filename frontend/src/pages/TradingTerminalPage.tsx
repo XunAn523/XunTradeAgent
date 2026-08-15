@@ -598,10 +598,7 @@ export default function TradingTerminalPage() {
   const quoteClass = change !== null && change < 0 ? 'is-negative' : 'is-up';
 
   return <section className="terminal-page">
-    <header className="terminal-header">
-      <div className="terminal-header__brand"><span className="demo-tag">{activeConnection?.execution_mode ?? 'UNSELECTED'} TERMINAL</span><strong>MT5-style workspace</strong><span>市场数据 · 交易连接 · {activeConnection?.display_name ?? '请选择连接'}</span></div>
-      <div className="terminal-account"><span><i className={`status-dot ${activeConnection && activeAccount ? 'status-dot--success' : 'status-dot--warning'}`} /> {activeConnection?.connection_id ?? 'connection unselected'}</span><span>行情 <strong>{source ? providerLabel(source) : '未连接'}</strong></span><span>执行 <strong>{activeConnection?.execution_mode ?? '—'}</strong></span><span>订单 <strong>{orders.length}</strong></span><button type="button" className="terminal-icon-button" onClick={() => void refreshWatchlist(true)} disabled={refreshingWatchlist} aria-label="刷新 Market Watch"><RefreshCw size={15} className={refreshingWatchlist ? 'is-spinning' : ''} /></button></div>
-    </header>
+    <header className="route-title"><h2>交易终端</h2></header>
     <div className="terminal-toolbar">
       <div className="terminal-toolbar__group terminal-toolbar__group--search">
         <MarketInstrumentAutocomplete

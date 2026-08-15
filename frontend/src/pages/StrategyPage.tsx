@@ -241,10 +241,7 @@ export default function StrategyPage() {
   };
 
   return <section className="page page--scroll strategy-page strategy-authoring-page">
-    <header className="page-header strategy-authoring-header">
-      <div><span className="eyebrow">USER AUTHORED PYTHON STRATEGIES · AUDITABLE ROUTING</span><h2>自动化策略</h2><p>策略由用户使用受限 Python DSL 编写。发布版本不可改写；执行连接和账户必须显式选择，交易终端与策略共用同一 Broker Adapter Factory。</p></div>
-      <div className="strategy-authoring-header__status"><span className="status-chip status-chip--success">{activeCount} ACTIVE</span><span className="status-chip">{strategies.length} STRATEGIES</span><button className="toolbar-button" type="button" onClick={() => void refresh()} disabled={busy !== null}><RefreshCw size={14} /> 同步</button></div>
-    </header>
+    <header className="route-title"><h2>自动化策略</h2></header>
 
     <section className="strategy-authoring-create">
       <label><span>策略名称</span><input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="例如：沪深 300 趋势跟随" /></label>

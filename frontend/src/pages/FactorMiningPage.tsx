@@ -111,7 +111,7 @@ export default function FactorMiningPage() {
   };
 
   return <section className="page page--scroll factor-console-page">
-    <header className="page-header factor-console-page__header"><div><span className="eyebrow">FACTOR HUB · DISCOVERY CONSOLE</span><h2>因子挖掘</h2><p>标的选择使用与市场行情页相同的 Provider 联想目录；只允许已收盘规范 K 线进入计算。</p></div><div className="header-status"><span className={`status-chip${selectedEngine?.status === 'READY' ? ' status-chip--success' : ' status-chip--warning'}`}>{selectedEngine?.status === 'READY' ? 'ENGINE READY' : 'ENGINE CHECK'}</span><button className="toolbar-button" type="button" onClick={() => void refresh()} disabled={busy}><RefreshCw size={14} /> 同步状态</button></div></header>
+    <header className="route-title"><h2>因子挖掘</h2></header>
     <section className="factor-console__launch" aria-label="因子训练参数"><div className="factor-console__section-title"><BrainCircuit size={17} /><div><strong>启动挖掘</strong><span>参数、Provider、标的与快照会写入候选版本。</span></div></div><div className="factor-console__form">
       <label><span>因子引擎</span><select value={engineId} onChange={(event) => setEngineId(event.target.value)}>{engines.map((engine) => <option key={engine.engine_id} value={engine.engine_id}>{engine.display_name} · {engine.status}</option>)}</select></label>
       <label><span>数据源</span><select value={providerId} onChange={(event) => selectProvider(event.target.value)}>{providers.map((item) => <option key={item.provider_id} value={item.provider_id}>{providerLabel(item)}</option>)}</select></label>

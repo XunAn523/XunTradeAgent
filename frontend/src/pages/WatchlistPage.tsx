@@ -486,24 +486,18 @@ export default function WatchlistPage() {
   };
 
   return <section className="watchlist-page">
-    <header className="watchlist-header">
-      <div>
-        <span className="eyebrow">MY WATCHLIST · SERVER BACKED</span>
-        <h2>自选</h2>
-        <p>按统一 <code>instrument_id</code> 保存标的。市场类型是第一层，自选板块在对应市场下组织标的；行情页收藏后会立即同步到这里。</p>
+    <header className="route-title"><h2>自选资产</h2></header>
+    <div className="watchlist-command-strip" aria-label="自选操作">
+      <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
+      <div className="watchlist-header__button-group">
+        <button type="button" className="toolbar-button watchlist-header__refresh" onClick={() => void loadWatchlist()} disabled={loading} title="刷新自选与报价">
+          <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /><span>刷新</span>
+        </button>
+        <button type="button" className="primary-button" onClick={() => navigate('/market')}>
+          <CirclePlus size={16} /> 添加品种
+        </button>
       </div>
-      <div className="watchlist-header__actions">
-        <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
-        <div className="watchlist-header__button-group">
-          <button type="button" className="toolbar-button watchlist-header__refresh" onClick={() => void loadWatchlist()} disabled={loading} title="刷新自选与报价">
-            <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /><span>刷新</span>
-          </button>
-          <button type="button" className="primary-button" onClick={() => navigate('/market')}>
-            <CirclePlus size={16} /> 添加品种
-          </button>
-        </div>
-      </div>
-    </header>
+    </div>
 
     <div className="watchlist-summary" aria-label="自选摘要">
       <div><span>自选标的</span><strong>{items.length}</strong><small>后端持久化列表</small></div>

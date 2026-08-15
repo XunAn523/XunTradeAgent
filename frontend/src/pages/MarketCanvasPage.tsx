@@ -651,10 +651,7 @@ export default function MarketCanvasPage() {
   };
 
   return <section className="market-page">
-    <header className="market-header">
-      <div><span className="eyebrow">DATA HUB · MARKET</span><h2>市场行情</h2></div>
-      <div className="market-header__stats"><span className={`status-chip${marketRealtimeActive ? ' status-chip--success' : barsResult?.freshness === 'STALE' ? ' status-chip--warning' : ''}`}>{loadingProviders ? '连接中' : marketRealtimeActive ? '交易时段 · 实时更新' : selected ? '非交易时段 · 已降频' : barsResult?.cache_status ?? 'API 已连接'}</span></div>
-    </header>
+    <header className="route-title"><h2>市场行情</h2></header>
 
     <section className="market-query-panel" aria-label="市场行情查询">
       <div className="market-scope-switch" aria-label="先选择市场分区">{availableMarketFilters.map((item) => <button key={item} type="button" className={marketFilter === item ? 'is-active' : ''} onClick={() => selectMarket(item)}>{item}</button>)}</div>
