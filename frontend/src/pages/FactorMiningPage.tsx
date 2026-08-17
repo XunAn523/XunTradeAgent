@@ -42,6 +42,7 @@ const trainingPhaseLabels: Record<string, string> = {
   QUEUED: '启动训练工作进程',
 };
 const trainingPhaseOrder = ['SNAPSHOT_FROZEN', 'FEATURE_BUILDING', 'TRAINING', 'CANDIDATE_ASSEMBLY', 'COMPLETED'];
+const deterministicSearchPhases = ['解析已收盘快照', '计算受约束公式', '验证并保留候选'];
 
 type PreparationState = {
   attempt: number;
@@ -90,6 +91,7 @@ export default function FactorMiningPage() {
   const provider = providers.find((item) => item.provider_id === providerId) ?? null;
   const selectedEngine = engines.find((item) => item.engine_id === engineId) ?? null;
   const isAlphaMaster = engineId === 'alpha_master_rl_v1';
+  const isDeterministicRun = run?.engine_id === 'deterministic_baseline_v1';
   const isTraining = run?.state === 'RUNNING' || run?.state === 'CANCELLING';
   const currentBars = Math.min(10_000, Math.max(isAlphaMaster ? 3_000 : 40, Number.parseInt(barLimit, 10) || (isAlphaMaster ? 3_000 : 300)));
   const currentTrainSteps = Math.min(500, Math.max(24, Number.parseInt(trainSteps, 10) || 24));
@@ -103,17 +105,20 @@ export default function FactorMiningPage() {
   const totalSteps = run?.training?.train_steps ?? run?.train_steps ?? 0;
   const trainingProgress = run?.training
     ? clampPercent(run.training.progress_pct ?? (totalSteps > 0 ? currentStep / totalSteps * 100 : run.state === 'COMPLETED' ? 100 : 0))
-    : 0;
+    : run?.state === 'COMPLETED' ? 100 : 0;
   const trainingPhase = run?.training?.phase ?? (run?.training?.state === 'RUNNING' ? 'TRAINING' : run?.training?.state);
   const progressPhase = preparation
     ? preparation.phase === 'WAITING_FOR_BARS' ? '等待数据中台缓存' : '冻结研究快照'
+    : isDeterministicRun && run?.state === 'COMPLETED' ? '受约束基线搜索完成'
     : trainingPhase ? trainingPhaseLabels[trainingPhase] ?? trainingPhase
       : run?.state === 'FAILED' ? '训练失败'
         : run?.state === 'CANCELLING' ? '正在停止训练'
           : '等待训练任务';
   const currentPhaseIndex = preparation ? 0 : Math.max(0, trainingPhaseOrder.indexOf(trainingPhase ?? ''));
   const showLiveDiagnostics = Boolean(preparation || (run && !run.candidates.length && (isTraining || run.state === 'FAILED')));
-  const progressMessage = preparation?.message ?? run?.training?.message ?? '模型尚未启动。';
+  const progressMessage = preparation?.message
+    ?? run?.training?.message
+    ?? (isDeterministicRun ? run?.events.at(-1)?.message ?? '基线搜索已完成。' : '模型尚未启动。');
   const visibleRunState = preparation ? 'PREPARING' : run?.state ?? 'IDLE';
   const controlsLocked = busy || isTraining;
   const canStart = Boolean(instrument && selectedEngine?.status === 'READY' && !busy && !isTraining);
@@ -292,14 +297,14 @@ export default function FactorMiningPage() {
 
     <section className="factor-console__workbench factor-console__workbench--training">
       <article className="factor-console__panel factor-console__panel--curve">
-        <header><div><span className="eyebrow">ALPHAGPT TRAINING CURVE</span><h3>{preparation ? '正在准备可审计训练输入' : run?.training?.best_formula ?? activeFactor?.formula ?? '等待训练任务'}</h3></div><span className={`factor-console__run-state factor-console__run-state--${visibleRunState.toLowerCase()}`}>{visibleRunState}</span></header>
-        <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>进度 <strong>{preparation ? '准备中' : run?.training ? `${currentStep} / ${totalSteps}` : '—'}</strong></span><span>最优 OOS <strong>{formatScore(run?.training?.best_score)}</strong></span><span>当前验证 <strong>{formatScore(history.val_score?.at(-1))}</strong></span></div>
-        <div className="factor-console__phase-track" aria-label="AlphaMaster 真实训练阶段">{trainingPhaseOrder.map((phase, index) => <span key={phase} className={`${run?.state === 'COMPLETED' || (!preparation && index < currentPhaseIndex) ? 'is-complete' : ''}${(preparation ? index === 0 : run?.state !== 'COMPLETED' && index === currentPhaseIndex) ? ' is-current' : ''}`}><i>{index + 1}</i>{trainingPhaseLabels[phase]}</span>)}</div>
+        <header><div><span className="eyebrow">{isDeterministicRun ? 'DETERMINISTIC FACTOR SEARCH' : 'ALPHAGPT TRAINING CURVE'}</span><h3>{preparation ? '正在准备可审计训练输入' : run?.training?.best_formula ?? activeFactor?.formula ?? '等待训练任务'}</h3></div><span className={`factor-console__run-state factor-console__run-state--${visibleRunState.toLowerCase()}`}>{visibleRunState}</span></header>
+        {isDeterministicRun ? <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>候选 <strong>{run?.candidates.length ?? 0}</strong></span><span>最优 Sharpe <strong>{(activeFactor?.metrics.sharpe ?? 0).toFixed(2)}</strong></span><span>最优收益 <strong>{formatPercent(activeFactor?.metrics.total_return)}</strong></span></div> : <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>进度 <strong>{preparation ? '准备中' : run?.training ? `${currentStep} / ${totalSteps}` : '—'}</strong></span><span>最优 OOS <strong>{formatScore(run?.training?.best_score)}</strong></span><span>当前验证 <strong>{formatScore(history.val_score?.at(-1))}</strong></span></div>}
+        {isDeterministicRun ? <div className="factor-console__phase-track factor-console__phase-track--search" aria-label="确定性因子搜索阶段">{deterministicSearchPhases.map((phase, index) => <span key={phase} className={run?.state === 'COMPLETED' ? 'is-complete' : index === 0 ? 'is-current' : ''}><i>{index + 1}</i>{phase}</span>)}</div> : <div className="factor-console__phase-track" aria-label="AlphaMaster 真实训练阶段">{trainingPhaseOrder.map((phase, index) => <span key={phase} className={`${run?.state === 'COMPLETED' || (!preparation && index < currentPhaseIndex) ? 'is-complete' : ''}${(preparation ? index === 0 : run?.state !== 'COMPLETED' && index === currentPhaseIndex) ? ' is-current' : ''}`}><i>{index + 1}</i>{trainingPhaseLabels[phase]}</span>)}</div>}
         <div className={`factor-console__progress${preparation ? ' factor-console__progress--indeterminate' : ''}`} role="progressbar" aria-label="因子训练进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={preparation ? undefined : trainingProgress} aria-valuetext={preparation ? progressPhase : `${trainingProgress.toFixed(1)}%`}><span style={preparation ? undefined : { width: `${trainingProgress}%` }} /><strong>{preparation ? `准备阶段 · 自动重试 ${preparation.attempt}` : `${trainingProgress.toFixed(1)}%`}</strong></div>
-        <div className="factor-console__chart factor-console__chart--training"><TrainingCurve best={history.best_score ?? []} validation={history.val_score ?? []} /></div>
-        <footer><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--best" />最优样本外分数</span><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--validation" />当前验证分数</span><span>{progressMessage}</span></footer>
+        <div className="factor-console__chart factor-console__chart--training">{isDeterministicRun ? <MiniCurve values={activeFactor?.equity_curve ?? []} tone="green" /> : <TrainingCurve best={history.best_score ?? []} validation={history.val_score ?? []} />}</div>
+        <footer>{isDeterministicRun ? <><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--best" />最优候选权益曲线</span><span>由当前已收盘快照计算，不含 UI 模拟数据。</span><span>{progressMessage}</span></> : <><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--best" />最优样本外分数</span><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--validation" />当前验证分数</span><span>{progressMessage}</span></>}</footer>
       </article>
-      <article className="factor-console__panel factor-console__panel--log"><header><div><span className="eyebrow">TRAINING EVENT STREAM</span><h3>训练日志</h3></div><Activity size={16} /></header><pre>{trainingLog.join('\n') || '尚未启动任务。选择标的后，此处显示快照冻结、特征构建、强化学习与验证输出。'}</pre></article>
+      <article className="factor-console__panel factor-console__panel--log"><header><div><span className="eyebrow">{isDeterministicRun ? 'SEARCH AUDIT STREAM' : 'TRAINING EVENT STREAM'}</span><h3>{isDeterministicRun ? '搜索审计日志' : '训练日志'}</h3></div><Activity size={16} /></header><pre>{trainingLog.join('\n') || (isDeterministicRun ? '搜索结果尚未返回；此处将显示快照解析与候选验证事件。' : '尚未启动任务。选择标的后，此处显示快照冻结、特征构建、强化学习与验证输出。')}</pre></article>
     </section>
 
     {showLiveDiagnostics && <section className="factor-console__coefficient-grid factor-console__training-diagnostics" aria-label="训练实时诊断">
