@@ -502,7 +502,13 @@ class PostgresResearchService:
         )
         values: list[dict[str, Any]] = []
         for row in rows:
-            factor = await self._read_json_artifact("factor", str(row["factor_id"]), "result")
+            try:
+                factor = await self._read_json_artifact("factor", str(row["factor_id"]), "result")
+            except Exception:  # noqa: BLE001
+                # Historical artifacts may reside in an optional object store
+                # that is temporarily offline.  Do not make a failed history
+                # card block engine discovery or a new factor training run.
+                continue
             if factor is not None:
                 factor["revision"] = row["revision"]
                 factor["state"] = row["state"]

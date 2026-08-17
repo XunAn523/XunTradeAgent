@@ -81,9 +81,16 @@ export default function FactorMiningPage() {
   const canStart = Boolean(instrument && selectedEngine?.status === 'READY' && !busy && !isTraining);
 
   const refresh = async () => {
-    const [factorResult, engineResult] = await Promise.all([listFactors(), listFactorEngines()]);
-    setFactors(factorResult.factors);
-    setEngines(engineResult.engines);
+    // Engine selection must stay available even when a historical factor
+    // artifact is temporarily unavailable (for example, a stopped local S3
+    // service).  The launch controls do not depend on the history list.
+    const [factorResult, engineResult] = await Promise.allSettled([listFactors(), listFactorEngines()]);
+    if (engineResult.status === 'fulfilled') setEngines(engineResult.value.engines);
+    if (factorResult.status === 'fulfilled') setFactors(factorResult.value.factors);
+    if (engineResult.status === 'rejected') throw engineResult.reason;
+    if (factorResult.status === 'rejected') {
+      throw new Error(`历史因子暂不可读取；引擎选择和新建训练仍可使用。${factorResult.reason instanceof Error ? ` ${factorResult.reason.message}` : ''}`);
+    }
   };
 
   useEffect(() => { void refresh().catch((error: Error) => setNotice(error.message)); }, []);
