@@ -105,8 +105,10 @@ export const listFactors = () => request<{ factors: Factor[] }>('/v1/factors');
 export const listFactorEngines = () => request<{ engines: FactorEngine[] }>('/v1/factor-engines');
 export const listStrategies = () => request<{ strategies: Strategy[] }>('/v1/strategies');
 export const getWorkspaceOverview = () => request<{ overview: { factor_runs: number; factors: number; published_factors: number; strategies: number; backtests: number; updated_at: string } }>('/v1/workspace/overview');
-export const createFactorRun = (payload: { provider_id: string; instrument_id: string; timeframe: CanonicalTimeframe; bar_limit: number; engine_id?: string; train_steps?: number }) => request<{ run?: FactorRun; state?: 'PENDING'; retry_after_ms?: number; message?: string }>('/v1/factor-runs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(payload) });
+export type CreateFactorRunPayload = { provider_id: string; instrument_id: string; timeframe: CanonicalTimeframe; bar_limit: number; engine_id?: string; train_steps?: number };
+export const createFactorRun = (payload: CreateFactorRunPayload, idempotencyKey = crypto.randomUUID()) => request<{ run?: FactorRun; state?: 'PENDING'; retry_after_ms?: number; message?: string }>('/v1/factor-runs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(payload) });
 export const getFactorRun = (runId: string) => request<{ run: FactorRun }>(`/v1/factor-runs/${encodeURIComponent(runId)}`);
+export const getActiveFactorRun = () => request<{ run: FactorRun | null }>('/v1/factor-runs/active');
 export const cancelFactorRun = (runId: string) => request<{ run: FactorRun }>(`/v1/factor-runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
 export const publishFactor = (factorId: string) => request<{ factor: Factor }>(`/v1/factors/${encodeURIComponent(factorId)}/publish`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() } });
 export const createStrategy = (payload: {

@@ -381,6 +381,19 @@ class MvpResearchService:
         async with self._lock:
             return [self._public_run(item) for item in sorted(self._runs.values(), key=lambda item: item["created_at"], reverse=True)]
 
+    async def get_active_factor_run(self) -> dict[str, Any] | None:
+        """Keep the recovery API contract available for memory development mode."""
+        async with self._lock:
+            active = [
+                item
+                for item in self._runs.values()
+                if item.get("state") in {"PENDING", "RUNNING", "CANCELLING"}
+            ]
+            if not active:
+                return None
+            newest = max(active, key=lambda item: str(item.get("created_at", "")))
+            return self._public_run(newest)
+
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
         async with self._lock:
             value = self._runs.get(run_id)

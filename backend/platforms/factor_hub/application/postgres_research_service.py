@@ -460,6 +460,25 @@ class PostgresResearchService:
         )
         return [value for row in rows if (value := await self.get_run(str(row["factor_run_id"]))) is not None]
 
+    async def get_active_factor_run(self) -> dict[str, Any] | None:
+        """Return the newest unfinished run without loading historical candidates.
+
+        The browser uses this small recovery projection after a route refresh so
+        that a durable AlphaMaster worker remains visible while it is running.
+        """
+        pool = await self._get_pool()
+        value = await pool.fetchval(
+            """
+            select factor_run_id
+              from factor.factor_runs
+             where tenant_id = $1::uuid and state in ('PENDING', 'RUNNING')
+             order by created_at desc
+             limit 1
+            """,
+            LOCAL_TENANT_ID,
+        )
+        return await self.get_run(str(value)) if value is not None else None
+
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
         await self._finalize_alpha_run_if_ready(run_id)
         value = await self._read_json_artifact("factor_run", run_id, "result")

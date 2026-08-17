@@ -98,6 +98,14 @@ async def list_factor_runs(services: MvpServices = Depends(get_mvp_services)) ->
     return {"runs": await services.research.list_runs()}
 
 
+@router.get("/factor-runs/active")
+async def get_active_factor_run(services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+    active = getattr(services.research, "get_active_factor_run", None)
+    if active is None:
+        return {"run": None}
+    return {"run": await active()}
+
+
 @router.get("/factor-runs/{run_id}")
 async def get_factor_run(run_id: str, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
     value = await services.research.get_run(run_id)

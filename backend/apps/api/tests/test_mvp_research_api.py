@@ -107,6 +107,7 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
         engines = client.get("/v1/factor-engines")
         overview = client.get("/v1/workspace/overview")
         factors = client.get("/v1/factors")
+        active_run = client.get("/v1/factor-runs/active")
         pending = client.post(
             "/v1/factor-runs",
             json={
@@ -125,6 +126,8 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
     assert overview.status_code == 200
     assert overview.json()["overview"]["factor_runs"] == 0
     assert factors.json()["factors"] == []
+    assert active_run.status_code == 200
+    assert active_run.json()["run"] is None
     assert pending.status_code == 201
     # A cache-only development deployment queues collection.  A durable
     # deployment with ClickHouse history may immediately resolve the same
