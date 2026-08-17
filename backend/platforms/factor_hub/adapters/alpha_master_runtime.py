@@ -83,8 +83,8 @@ def profile() -> AlphaMasterRuntimeProfile:
     return AlphaMasterRuntimeProfile(
         "alpha_master_rl_v1",
         "AlphaMaster · 强化学习因子引擎",
-        "UNAVAILABLE",
+        "READY",
         capabilities,
         requirements,
-        "运行时依赖已就绪；仅在历史归档满足最小闭合 K 线要求时允许启动训练。",
+        "运行时依赖已就绪。启动时将从数据中台冻结不少于 3000 根已收盘 K 线，并在独立工作进程中执行受约束强化学习搜索。",
     )

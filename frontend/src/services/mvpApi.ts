@@ -4,7 +4,23 @@ const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').r
 
 export type FactorCoefficientSummary = { latest_factor_value: number; target_exposure: number; mean: number; stddev: number; positive_ratio: number; direction: 'LONG' | 'SHORT' | 'FLAT' };
 export type Factor = { factor_id: string; revision: number; formula: string; family: string; engine_id: string; state: 'VALIDATED' | 'PUBLISHED'; metrics: Record<string, number>; coefficient_summary: FactorCoefficientSummary; coefficient_series: number[]; equity_curve: number[]; trades: Array<{ index: number; direction: string; price: number; exposure: number }>; snapshot_id: string; snapshot_hash: string };
-export type FactorRun = { run_id: string; state: string; provider_id: string; instrument_id: string; timeframe: string; snapshot_id: string; snapshot_hash: string; created_at: string; candidates: Factor[]; events: Array<{ sequence: number; type: string; message: string }> };
+export type FactorTraining = {
+  state: string;
+  current_step?: number;
+  train_steps?: number;
+  progress_pct?: number;
+  best_score?: number;
+  best_formula?: string | null;
+  message?: string;
+  history?: Record<string, number[]>;
+  log_tail?: string[];
+};
+export type FactorRun = {
+  run_id: string; state: string; provider_id: string; instrument_id: string; timeframe: string;
+  snapshot_id: string; snapshot_hash: string; created_at: string; candidates: Factor[];
+  events: Array<{ sequence: number; type: string; message: string }>;
+  engine_id?: string; train_steps?: number; training?: FactorTraining; message?: string;
+};
 export type StrategyRiskRules = {
   max_target_exposure: number;
   stop_loss_price: string | null;
@@ -89,7 +105,9 @@ export const listFactors = () => request<{ factors: Factor[] }>('/v1/factors');
 export const listFactorEngines = () => request<{ engines: FactorEngine[] }>('/v1/factor-engines');
 export const listStrategies = () => request<{ strategies: Strategy[] }>('/v1/strategies');
 export const getWorkspaceOverview = () => request<{ overview: { factor_runs: number; factors: number; published_factors: number; strategies: number; backtests: number; updated_at: string } }>('/v1/workspace/overview');
-export const createFactorRun = (payload: { provider_id: string; instrument_id: string; timeframe: CanonicalTimeframe; bar_limit: number; engine_id?: string }) => request<{ run?: FactorRun; state?: 'PENDING'; retry_after_ms?: number; message?: string }>('/v1/factor-runs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(payload) });
+export const createFactorRun = (payload: { provider_id: string; instrument_id: string; timeframe: CanonicalTimeframe; bar_limit: number; engine_id?: string; train_steps?: number }) => request<{ run?: FactorRun; state?: 'PENDING'; retry_after_ms?: number; message?: string }>('/v1/factor-runs', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(payload) });
+export const getFactorRun = (runId: string) => request<{ run: FactorRun }>(`/v1/factor-runs/${encodeURIComponent(runId)}`);
+export const cancelFactorRun = (runId: string) => request<{ run: FactorRun }>(`/v1/factor-runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
 export const publishFactor = (factorId: string) => request<{ factor: Factor }>(`/v1/factors/${encodeURIComponent(factorId)}/publish`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() } });
 export const createStrategy = (payload: {
   factor_id: string; name: string; max_target_exposure: number; stop_loss_price: number | null;

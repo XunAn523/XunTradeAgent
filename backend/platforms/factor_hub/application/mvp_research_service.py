@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import math
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -296,6 +297,7 @@ class MvpResearchService:
         return {
             "run_id": run_id,
             "state": "COMPLETED",
+            "engine_id": engine_id,
             "provider_id": provider_id,
             "instrument_id": instrument_id,
             "timeframe": timeframe.value,
@@ -316,12 +318,15 @@ class MvpResearchService:
         timeframe: CanonicalTimeframe,
         bar_limit: int,
         engine_id: str = "deterministic_baseline_v1",
+        train_steps: int = 24,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         if engine_id != "deterministic_baseline_v1":
             runtime = alpha_master_profile()
-            raise ResearchEngineUnavailableError(runtime.message)
-        query = BarQuery(provider_id, instrument_id, timeframe, limit=min(max(bar_limit, 40), 500), include_forming=False, cache_policy=CachePolicy.CACHE_ONLY)
+            raise ResearchEngineUnavailableError(
+                f"{runtime.message} AlphaMaster 强化学习搜索需要 PostgreSQL 持久化快照与独立训练工作进程。"
+            )
+        query = BarQuery(provider_id, instrument_id, timeframe, limit=min(max(bar_limit, 40), 10_000), include_forming=False, cache_policy=CachePolicy.CACHE_ONLY)
         try:
             result = await self._query_bars.execute(query)
         except CacheMissError as exc:
@@ -364,7 +369,7 @@ class MvpResearchService:
             })
         candidates.sort(key=lambda item: item["metrics"]["sharpe"], reverse=True)
         run_id = new_uuid7()
-        run = {"run_id": run_id, "state": "COMPLETED", "provider_id": provider_id, "instrument_id": instrument_id, "timeframe": timeframe.value, "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.content_hash, "created_at": snapshot.created_at, "candidates": candidates, "events": [{"sequence": 1, "type": "snapshot_created", "message": f"已冻结 {len(bars)} 根已收盘 K 线"}, {"sequence": 2, "type": "completed", "message": "已完成确定性受约束因子基线搜索"}]}
+        run = {"run_id": run_id, "state": "COMPLETED", "engine_id": engine_id, "provider_id": provider_id, "instrument_id": instrument_id, "timeframe": timeframe.value, "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.content_hash, "created_at": snapshot.created_at, "candidates": candidates, "events": [{"sequence": 1, "type": "snapshot_created", "message": f"已冻结 {len(bars)} 根已收盘 K 线"}, {"sequence": 2, "type": "completed", "message": "已完成确定性受约束因子基线搜索"}]}
         async with self._lock:
             self._snapshots[snapshot.snapshot_id] = snapshot
             self._runs[run_id] = run
@@ -565,10 +570,27 @@ class MvpResearchService:
 
     @staticmethod
     def capabilities() -> dict[str, Any]:
-        return {"search_engine": "deterministic_formula_baseline_v1", "features": ["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"], "operators": ["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"], "coefficient_mapping": "tanh(factor_value * 12) -> target_exposure[-1,1]", "requires_closed_bars": True, "max_bar_limit": 500}
+        return {
+            "search_engine": "deterministic_formula_baseline_v1",
+            "features": ["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"],
+            "operators": ["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"],
+            "coefficient_mapping": "tanh(factor_value * 12) -> target_exposure[-1,1]",
+            "requires_closed_bars": True,
+            "max_bar_limit": 10_000,
+            "alpha_master": {
+                "minimum_bars": 3_000,
+                "default_train_steps": 24,
+                "maximum_train_steps": 500,
+                "execution": "isolated_worker",
+            },
+        }
 
     @staticmethod
     def engine_catalog() -> list[dict[str, object]]:
+        alpha = alpha_master_profile().to_dict()
+        if os.getenv("MVP_RESEARCH_BACKEND", "memory").casefold() != "postgres":
+            alpha["status"] = "UNAVAILABLE"
+            alpha["message"] = "AlphaMaster 强化学习搜索需要 PostgreSQL 持久化快照与独立训练工作进程；当前内存研究后端仅支持确定性基线。"
         return [
             {
                 "engine_id": "deterministic_baseline_v1",
@@ -578,7 +600,7 @@ class MvpResearchService:
                 "requirements": ["至少 40 根已收盘规范 K 线"],
                 "message": "当前 MVP 的可执行因子引擎；所有结果来自数据中台缓存快照。",
             },
-            alpha_master_profile().to_dict(),
+            alpha,
         ]
 
     @staticmethod
@@ -632,4 +654,17 @@ class MvpResearchService:
     def _public_run(self, value: dict[str, Any] | None) -> dict[str, Any]:
         if value is None:
             return {}
-        return {**{key: value[key] for key in ("run_id", "state", "provider_id", "instrument_id", "timeframe", "snapshot_id", "snapshot_hash", "created_at", "events")}, "candidates": [self._public_factor(item) for item in value["candidates"]]}
+        public = {
+            **{
+                key: value[key]
+                for key in (
+                    "run_id", "state", "provider_id", "instrument_id", "timeframe", "snapshot_id",
+                    "snapshot_hash", "created_at", "events",
+                )
+            },
+            "candidates": [self._public_factor(item) for item in value["candidates"]],
+        }
+        for key in ("engine_id", "train_steps", "training", "message"):
+            if key in value:
+                public[key] = value[key]
+        return public

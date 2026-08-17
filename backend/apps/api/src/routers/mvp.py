@@ -19,8 +19,9 @@ class FactorRunRequest(BaseModel):
     provider_id: str = Field(min_length=1, max_length=80)
     instrument_id: str = Field(min_length=1, max_length=160)
     timeframe: CanonicalTimeframe
-    bar_limit: int = Field(default=300, ge=40, le=500)
+    bar_limit: int = Field(default=300, ge=40, le=10_000)
     engine_id: str = Field(default="deterministic_baseline_v1", min_length=1, max_length=80)
+    train_steps: int = Field(default=24, ge=4, le=500)
 
 
 class StrategyRequest(BaseModel):
@@ -81,12 +82,15 @@ async def create_factor_run(
             payload.timeframe,
             payload.bar_limit,
             payload.engine_id,
+            payload.train_steps,
             idempotency_key,
         )}
     except ResearchDataPendingError:
         return {"state": "PENDING", "retry_after_ms": 500, "message": "已加入数据中台采集队列，请等待规范 K 线缓存完成。"}
     except ResearchEngineUnavailableError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/factor-runs")
@@ -97,6 +101,17 @@ async def list_factor_runs(services: MvpServices = Depends(get_mvp_services)) ->
 @router.get("/factor-runs/{run_id}")
 async def get_factor_run(run_id: str, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
     value = await services.research.get_run(run_id)
+    if value is None:
+        raise HTTPException(status_code=404, detail="Factor run not found")
+    return {"run": value}
+
+
+@router.post("/factor-runs/{run_id}/cancel")
+async def cancel_factor_run(run_id: str, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+    cancel = getattr(services.research, "cancel_factor_run", None)
+    if cancel is None:
+        raise HTTPException(status_code=409, detail="当前研究后端不支持停止异步训练任务。")
+    value = await cancel(run_id)
     if value is None:
         raise HTTPException(status_code=404, detail="Factor run not found")
     return {"run": value}
