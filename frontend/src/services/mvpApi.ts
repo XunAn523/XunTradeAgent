@@ -6,6 +6,7 @@ export type FactorCoefficientSummary = { latest_factor_value: number; target_exp
 export type Factor = { factor_id: string; revision: number; formula: string; family: string; engine_id: string; state: 'VALIDATED' | 'PUBLISHED'; metrics: Record<string, number>; coefficient_summary: FactorCoefficientSummary; coefficient_series: number[]; equity_curve: number[]; trades: Array<{ index: number; direction: string; price: number; exposure: number }>; snapshot_id: string; snapshot_hash: string };
 export type FactorTraining = {
   state: string;
+  phase?: 'SNAPSHOT_FROZEN' | 'FEATURE_BUILDING' | 'TRAINING' | 'CANDIDATE_ASSEMBLY' | 'COMPLETED' | string;
   current_step?: number;
   train_steps?: number;
   progress_pct?: number;

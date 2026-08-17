@@ -131,7 +131,14 @@ class _SnapshotDataManager:
         return self._target_ret
 
 
-def _progress_payload(engine: Any, *, train_steps: int, state: str, message: str) -> dict[str, Any]:
+def _progress_payload(
+    engine: Any,
+    *,
+    train_steps: int,
+    state: str,
+    phase: str,
+    message: str,
+) -> dict[str, Any]:
     history = {
         key: [_finite(item) for item in values]
         for key, values in engine.training_history.items()
@@ -140,6 +147,7 @@ def _progress_payload(engine: Any, *, train_steps: int, state: str, message: str
     current_step = len(history.get("step", []))
     return {
         "state": state,
+        "phase": phase,
         "current_step": current_step,
         "train_steps": train_steps,
         "progress_pct": round(current_step / max(train_steps, 1) * 100, 2),
@@ -212,16 +220,44 @@ def run(input_path: Path) -> None:
         n_folds=3,
         target_symbol=str(payload["run_id"]),
     )
-    _write_json(progress_path, _progress_payload(engine, train_steps=train_steps, state="RUNNING", message="AlphaGPT 已初始化；正在构建特征与受约束公式空间。"))
+    _write_json(
+        progress_path,
+        _progress_payload(
+            engine,
+            train_steps=train_steps,
+            state="RUNNING",
+            phase="FEATURE_BUILDING",
+            message="AlphaGPT 已初始化；正在构建特征与受约束公式空间。",
+        ),
+    )
 
     original_save = engine._save_training_history_live
 
     def save_progress() -> None:
         original_save()
-        _write_json(progress_path, _progress_payload(engine, train_steps=train_steps, state="RUNNING", message="正在执行 AlphaGPT 采样、样本外验证和策略梯度更新。"))
+        _write_json(
+            progress_path,
+            _progress_payload(
+                engine,
+                train_steps=train_steps,
+                state="RUNNING",
+                phase="TRAINING",
+                message="正在执行 AlphaGPT 采样、样本外验证和策略梯度更新。",
+            ),
+        )
 
     engine._save_training_history_live = save_progress  # type: ignore[method-assign]
     engine.train(end_step=train_steps)
+    _write_json(
+        progress_path,
+        _progress_payload(
+            engine,
+            train_steps=train_steps,
+            state="RUNNING",
+            phase="CANDIDATE_ASSEMBLY",
+            message="训练步数已完成；正在计算候选公式的系数、暴露和成本回测摘要。",
+        ),
+    )
     if not engine.best_formula:
         raise RuntimeError("AlphaMaster 在当前训练预算内没有通过样本外门控的有效公式；请提高训练步数或检查历史数据质量。")
 
@@ -246,7 +282,13 @@ def run(input_path: Path) -> None:
         raise RuntimeError("AlphaMaster 已完成训练，但没有可持久化的有效公式。")
     result = {
         "state": "SUCCEEDED",
-        "training": _progress_payload(engine, train_steps=train_steps, state="SUCCEEDED", message="训练完成；候选公式已按 AlphaMaster 样本外分数排序。"),
+        "training": _progress_payload(
+            engine,
+            train_steps=train_steps,
+            state="SUCCEEDED",
+            phase="COMPLETED",
+            message="训练完成；候选公式已按 AlphaMaster 样本外分数排序。",
+        ),
         "candidates": candidates,
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }

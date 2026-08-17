@@ -21,7 +21,9 @@ class FactorRunRequest(BaseModel):
     timeframe: CanonicalTimeframe
     bar_limit: int = Field(default=300, ge=40, le=10_000)
     engine_id: str = Field(default="deterministic_baseline_v1", min_length=1, max_length=80)
-    train_steps: int = Field(default=24, ge=4, le=500)
+    # Twenty-four real AlphaMaster updates are the smallest budget that still
+    # exposes meaningful progress on a local MVP workstation.
+    train_steps: int = Field(default=24, ge=24, le=500)
 
 
 class StrategyRequest(BaseModel):

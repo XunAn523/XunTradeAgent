@@ -33,6 +33,15 @@ const formatPercent = (value: number | undefined) => `${((value ?? 0) * 100).toF
 const formatScore = (value: number | undefined) => Number.isFinite(value) ? (value ?? 0).toFixed(4) : '—';
 const waitFor = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
 const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
+const trainingPhaseLabels: Record<string, string> = {
+  SNAPSHOT_FROZEN: '研究快照已冻结',
+  FEATURE_BUILDING: '构建特征与公式空间',
+  TRAINING: 'AlphaGPT 强化学习训练',
+  CANDIDATE_ASSEMBLY: '整理候选与回测摘要',
+  COMPLETED: '训练与验证完成',
+  QUEUED: '启动训练工作进程',
+};
+const trainingPhaseOrder = ['SNAPSHOT_FROZEN', 'FEATURE_BUILDING', 'TRAINING', 'CANDIDATE_ASSEMBLY', 'COMPLETED'];
 
 type PreparationState = {
   attempt: number;
@@ -83,24 +92,27 @@ export default function FactorMiningPage() {
   const isAlphaMaster = engineId === 'alpha_master_rl_v1';
   const isTraining = run?.state === 'RUNNING' || run?.state === 'CANCELLING';
   const currentBars = Math.min(10_000, Math.max(isAlphaMaster ? 3_000 : 40, Number.parseInt(barLimit, 10) || (isAlphaMaster ? 3_000 : 300)));
-  const currentTrainSteps = Math.min(500, Math.max(4, Number.parseInt(trainSteps, 10) || 24));
+  const currentTrainSteps = Math.min(500, Math.max(24, Number.parseInt(trainSteps, 10) || 24));
   const timeframes = useMemo(() => provider ? [...new Set([...provider.native_timeframes, ...provider.derived_timeframes])] : [], [provider]);
-  const factorRows = run?.candidates.length ? run.candidates : factors;
+  // A live run must not render a previous run's factors as its own result.
+  const factorRows = run ? run.candidates : factors;
   const activeFactor = factorRows[0] ?? null;
   const history = run?.training?.history ?? {};
+  const lastHistoryValue = (name: string) => history[name]?.at(-1);
   const currentStep = run?.training?.current_step ?? 0;
   const totalSteps = run?.training?.train_steps ?? run?.train_steps ?? 0;
   const trainingProgress = run?.training
     ? clampPercent(run.training.progress_pct ?? (totalSteps > 0 ? currentStep / totalSteps * 100 : run.state === 'COMPLETED' ? 100 : 0))
     : 0;
+  const trainingPhase = run?.training?.phase ?? (run?.training?.state === 'RUNNING' ? 'TRAINING' : run?.training?.state);
   const progressPhase = preparation
     ? preparation.phase === 'WAITING_FOR_BARS' ? '等待数据中台缓存' : '冻结研究快照'
-    : run?.training?.state === 'QUEUED' ? '启动训练工作进程'
-      : run?.training?.state === 'RUNNING' ? 'AlphaGPT 强化学习训练'
-        : run?.state === 'COMPLETED' ? '训练与验证完成'
-          : run?.state === 'FAILED' ? '训练失败'
-            : run?.state === 'CANCELLING' ? '正在停止训练'
-              : '等待训练任务';
+    : trainingPhase ? trainingPhaseLabels[trainingPhase] ?? trainingPhase
+      : run?.state === 'FAILED' ? '训练失败'
+        : run?.state === 'CANCELLING' ? '正在停止训练'
+          : '等待训练任务';
+  const currentPhaseIndex = preparation ? 0 : Math.max(0, trainingPhaseOrder.indexOf(trainingPhase ?? ''));
+  const showLiveDiagnostics = Boolean(preparation || (run && !run.candidates.length && (isTraining || run.state === 'FAILED')));
   const progressMessage = preparation?.message ?? run?.training?.message ?? '模型尚未启动。';
   const visibleRunState = preparation ? 'PREPARING' : run?.state ?? 'IDLE';
   const controlsLocked = busy || isTraining;
@@ -164,7 +176,9 @@ export default function FactorMiningPage() {
       } catch (error) { if (active) setNotice(error instanceof Error ? error.message : '无法读取训练状态'); }
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), 1000);
+    // Progress reads only the local run projection/progress file; a short
+    // cadence keeps a 24-step MVP run observable without polling providers.
+    const timer = window.setInterval(() => void poll(), 300);
     return () => { active = false; window.clearInterval(timer); };
   }, [run?.run_id, run?.state]);
 
@@ -185,6 +199,7 @@ export default function FactorMiningPage() {
     setRun(null);
     if (nextEngineId === 'alpha_master_rl_v1') {
       setBarLimit((value) => Math.max(3_000, Number.parseInt(value, 10) || 0).toString());
+      setTrainSteps((value) => Math.max(24, Number.parseInt(value, 10) || 0).toString());
       setNotice('AlphaMaster 使用独立工作进程：将冻结不少于 3000 根已收盘 K 线，并展示真实训练曲线与日志。');
     }
   };
@@ -192,6 +207,7 @@ export default function FactorMiningPage() {
     if (!instrument || !provider || !selectedEngine) return;
     if (selectedEngine.status !== 'READY') { setNotice(selectedEngine.message); return; }
     setBusy(true);
+    setTrainSteps(String(currentTrainSteps));
     setPreparation({ attempt: 0, phase: 'FREEZING_SNAPSHOT', message: '正在冻结已收盘 K 线，并校验研究输入。' });
     setNotice(isAlphaMaster ? '正在冻结数据中台快照并启动 AlphaMaster 强化学习工作进程…' : '正在读取已收盘规范 K 线并冻结本次研究快照…');
     try {
@@ -263,7 +279,7 @@ export default function FactorMiningPage() {
         <div className="factor-console__instrument"><span>标的</span><MarketInstrumentAutocomplete disabled={controlsLocked} provider={provider} value={instrumentQuery} onChange={(value) => { setInstrumentQuery(value); setInstrument(null); }} onSelect={selectInstrument} placeholder="输入代码、名称或规范标的 ID" ariaLabel="搜索因子标的" /></div>
         <label><span>K 线周期</span><select disabled={controlsLocked} value={timeframe} onChange={(event) => setTimeframe(event.target.value as CanonicalTimeframe)}>{timeframes.map((value) => <option key={value}>{value}</option>)}</select></label>
         <label><span>闭合 K 线数</span><input disabled={controlsLocked} inputMode="numeric" value={barLimit} onChange={(event) => setBarLimit(event.target.value)} /></label>
-        {isAlphaMaster && <label><span>训练步数</span><input disabled={controlsLocked} inputMode="numeric" value={trainSteps} onChange={(event) => setTrainSteps(event.target.value)} /></label>}
+        {isAlphaMaster && <label><span>训练步数</span><input disabled={controlsLocked} inputMode="numeric" min={24} value={trainSteps} onChange={(event) => setTrainSteps(event.target.value)} onBlur={() => setTrainSteps(String(currentTrainSteps))} /></label>}
         <div className="factor-console__actions">
           <button className="primary-button" type="button" disabled={!canStart} onClick={() => void start()}>{busy ? <RefreshCw className="is-spinning" size={15} /> : <Play size={15} />} {isAlphaMaster ? '开始训练' : '启动搜索'}</button>
           {isTraining && <button className="secondary-button factor-console__stop" type="button" onClick={() => void cancel()}><Square size={14} /> 停止</button>}
@@ -278,6 +294,7 @@ export default function FactorMiningPage() {
       <article className="factor-console__panel factor-console__panel--curve">
         <header><div><span className="eyebrow">ALPHAGPT TRAINING CURVE</span><h3>{preparation ? '正在准备可审计训练输入' : run?.training?.best_formula ?? activeFactor?.formula ?? '等待训练任务'}</h3></div><span className={`factor-console__run-state factor-console__run-state--${visibleRunState.toLowerCase()}`}>{visibleRunState}</span></header>
         <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>进度 <strong>{preparation ? '准备中' : run?.training ? `${currentStep} / ${totalSteps}` : '—'}</strong></span><span>最优 OOS <strong>{formatScore(run?.training?.best_score)}</strong></span><span>当前验证 <strong>{formatScore(history.val_score?.at(-1))}</strong></span></div>
+        <div className="factor-console__phase-track" aria-label="AlphaMaster 真实训练阶段">{trainingPhaseOrder.map((phase, index) => <span key={phase} className={`${run?.state === 'COMPLETED' || (!preparation && index < currentPhaseIndex) ? 'is-complete' : ''}${(preparation ? index === 0 : run?.state !== 'COMPLETED' && index === currentPhaseIndex) ? ' is-current' : ''}`}><i>{index + 1}</i>{trainingPhaseLabels[phase]}</span>)}</div>
         <div className={`factor-console__progress${preparation ? ' factor-console__progress--indeterminate' : ''}`} role="progressbar" aria-label="因子训练进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={preparation ? undefined : trainingProgress} aria-valuetext={preparation ? progressPhase : `${trainingProgress.toFixed(1)}%`}><span style={preparation ? undefined : { width: `${trainingProgress}%` }} /><strong>{preparation ? `准备阶段 · 自动重试 ${preparation.attempt}` : `${trainingProgress.toFixed(1)}%`}</strong></div>
         <div className="factor-console__chart factor-console__chart--training"><TrainingCurve best={history.best_score ?? []} validation={history.val_score ?? []} /></div>
         <footer><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--best" />最优样本外分数</span><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--validation" />当前验证分数</span><span>{progressMessage}</span></footer>
@@ -285,14 +302,21 @@ export default function FactorMiningPage() {
       <article className="factor-console__panel factor-console__panel--log"><header><div><span className="eyebrow">TRAINING EVENT STREAM</span><h3>训练日志</h3></div><Activity size={16} /></header><pre>{trainingLog.join('\n') || '尚未启动任务。选择标的后，此处显示快照冻结、特征构建、强化学习与验证输出。'}</pre></article>
     </section>
 
-    <section className="factor-console__coefficient-grid" aria-label="最优因子系数">
-      <article><span><Gauge size={15} /> 因子值</span><strong>{activeFactor?.coefficient_summary.latest_factor_value.toFixed(5) ?? '—'}</strong><small>最后一根闭合 K 线</small></article>
-      <article><span><Activity size={15} /> 目标暴露</span><strong>{activeFactor ? `${(activeFactor.coefficient_summary.target_exposure * 100).toFixed(1)}%` : '—'}</strong><small>{activeFactor?.coefficient_summary.direction ?? '等待计算'} · tanh 映射</small></article>
-      <article><span><Database size={15} /> 系数分布</span><strong>{activeFactor?.coefficient_summary.stddev.toFixed(5) ?? '—'}</strong><small>正系数占比 {activeFactor ? `${(activeFactor.coefficient_summary.positive_ratio * 100).toFixed(1)}%` : '—'}</small></article>
-      <article className="factor-console__coefficient-series"><span>COEFFICIENT SERIES</span><MiniCurve values={activeFactor?.coefficient_series ?? []} /></article>
+    <section className="factor-console__coefficient-grid" aria-label={showLiveDiagnostics ? '训练实时诊断' : '最优因子系数'}>
+      {showLiveDiagnostics ? <>
+        <article><span><Gauge size={15} /> 当前验证</span><strong>{formatScore(lastHistoryValue('val_score'))}</strong><small>每一步由 AlphaMaster 样本外折验证返回</small></article>
+        <article><span><Activity size={15} /> 最优 OOS</span><strong>{formatScore(run?.training?.best_score)}</strong><small>当前训练截至此步的最佳样本外分数</small></article>
+        <article><span><Database size={15} /> 精英池</span><strong>{lastHistoryValue('elite_pool_size')?.toFixed(0) ?? '—'}</strong><small>通过约束与去重后保留的候选数量</small></article>
+        <article className="factor-console__coefficient-series"><span>VALIDATION SERIES</span><MiniCurve values={history.val_score ?? []} tone="green" /></article>
+      </> : <>
+        <article><span><Gauge size={15} /> 因子值</span><strong>{activeFactor?.coefficient_summary.latest_factor_value.toFixed(5) ?? '—'}</strong><small>最后一根闭合 K 线</small></article>
+        <article><span><Activity size={15} /> 目标暴露</span><strong>{activeFactor ? `${(activeFactor.coefficient_summary.target_exposure * 100).toFixed(1)}%` : '—'}</strong><small>{activeFactor?.coefficient_summary.direction ?? '等待计算'} · tanh 映射</small></article>
+        <article><span><Database size={15} /> 系数分布</span><strong>{activeFactor?.coefficient_summary.stddev.toFixed(5) ?? '—'}</strong><small>正系数占比 {activeFactor ? `${(activeFactor.coefficient_summary.positive_ratio * 100).toFixed(1)}%` : '—'}</small></article>
+        <article className="factor-console__coefficient-series"><span>COEFFICIENT SERIES</span><MiniCurve values={activeFactor?.coefficient_series ?? []} /></article>
+      </>}
     </section>
 
-    <section className="factor-console__candidates"><header><div><span className="eyebrow">VALIDATED CANDIDATES</span><h3>候选因子版本</h3><p>仅展示真实快照上完成验证的候选。发布后才能由自动化策略和回测引用。</p></div></header><div className="factor-console__table"><div className="factor-console__table-head"><span>公式 / 引擎</span><span>收益</span><span>Sharpe</span><span>OOS</span><span>回撤</span><span>目标暴露</span><span>操作</span></div>{factorRows.map((factor) => <div key={factor.factor_id} className="factor-console__row"><span><strong>{factor.formula}</strong><small>{factor.factor_id} · {factor.engine_id}</small></span><span>{formatPercent(factor.metrics.total_return)}</span><span>{(factor.metrics.sharpe ?? 0).toFixed(2)}</span><span>{formatScore(factor.metrics.alpha_master_oos_score)}</span><span>{formatPercent(factor.metrics.max_drawdown)}</span><span className={factor.coefficient_summary.target_exposure >= 0 ? 'is-positive' : 'is-negative'}>{(factor.coefficient_summary.target_exposure * 100).toFixed(1)}%</span><span>{factor.state === 'PUBLISHED' ? <em>已发布</em> : <button className="secondary-button" type="button" onClick={() => void publish(factor)}><Upload size={13} /> 发布</button>}</span></div>)}</div>{!factorRows.length && <p className="research-empty-state">尚无真实因子。请选择数据源与标的，再启动搜索或训练。</p>}</section>
+    <section className="factor-console__candidates"><header><div><span className="eyebrow">VALIDATED CANDIDATES</span><h3>候选因子版本</h3><p>仅展示真实快照上完成验证的候选。发布后才能由自动化策略和回测引用。</p></div></header><div className="factor-console__table"><div className="factor-console__table-head"><span>公式 / 引擎</span><span>收益</span><span>Sharpe</span><span>OOS</span><span>回撤</span><span>目标暴露</span><span>操作</span></div>{factorRows.map((factor) => <div key={factor.factor_id} className="factor-console__row"><span><strong>{factor.formula}</strong><small>{factor.factor_id} · {factor.engine_id}</small></span><span>{formatPercent(factor.metrics.total_return)}</span><span>{(factor.metrics.sharpe ?? 0).toFixed(2)}</span><span>{formatScore(factor.metrics.alpha_master_oos_score)}</span><span>{formatPercent(factor.metrics.max_drawdown)}</span><span className={factor.coefficient_summary.target_exposure >= 0 ? 'is-positive' : 'is-negative'}>{(factor.coefficient_summary.target_exposure * 100).toFixed(1)}%</span><span>{factor.state === 'PUBLISHED' ? <em>已发布</em> : <button className="secondary-button" type="button" onClick={() => void publish(factor)}><Upload size={13} /> 发布</button>}</span></div>)}</div>{!factorRows.length && <p className="research-empty-state">{showLiveDiagnostics ? '训练正在执行。候选公式须通过当前快照的样本外门控后才会显示。' : '尚无真实因子。请选择数据源与标的，再启动搜索或训练。'}</p>}</section>
     <p className="factor-mining-notice"><CircleAlert size={14} /> {notice}</p>
   </section>;
 }

@@ -108,6 +108,8 @@ class PostgresResearchService:
                 raise ResearchEngineUnavailableError(runtime.message)
             if bar_limit < 3_000:
                 raise ValueError("AlphaMaster 强化学习搜索至少需要 3000 根已收盘 K 线。")
+            if train_steps < 24:
+                raise ValueError("AlphaMaster MVP 训练至少需要 24 步，以产生可观察的真实训练进度。")
         snapshot = await self._snapshots.create(
             SnapshotRequest(
                 provider_id=provider_id,
@@ -170,6 +172,7 @@ class PostgresResearchService:
             "train_steps": train_steps,
             "training": {
                 "state": "QUEUED",
+                "phase": "SNAPSHOT_FROZEN",
                 "current_step": 0,
                 "train_steps": train_steps,
                 "progress_pct": 0.0,

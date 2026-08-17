@@ -108,6 +108,17 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
         overview = client.get("/v1/workspace/overview")
         factors = client.get("/v1/factors")
         active_run = client.get("/v1/factor-runs/active")
+        low_budget = client.post(
+            "/v1/factor-runs",
+            json={
+                "provider_id": "eastmoney_public",
+                "instrument_id": "EQUITY:CN.SSE:600519",
+                "timeframe": "1d",
+                "bar_limit": 3_000,
+                "engine_id": "alpha_master_rl_v1",
+                "train_steps": 4,
+            },
+        )
         pending = client.post(
             "/v1/factor-runs",
             json={
@@ -128,6 +139,7 @@ def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch
     assert factors.json()["factors"] == []
     assert active_run.status_code == 200
     assert active_run.json()["run"] is None
+    assert low_budget.status_code == 422
     assert pending.status_code == 201
     # A cache-only development deployment queues collection.  A durable
     # deployment with ClickHouse history may immediately resolve the same
