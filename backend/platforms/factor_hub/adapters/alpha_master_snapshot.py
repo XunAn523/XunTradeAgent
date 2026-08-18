@@ -62,8 +62,8 @@ class AlphaMasterSnapshotAdapter:
         canonical = pq.read_table(io.BytesIO(await self._artifact_store.open_verified(artifact))).to_pandas()
         if len(canonical) != int(row["bar_count"]):
             raise ValueError("dataset snapshot row count does not match its catalog")
-        if len(canonical) < 3_000:
-            raise ValueError("AlphaMaster requires at least 3000 closed bars")
+        if len(canonical) < 40:
+            raise ValueError("AlphaMaster requires at least 40 closed bars")
 
         opened = pd.to_datetime(canonical["open_time"], utc=True)
         epoch = pd.Timestamp("1970-01-01", tz="UTC")

@@ -106,8 +106,6 @@ class PostgresResearchService:
             runtime = alpha_master_profile()
             if runtime.status != "READY":
                 raise ResearchEngineUnavailableError(runtime.message)
-            if bar_limit < 3_000:
-                raise ValueError("AlphaMaster 强化学习搜索至少需要 3000 根已收盘 K 线。")
             if train_steps < 24:
                 raise ValueError("AlphaMaster MVP 训练至少需要 24 步，以产生可观察的真实训练进度。")
         snapshot = await self._snapshots.create(
@@ -115,7 +113,7 @@ class PostgresResearchService:
                 provider_id=provider_id,
                 instrument_id=instrument_id,
                 timeframe=timeframe,
-                min_bars=3_000 if engine_id == "alpha_master_rl_v1" else max(40, min(bar_limit, 10_000)),
+                min_bars=max(40, min(bar_limit, 10_000)),
                 max_bars=min(max(bar_limit, 40), 10_000),
             ),
             idempotency_key=f"factor-input:{key}",

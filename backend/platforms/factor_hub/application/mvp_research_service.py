@@ -591,7 +591,7 @@ class MvpResearchService:
             "requires_closed_bars": True,
             "max_bar_limit": 10_000,
             "alpha_master": {
-                "minimum_bars": 3_000,
+                "minimum_bars": 40,
                 "default_train_steps": 24,
                 "maximum_train_steps": 500,
                 "execution": "isolated_worker",

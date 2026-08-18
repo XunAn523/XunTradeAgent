@@ -113,7 +113,7 @@ export default function FactorMiningPage() {
   const isAlphaMaster = engineId === 'alpha_master_rl_v1';
   const isDeterministicRun = run?.engine_id === 'deterministic_baseline_v1';
   const isTraining = run?.state === 'RUNNING' || run?.state === 'CANCELLING';
-  const currentBars = Math.min(10_000, Math.max(isAlphaMaster ? 3_000 : 40, Number.parseInt(barLimit, 10) || (isAlphaMaster ? 3_000 : 300)));
+  const currentBars = Math.min(10_000, Math.max(40, Number.parseInt(barLimit, 10) || 300));
   const currentTrainSteps = Math.min(500, Math.max(24, Number.parseInt(trainSteps, 10) || 24));
   const isInputBlocked = inputFailure?.kind === 'INSUFFICIENT_BARS';
   const timeframes = useMemo(() => provider ? [...new Set([...provider.native_timeframes, ...provider.derived_timeframes])] : [], [provider]);
@@ -230,9 +230,8 @@ export default function FactorMiningPage() {
     setRun(null);
     setInputFailure(null);
     if (nextEngineId === 'alpha_master_rl_v1') {
-      setBarLimit((value) => Math.max(3_000, Number.parseInt(value, 10) || 0).toString());
       setTrainSteps((value) => Math.max(24, Number.parseInt(value, 10) || 0).toString());
-      setNotice('AlphaMaster 使用独立工作进程：将冻结不少于 3000 根已收盘 K 线，并展示真实训练曲线与日志。');
+      setNotice('AlphaMaster 使用独立工作进程：将冻结你填写数量的已收盘 K 线，并展示真实训练曲线与日志。');
     }
   };
   const start = async () => {
@@ -315,7 +314,7 @@ export default function FactorMiningPage() {
         <label><span>数据源</span><select disabled={controlsLocked} value={providerId} onChange={(event) => selectProvider(event.target.value)}>{providers.map((item) => <option key={item.provider_id} value={item.provider_id}>{providerLabel(item)}</option>)}</select></label>
         <div className="factor-console__instrument"><span>标的</span><MarketInstrumentAutocomplete disabled={controlsLocked} provider={provider} value={instrumentQuery} onChange={(value) => { setInstrumentQuery(value); setInstrument(null); }} onSelect={selectInstrument} placeholder="输入代码、名称或规范标的 ID" ariaLabel="搜索因子标的" /></div>
         <label><span>K 线周期</span><select disabled={controlsLocked} value={timeframe} onChange={(event) => setTimeframe(event.target.value as CanonicalTimeframe)}>{timeframes.map((value) => <option key={value}>{value}</option>)}</select></label>
-        <label><span>闭合 K 线数{isAlphaMaster ? '（至少 3000）' : ''}</span><input disabled={controlsLocked} type="number" min={isAlphaMaster ? 3000 : 40} max={10000} inputMode="numeric" value={barLimit} onChange={(event) => setBarLimit(event.target.value)} onBlur={() => setBarLimit(String(currentBars))} /></label>
+        <label><span>闭合 K 线数</span><input disabled={controlsLocked} type="number" min={40} max={10000} inputMode="numeric" value={barLimit} onChange={(event) => setBarLimit(event.target.value)} onBlur={() => setBarLimit(String(currentBars))} /></label>
         {isAlphaMaster && <label><span>训练步数</span><input disabled={controlsLocked} inputMode="numeric" min={24} value={trainSteps} onChange={(event) => setTrainSteps(event.target.value)} onBlur={() => setTrainSteps(String(currentTrainSteps))} /></label>}
         <div className="factor-console__actions">
           <button className="primary-button" type="button" disabled={!canStart} onClick={() => void start()}>{busy ? <RefreshCw className="is-spinning" size={15} /> : <Play size={15} />} {isAlphaMaster ? '开始训练' : '启动搜索'}</button>

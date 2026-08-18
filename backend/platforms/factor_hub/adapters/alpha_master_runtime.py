@@ -52,7 +52,7 @@ def profile() -> AlphaMasterRuntimeProfile:
         "authorised AlphaMaster checkout (XUNTRADEAGENT_ALPHAMASTER_ROOT)",
         "torch>=2.0",
         "pyarrow>=14 for Parquet historical archives",
-        "at least 3000 closed canonical bars from an archive-capable provider",
+        "user-selected 40–10000 closed canonical bars from a supported provider",
     )
     capabilities = (
         "65-feature registry and StackVM formula execution",
@@ -86,5 +86,5 @@ def profile() -> AlphaMasterRuntimeProfile:
         "READY",
         capabilities,
         requirements,
-        "运行时依赖已就绪。启动时将从数据中台冻结不少于 3000 根已收盘 K 线，并在独立工作进程中执行受约束强化学习搜索。",
+        "运行时依赖已就绪。启动时将从数据中台冻结用户指定数量的已收盘 K 线，并在独立工作进程中执行受约束强化学习搜索。",
     )
