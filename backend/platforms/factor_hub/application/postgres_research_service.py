@@ -510,9 +510,10 @@ class PostgresResearchService:
         rows = await pool.fetch(
             """
             select definition.factor_id, revision.revision, revision.state
-              from factor.factor_definitions definition
+             from factor.factor_definitions definition
               join factor.factor_revisions revision on revision.factor_id = definition.factor_id
              where definition.tenant_id = $1::uuid
+               and revision.state <> 'REVOKED'
                and revision.revision = (
                     select max(latest.revision)
                       from factor.factor_revisions latest
@@ -584,6 +585,60 @@ class PostgresResearchService:
         if factor is not None:
             factor["state"] = "PUBLISHED"
         return factor
+
+    async def delete_factor(self, factor_id: str) -> dict[str, Any] | None:
+        """Hide a factor and revoke it while keeping immutable research evidence."""
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                exists = await connection.fetchval(
+                    """
+                    select 1 from factor.factor_definitions
+                     where factor_id = $1::uuid and tenant_id = $2::uuid
+                    """,
+                    factor_id, LOCAL_TENANT_ID,
+                )
+                if exists is None:
+                    return None
+                references = await connection.fetchval(
+                    """
+                    select count(*)
+                      from strategy.strategy_revisions revision
+                      join strategy.strategies strategy on strategy.strategy_id = revision.strategy_id
+                     where revision.factor_id = $1::uuid and strategy.tenant_id = $2::uuid
+                    """,
+                    factor_id, LOCAL_TENANT_ID,
+                )
+                if int(references or 0) > 0:
+                    raise ValueError(
+                        f"该因子已被 {references} 个策略版本引用，不能删除；请先为相关策略选择替代因子。"
+                    )
+                await connection.execute(
+                    """
+                    update factor.factor_revisions
+                       set state = 'REVOKED', revoked_at = coalesce(revoked_at, now())
+                     where factor_id = $1::uuid and state <> 'REVOKED'
+                    """,
+                    factor_id,
+                )
+                await connection.execute(
+                    """
+                    update factor.factor_publications
+                       set state = 'REVOKED', reason = coalesce(reason, 'deleted from research catalog')
+                     where factor_id = $1::uuid and state <> 'REVOKED'
+                    """,
+                    factor_id,
+                )
+                event = EventEnvelope.create(
+                    "factor.revision.revoked.v1",
+                    {"factor_id": factor_id, "reason": "deleted_from_research_catalog"},
+                    dedup_key=f"{factor_id}:deleted",
+                    tenant_id=LOCAL_TENANT_ID,
+                )
+                await self._outbox.append(
+                    event, aggregate_type="factor", aggregate_id=factor_id, connection=connection
+                )
+        return {"factor_id": factor_id, "state": "REVOKED"}
 
     async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
         factor = await self._read_json_artifact("factor", factor_id, "result")

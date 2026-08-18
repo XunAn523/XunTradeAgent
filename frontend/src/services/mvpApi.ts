@@ -112,6 +112,7 @@ export const getFactorRun = (runId: string) => request<{ run: FactorRun }>(`/v1/
 export const getActiveFactorRun = () => request<{ run: FactorRun | null }>('/v1/factor-runs/active');
 export const cancelFactorRun = (runId: string) => request<{ run: FactorRun }>(`/v1/factor-runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
 export const publishFactor = (factorId: string) => request<{ factor: Factor }>(`/v1/factors/${encodeURIComponent(factorId)}/publish`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() } });
+export const deleteFactor = (factorId: string) => request<{ factor: { factor_id: string; state: 'REVOKED' } }>(`/v1/factors/${encodeURIComponent(factorId)}`, { method: 'DELETE' });
 export const createStrategy = (payload: {
   factor_id: string; name: string; max_target_exposure: number; stop_loss_price: number | null;
   take_profit_price: number | null; time_in_force: 'DAY' | 'GTC';

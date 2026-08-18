@@ -1,4 +1,4 @@
-import { Activity, BrainCircuit, CircleAlert, Database, Gauge, Play, RefreshCw, Square, Upload } from 'lucide-react';
+import { Activity, BrainCircuit, CircleAlert, Database, Gauge, Play, RefreshCw, Square, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import AxisSeriesChart from '../components/charts/AxisSeriesChart';
 import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentAutocomplete';
@@ -12,6 +12,7 @@ import {
 import {
   cancelFactorRun,
   createFactorRun,
+  deleteFactor,
   getActiveFactorRun,
   getFactorRun,
   listFactorEngines,
@@ -94,6 +95,7 @@ export default function FactorMiningPage() {
   const [inputFailure, setInputFailure] = useState<InputFailure | null>(null);
   const [notice, setNotice] = useState('选择数据源并从联想结果选择标的，再启动真实因子搜索。');
   const [busy, setBusy] = useState(false);
+  const [deletingFactorId, setDeletingFactorId] = useState<string | null>(null);
 
   const provider = providers.find((item) => item.provider_id === providerId) ?? null;
   const selectedEngine = engines.find((item) => item.engine_id === engineId) ?? null;
@@ -285,6 +287,24 @@ export default function FactorMiningPage() {
       setNotice(`${factor.factor_id} 已发布，可在自动化策略页面引用该版本。`);
     } catch (error) { setNotice(error instanceof Error ? error.message : '发布失败'); }
   };
+  const removeFactor = async (factor: Factor) => {
+    const confirmed = window.confirm(`删除因子“${factor.formula}”？\n\n该操作会将它从候选列表移除并撤销发布状态，但会保留训练与验证审计记录。`);
+    if (!confirmed) return;
+    setDeletingFactorId(factor.factor_id);
+    try {
+      await deleteFactor(factor.factor_id);
+      setFactors((current) => current.filter((item) => item.factor_id !== factor.factor_id));
+      setRun((current) => current ? {
+        ...current,
+        candidates: current.candidates.filter((item) => item.factor_id !== factor.factor_id),
+      } : current);
+      setNotice(`${factor.formula} 已删除；训练与验证审计记录仍被保留。`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '删除因子失败');
+    } finally {
+      setDeletingFactorId(null);
+    }
+  };
   const trainingLog = [
     ...(preparation ? [`[准备] ${preparation.phase} · ${preparation.message}${preparation.attempt ? `（自动重试 ${preparation.attempt}）` : ''}`] : []),
     ...(run?.training?.log_tail ?? []),
@@ -332,7 +352,7 @@ export default function FactorMiningPage() {
         <article className="factor-console__coefficient-series"><span>VALIDATION SERIES</span><MiniCurve compact values={history.val_score ?? []} tone="green" xAxisLabel="训练步" yAxisLabel="验证分数" /></article>
     </section>}
 
-    <section className="factor-console__candidates"><header><div><span className="eyebrow">VALIDATED CANDIDATES</span><h3>候选因子版本</h3><p>仅展示真实快照上完成验证的候选。发布后才能由自动化策略和回测引用。</p></div></header><div className="factor-console__table"><div className="factor-console__table-head"><span>公式 / 引擎</span><span>收益</span><span>Sharpe</span><span>OOS</span><span>回撤</span><span>目标暴露</span><span>操作</span></div>{factorRows.map((factor) => <div key={factor.factor_id} className="factor-console__row"><span><strong>{factor.formula}</strong><small>{factor.factor_id} · {factor.engine_id}</small></span><span>{formatPercent(factor.metrics.total_return)}</span><span>{(factor.metrics.sharpe ?? 0).toFixed(2)}</span><span>{formatScore(factor.metrics.alpha_master_oos_score)}</span><span>{formatPercent(factor.metrics.max_drawdown)}</span><span className={factor.coefficient_summary.target_exposure >= 0 ? 'is-positive' : 'is-negative'}>{(factor.coefficient_summary.target_exposure * 100).toFixed(1)}%</span><span>{factor.state === 'PUBLISHED' ? <em>已发布</em> : <button className="secondary-button" type="button" onClick={() => void publish(factor)}><Upload size={13} /> 发布</button>}</span></div>)}</div>{!factorRows.length && <p className="research-empty-state">{inputFailure ? '本次请求在输入校验阶段被阻止，未生成候选因子。' : showLiveDiagnostics ? '训练正在执行。候选公式须通过当前快照的样本外门控后才会显示。' : '尚无真实因子。请选择数据源与标的，再启动搜索或训练。'}</p>}</section>
+    <section className="factor-console__candidates"><header><div><span className="eyebrow">VALIDATED CANDIDATES</span><h3>候选因子版本</h3><p>仅展示真实快照上完成验证的候选。发布后才能由自动化策略和回测引用；无用候选可直接删除，审计记录会保留。</p></div></header><div className="factor-console__table"><div className="factor-console__table-head"><span>公式 / 引擎</span><span>收益</span><span>Sharpe</span><span>OOS</span><span>回撤</span><span>目标暴露</span><span>操作</span></div>{factorRows.map((factor) => <div key={factor.factor_id} className="factor-console__row"><span><strong>{factor.formula}</strong><small>{factor.factor_id} · {factor.engine_id}</small></span><span>{formatPercent(factor.metrics.total_return)}</span><span>{(factor.metrics.sharpe ?? 0).toFixed(2)}</span><span>{formatScore(factor.metrics.alpha_master_oos_score)}</span><span>{formatPercent(factor.metrics.max_drawdown)}</span><span className={factor.coefficient_summary.target_exposure >= 0 ? 'is-positive' : 'is-negative'}>{(factor.coefficient_summary.target_exposure * 100).toFixed(1)}%</span><span className="factor-console__row-actions">{factor.state === 'PUBLISHED' ? <em>已发布</em> : <button className="secondary-button" type="button" disabled={deletingFactorId === factor.factor_id} onClick={() => void publish(factor)}><Upload size={13} /> 发布</button>}<button className="secondary-button factor-console__delete" type="button" disabled={deletingFactorId === factor.factor_id} onClick={() => void removeFactor(factor)}><Trash2 size={13} /> {deletingFactorId === factor.factor_id ? '删除中' : '删除'}</button></span></div>)}</div>{!factorRows.length && <p className="research-empty-state">{inputFailure ? '本次请求在输入校验阶段被阻止，未生成候选因子。' : showLiveDiagnostics ? '训练正在执行。候选公式须通过当前快照的样本外门控后才会显示。' : '尚无真实因子。请选择数据源与标的，再启动搜索或训练。'}</p>}</section>
     <p className="factor-mining-notice"><CircleAlert size={14} /> {notice}</p>
   </section>;
 }

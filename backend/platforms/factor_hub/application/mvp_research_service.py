@@ -411,6 +411,19 @@ class MvpResearchService:
             factor["state"] = "PUBLISHED"
             return self._public_factor(factor)
 
+    async def delete_factor(self, factor_id: str) -> dict[str, Any] | None:
+        """Remove an unreferenced factor from the transient research catalog."""
+        async with self._lock:
+            factor = self._factors.get(factor_id)
+            if factor is None:
+                return None
+            if any(strategy.get("factor_id") == factor_id for strategy in self._strategies.values()):
+                raise ValueError("该因子已被策略版本引用，不能删除；请先保留策略审计记录或改用其他因子版本。")
+            deleted = self._public_factor(factor)
+            deleted["state"] = "REVOKED"
+            del self._factors[factor_id]
+            return deleted
+
     async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
         async with self._lock:
             factor = self._factors.get(factor_id)

@@ -140,6 +140,18 @@ async def publish_factor(factor_id: str, services: MvpServices = Depends(get_mvp
     return {"factor": value}
 
 
+@router.delete("/factors/{factor_id}")
+async def delete_factor(factor_id: str, services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
+    """Revoke a discovered factor without destroying its audit trail."""
+    try:
+        value = await services.research.delete_factor(factor_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if value is None:
+        raise HTTPException(status_code=404, detail="Factor not found")
+    return {"factor": value}
+
+
 @router.get("/strategies")
 async def list_strategies(services: MvpServices = Depends(get_mvp_services)) -> dict[str, object]:
     return {"strategies": await services.research.list_strategies()}

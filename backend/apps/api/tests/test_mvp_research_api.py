@@ -95,6 +95,40 @@ def test_memory_strategy_lifecycle_has_the_same_public_contract_as_postgres() ->
     asyncio.run(exercise())
 
 
+def test_memory_factor_delete_removes_unreferenced_factor_and_protects_strategy_input() -> None:
+    async def exercise() -> None:
+        service = MvpResearchService(None, None)  # type: ignore[arg-type]
+        service._factors["discard-me"] = {
+            "factor_id": "discard-me", "revision": 1, "formula": "NOISY_FORMULA", "state": "VALIDATED",
+            "family": "test", "engine_id": "deterministic_baseline_v1", "metrics": {},
+            "coefficient_summary": {}, "coefficient_series": [], "equity_curve": [], "trades": [],
+            "snapshot_id": "snapshot-1", "snapshot_hash": "a" * 64,
+        }
+
+        deleted = await service.delete_factor("discard-me")
+        assert deleted is not None
+        assert deleted["state"] == "REVOKED"
+        assert await service.list_factors() == []
+        assert await service.delete_factor("missing") is None
+
+        service._factors["strategy-input"] = {
+            "factor_id": "strategy-input", "revision": 1, "formula": "EMA_SPREAD", "state": "PUBLISHED",
+            "family": "test", "engine_id": "deterministic_baseline_v1", "metrics": {},
+            "coefficient_summary": {}, "coefficient_series": [], "equity_curve": [], "trades": [],
+            "snapshot_id": "snapshot-1", "snapshot_hash": "a" * 64, "positions": [0.0],
+        }
+        service._strategies["strategy-1"] = {"strategy_id": "strategy-1", "factor_id": "strategy-input"}
+        try:
+            await service.delete_factor("strategy-input")
+        except ValueError as exc:
+            assert "策略版本引用" in str(exc)
+        else:
+            raise AssertionError("a factor referenced by a strategy must not be deletable")
+
+    import asyncio
+    asyncio.run(exercise())
+
+
 def test_research_mvp_exposes_real_empty_state_and_collector_pending(monkeypatch) -> None:
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
