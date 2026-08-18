@@ -1,6 +1,7 @@
 import { Activity, ChartNoAxesCombined, CircleAlert, Play, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import AxisSeriesChart from '../components/charts/AxisSeriesChart';
 import { createBacktest, listFactors, listStrategies, type Backtest, type Factor, type Strategy } from '../services/mvpApi';
 import './pages.css';
 
@@ -8,12 +9,7 @@ const formatPercent = (value: number | undefined) => `${((value ?? 0) * 100).toF
 const formatNumber = (value: number | undefined) => new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value ?? 0);
 
 function EquityCurve({ values }: { values: number[] }) {
-  if (values.length < 2) return <div className="backtest-console__empty-chart">运行回测后显示资金权益曲线</div>;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = Math.max(max - min, 1e-9);
-  const points = values.map((value, index) => `${(index / (values.length - 1)) * 100},${100 - ((value - min) / span) * 100}`).join(' ');
-  return <svg className="backtest-console__equity" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="回测权益曲线"><polyline points={points} /></svg>;
+  return <AxisSeriesChart series={[{ id: 'equity', label: '资金权益', values, color: '#0fedbe' }]} xAxisLabel="回放序号" yAxisLabel="资金权益" ariaLabel="回测资金权益曲线" emptyText="运行回测后显示资金权益曲线" />;
 }
 
 export default function BacktestPage() {

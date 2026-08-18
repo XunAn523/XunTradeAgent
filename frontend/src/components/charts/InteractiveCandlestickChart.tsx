@@ -12,6 +12,12 @@ const CHART = {
 
 const MIN_VISIBLE_BARS = 12;
 const DEFAULT_VISIBLE_BARS = 80;
+const VISIBLE_RANGE_PRESETS: Array<{ value: Exclude<VisibleRangePreset, 'custom'>; label: string }> = [
+  { value: 30, label: '30' },
+  { value: 60, label: '60' },
+  { value: 120, label: '120' },
+  { value: 'all', label: '全部' },
+];
 
 type PriceBar = {
   index: number;
@@ -31,6 +37,7 @@ type Annotation =
   | { id: number; type: 'horizontal'; price: number };
 type DrawPoint = { index: number; price: number };
 type Viewport = { span: number; offset: number };
+type VisibleRangePreset = 30 | 60 | 120 | 'all' | 'custom';
 type HoverState = { bar: PriceBar; x: number };
 type IndicatorId = 'ema' | 'ma5' | 'ma10' | 'ma20' | 'ma30' | 'ma60' | 'bollinger' | 'macd' | 'rsi' | 'kdj' | 'atr' | 'volume_ma' | 'vwap' | 'sar';
 type SubPane = { id: IndicatorId; label: string; top: number; height: number };
@@ -314,6 +321,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const [hover, setHover] = useState<HoverState | null>(null);
   const [selectedIndicators, setSelectedIndicators] = useState<IndicatorId[]>([]);
   const [indicatorPanelOpen, setIndicatorPanelOpen] = useState(false);
+  const [visibleRangePreset, setVisibleRangePreset] = useState<VisibleRangePreset>('custom');
   const [renderScale, setRenderScale] = useState(1);
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
@@ -329,6 +337,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     setDraft(null);
     setHover(null);
     setTool('pan');
+    setVisibleRangePreset('custom');
   }, [dataKey]);
 
   useEffect(() => {
@@ -424,6 +433,12 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       y: (event.clientY - rect.top) / rect.height * layout.height,
     };
   };
+  const selectVisibleRange = (preset: Exclude<VisibleRangePreset, 'custom'>) => {
+    const nextSpan = preset === 'all' ? count : Math.min(count, Math.max(minimumSpan, preset));
+    setViewport({ span: nextSpan, offset: 0 });
+    setVisibleRangePreset(preset);
+    setHover(null);
+  };
   const pointToDrawPoint = (point: { x: number; y: number }): DrawPoint => ({
     index: clamp(Math.floor((point.x - CHART.left) / candleStep) + start, start, start + visible.length - 1),
     price: clamp(priceMax - (point.y - layout.priceTop) / layout.priceHeight * priceRange, priceMin, priceMax),
@@ -445,6 +460,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   };
 
   const zoomAt = useCallback((factor: number, anchorX: number) => {
+    setVisibleRangePreset('custom');
     setViewport((current) => {
       const currentSpan = clamp(Math.round(current.span), minimumSpan, count);
       const nextSpan = clamp(Math.round(currentSpan * factor), minimumSpan, count);
@@ -480,6 +496,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     const point = pointFromEvent(event);
     updateHover(point);
     if (tool === 'pan') {
+      setVisibleRangePreset('custom');
       event.currentTarget.setPointerCapture(event.pointerId);
       dragRef.current = { kind: 'pan', pointerId: event.pointerId, startX: point.x, startOffset: offset, span };
       return;
@@ -609,6 +626,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <span className="interactive-candle-chart__divider" />
         <button type="button" onClick={() => zoomAt(0.82, CHART.left + plotWidth / 2)} title="放大"><ZoomIn size={14} /></button>
         <button type="button" onClick={() => zoomAt(1.22, CHART.left + plotWidth / 2)} title="缩小"><ZoomOut size={14} /></button>
+        <span className="interactive-candle-chart__divider" />
+        <div className="interactive-candle-chart__ranges" role="group" aria-label="K 线显示区间">{VISIBLE_RANGE_PRESETS.map((item) => <button key={item.label} type="button" className={visibleRangePreset === item.value ? 'is-active' : ''} onClick={() => selectVisibleRange(item.value)}>{item.label}</button>)}</div>
         {showIndicators && <><span className="interactive-candle-chart__divider" /><button type="button" className={indicatorPanelOpen ? 'is-active' : ''} onClick={() => setIndicatorPanelOpen((open) => !open)} aria-expanded={indicatorPanelOpen} title="指标"><SlidersHorizontal size={14} /> 指标{selectedIndicators.length ? ` ${selectedIndicators.length}` : ''}</button></>}
       </div>
       <div className="interactive-candle-chart__actions">
@@ -644,6 +663,10 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       >
         <defs><clipPath id={priceClipId}><rect x={CHART.left} y={layout.priceTop} width={plotWidth} height={layout.priceHeight} /></clipPath><clipPath id={volumeClipId}><rect x={CHART.left} y={layout.volumeTop} width={plotWidth} height={layout.volumeHeight} /></clipPath></defs>
         <rect x="0" y="0" width={CHART.width} height={layout.height} className="interactive-candle-chart__background" />
+        <line x1={plotRight} x2={plotRight} y1={layout.priceTop} y2={dataPaneBottom} className="interactive-candle-chart__axis-line" />
+        <line x1={CHART.left} x2={plotRight} y1={layout.axisY - 10} y2={layout.axisY - 10} className="interactive-candle-chart__axis-line" />
+        <text x={plotRight + 10} y={layout.priceTop - 2} className="interactive-candle-chart__axis-title">价格</text>
+        <text x={CHART.left} y={layout.axisY + 22} className="interactive-candle-chart__axis-title">时间</text>
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={layout.priceTop + layout.priceHeight * fraction} y2={layout.priceTop + layout.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={layout.priceTop + layout.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         {mainChartReadouts.map((readout, index) => <text key={readout.key} x={CHART.left + 6} y={layout.priceTop + 16 + index * 14} className={`interactive-candle-chart__indicator-readout interactive-candle-chart__indicator-readout--${readout.key}`}>{readout.text}</text>)}
         <line x1={CHART.left} x2={plotRight} y1={layout.volumeTop - 15} y2={layout.volumeTop - 15} className="interactive-candle-chart__separator" />
