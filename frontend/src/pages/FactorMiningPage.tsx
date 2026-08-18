@@ -51,6 +51,7 @@ type PreparationState = {
 };
 
 type InputFailure = {
+  kind: 'INSUFFICIENT_BARS' | 'REQUEST_FAILED';
   message: string;
   requiredBars?: number;
   availableBars?: number;
@@ -59,8 +60,9 @@ type InputFailure = {
 function parseInputFailure(error: unknown): InputFailure {
   const message = error instanceof Error ? error.message : '因子任务创建失败。';
   const insufficient = /insufficient closed bars for snapshot:\s*required\s*(\d+),\s*got\s*(\d+)/i.exec(message);
-  if (!insufficient) return { message };
+  if (!insufficient) return { kind: 'REQUEST_FAILED', message };
   return {
+    kind: 'INSUFFICIENT_BARS',
     message: '当前数据源的已收盘 K 线数量不足，训练尚未启动。',
     requiredBars: Number(insufficient[1]),
     availableBars: Number(insufficient[2]),
@@ -113,6 +115,7 @@ export default function FactorMiningPage() {
   const isTraining = run?.state === 'RUNNING' || run?.state === 'CANCELLING';
   const currentBars = Math.min(10_000, Math.max(isAlphaMaster ? 3_000 : 40, Number.parseInt(barLimit, 10) || (isAlphaMaster ? 3_000 : 300)));
   const currentTrainSteps = Math.min(500, Math.max(24, Number.parseInt(trainSteps, 10) || 24));
+  const isInputBlocked = inputFailure?.kind === 'INSUFFICIENT_BARS';
   const timeframes = useMemo(() => provider ? [...new Set([...provider.native_timeframes, ...provider.derived_timeframes])] : [], [provider]);
   // A live run must not render a previous run's factors as its own result.
   const factorRows = run ? run.candidates : inputFailure ? [] : factors;
@@ -125,7 +128,8 @@ export default function FactorMiningPage() {
     ? clampPercent(run.training.progress_pct ?? (totalSteps > 0 ? currentStep / totalSteps * 100 : run.state === 'COMPLETED' ? 100 : 0))
     : run?.state === 'COMPLETED' ? 100 : 0;
   const trainingPhase = run?.training?.phase ?? (run?.training?.state === 'RUNNING' ? 'TRAINING' : run?.training?.state);
-  const progressPhase = inputFailure ? '输入数据不足，训练已阻止'
+  const progressPhase = isInputBlocked ? '输入数据不足，训练已阻止'
+    : inputFailure ? '创建任务请求失败'
     : preparation
     ? preparation.phase === 'WAITING_FOR_BARS' ? '等待数据中台缓存' : '冻结研究快照'
     : isDeterministicRun && run?.state === 'COMPLETED' ? '受约束基线搜索完成'
@@ -139,7 +143,7 @@ export default function FactorMiningPage() {
     ?? preparation?.message
     ?? run?.training?.message
     ?? (isDeterministicRun ? run?.events.at(-1)?.message ?? '基线搜索已完成。' : '模型尚未启动。');
-  const visibleRunState = inputFailure ? 'INPUT_BLOCKED' : preparation ? 'PREPARING' : run?.state ?? 'IDLE';
+  const visibleRunState = isInputBlocked ? 'INPUT_BLOCKED' : inputFailure ? 'REQUEST_FAILED' : preparation ? 'PREPARING' : run?.state ?? 'IDLE';
   const controlsLocked = busy || isTraining;
   const canStart = Boolean(instrument && selectedEngine?.status === 'READY' && !busy && !isTraining);
 
@@ -237,6 +241,7 @@ export default function FactorMiningPage() {
     setBusy(true);
     setRun(null);
     setInputFailure(null);
+    setBarLimit(String(currentBars));
     setTrainSteps(String(currentTrainSteps));
     setPreparation({ attempt: 0, phase: 'FREEZING_SNAPSHOT', message: '正在冻结已收盘 K 线，并校验研究输入。' });
     setNotice(isAlphaMaster ? '正在冻结数据中台快照并启动 AlphaMaster 强化学习工作进程…' : '正在读取已收盘规范 K 线并冻结本次研究快照…');
@@ -310,7 +315,7 @@ export default function FactorMiningPage() {
         <label><span>数据源</span><select disabled={controlsLocked} value={providerId} onChange={(event) => selectProvider(event.target.value)}>{providers.map((item) => <option key={item.provider_id} value={item.provider_id}>{providerLabel(item)}</option>)}</select></label>
         <div className="factor-console__instrument"><span>标的</span><MarketInstrumentAutocomplete disabled={controlsLocked} provider={provider} value={instrumentQuery} onChange={(value) => { setInstrumentQuery(value); setInstrument(null); }} onSelect={selectInstrument} placeholder="输入代码、名称或规范标的 ID" ariaLabel="搜索因子标的" /></div>
         <label><span>K 线周期</span><select disabled={controlsLocked} value={timeframe} onChange={(event) => setTimeframe(event.target.value as CanonicalTimeframe)}>{timeframes.map((value) => <option key={value}>{value}</option>)}</select></label>
-        <label><span>闭合 K 线数</span><input disabled={controlsLocked} inputMode="numeric" value={barLimit} onChange={(event) => setBarLimit(event.target.value)} /></label>
+        <label><span>闭合 K 线数{isAlphaMaster ? '（至少 3000）' : ''}</span><input disabled={controlsLocked} type="number" min={isAlphaMaster ? 3000 : 40} max={10000} inputMode="numeric" value={barLimit} onChange={(event) => setBarLimit(event.target.value)} onBlur={() => setBarLimit(String(currentBars))} /></label>
         {isAlphaMaster && <label><span>训练步数</span><input disabled={controlsLocked} inputMode="numeric" min={24} value={trainSteps} onChange={(event) => setTrainSteps(event.target.value)} onBlur={() => setTrainSteps(String(currentTrainSteps))} /></label>}
         <div className="factor-console__actions">
           <button className="primary-button" type="button" disabled={!canStart} onClick={() => void start()}>{busy ? <RefreshCw className="is-spinning" size={15} /> : <Play size={15} />} {isAlphaMaster ? '开始训练' : '启动搜索'}</button>
@@ -324,11 +329,11 @@ export default function FactorMiningPage() {
 
     <section className="factor-console__workbench factor-console__workbench--training">
       <article className="factor-console__panel factor-console__panel--curve">
-        <header><div><span className="eyebrow">{inputFailure ? 'INPUT READINESS CHECK' : isDeterministicRun ? 'DETERMINISTIC FACTOR SEARCH' : 'ALPHAGPT TRAINING CURVE'}</span><h3>{inputFailure ? '训练输入未满足数据要求' : preparation ? '正在准备可审计训练输入' : run?.training?.best_formula ?? activeFactor?.formula ?? '等待训练任务'}</h3></div><span className={`factor-console__run-state factor-console__run-state--${visibleRunState.toLowerCase()}`}>{visibleRunState}</span></header>
-        {inputFailure ? <div className="factor-console__training-meta"><span>状态 <strong>未创建 Run</strong></span><span>要求 <strong>{inputFailure.requiredBars ?? '—'} 根闭合 K 线</strong></span><span>当前可用 <strong>{inputFailure.availableBars ?? '—'} 根</strong></span><span>缺口 <strong>{inputFailure.requiredBars !== undefined && inputFailure.availableBars !== undefined ? `${Math.max(0, inputFailure.requiredBars - inputFailure.availableBars)} 根` : '—'}</strong></span></div> : isDeterministicRun ? <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>候选 <strong>{run?.candidates.length ?? 0}</strong></span><span>最优 Sharpe <strong>{(activeFactor?.metrics.sharpe ?? 0).toFixed(2)}</strong></span><span>最优收益 <strong>{formatPercent(activeFactor?.metrics.total_return)}</strong></span></div> : <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>进度 <strong>{preparation ? '准备中' : run?.training ? `${currentStep} / ${totalSteps}` : '—'}</strong></span><span>最优 OOS <strong>{formatScore(run?.training?.best_score)}</strong></span><span>当前验证 <strong>{formatScore(history.val_score?.at(-1))}</strong></span></div>}
-        {inputFailure ? <div className="factor-console__phase-track factor-console__phase-track--failure" aria-label="训练输入校验结果"><span className="is-complete"><i>1</i>已验证标的与数据源</span><span className="is-current"><i>!</i>闭合 K 线数量不足</span></div> : isDeterministicRun ? <div className="factor-console__phase-track factor-console__phase-track--search" aria-label="确定性因子搜索阶段">{deterministicSearchPhases.map((phase, index) => <span key={phase} className={run?.state === 'COMPLETED' ? 'is-complete' : index === 0 ? 'is-current' : ''}><i>{index + 1}</i>{phase}</span>)}</div> : <div className="factor-console__phase-track" aria-label="AlphaMaster 真实训练阶段">{trainingPhaseOrder.map((phase, index) => <span key={phase} className={`${run?.state === 'COMPLETED' || (!preparation && index < currentPhaseIndex) ? 'is-complete' : ''}${(preparation ? index === 0 : run?.state !== 'COMPLETED' && index === currentPhaseIndex) ? ' is-current' : ''}`}><i>{index + 1}</i>{trainingPhaseLabels[phase]}</span>)}</div>}
-        <div className={`factor-console__progress${inputFailure ? ' factor-console__progress--blocked' : preparation ? ' factor-console__progress--indeterminate' : ''}`} role="progressbar" aria-label="因子训练进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={inputFailure || preparation ? undefined : trainingProgress} aria-valuetext={inputFailure ? '训练未启动' : preparation ? progressPhase : `${trainingProgress.toFixed(1)}%`}><span style={inputFailure || preparation ? undefined : { width: `${trainingProgress}%` }} /><strong>{inputFailure ? '训练未启动：请先补足已收盘 K 线' : preparation ? `准备阶段 · 自动重试 ${preparation.attempt}` : `${trainingProgress.toFixed(1)}%`}</strong></div>
-        <div className="factor-console__chart factor-console__chart--training">{inputFailure ? <div className="factor-console__input-blocked"><CircleAlert size={20} /><strong>没有足够的真实历史数据</strong><span>{inputFailure.requiredBars !== undefined && inputFailure.availableBars !== undefined ? `请求 ${inputFailure.requiredBars} 根，当前数据源仅返回 ${inputFailure.availableBars} 根闭合 K 线。请改用历史更长的标的或接入可提供归档历史的 Provider。` : inputFailure.message}</span></div> : isDeterministicRun ? <MiniCurve values={activeFactor?.equity_curve ?? []} tone="green" /> : <TrainingCurve best={history.best_score ?? []} validation={history.val_score ?? []} />}</div>
+        <header><div><span className="eyebrow">{isInputBlocked ? 'INPUT READINESS CHECK' : inputFailure ? 'MVP API REQUEST FAILURE' : isDeterministicRun ? 'DETERMINISTIC FACTOR SEARCH' : 'ALPHAGPT TRAINING CURVE'}</span><h3>{isInputBlocked ? '训练输入未满足数据要求' : inputFailure ? '创建因子任务失败' : preparation ? '正在准备可审计训练输入' : run?.training?.best_formula ?? activeFactor?.formula ?? '等待训练任务'}</h3></div><span className={`factor-console__run-state factor-console__run-state--${visibleRunState.toLowerCase()}`}>{visibleRunState}</span></header>
+        {inputFailure ? <div className="factor-console__training-meta"><span>状态 <strong>未创建 Run</strong></span>{isInputBlocked ? <><span>要求 <strong>{inputFailure.requiredBars ?? '—'} 根闭合 K 线</strong></span><span>当前可用 <strong>{inputFailure.availableBars ?? '—'} 根</strong></span><span>缺口 <strong>{inputFailure.requiredBars !== undefined && inputFailure.availableBars !== undefined ? `${Math.max(0, inputFailure.requiredBars - inputFailure.availableBars)} 根` : '—'}</strong></span></> : <><span>请求 <strong>已到达 API</strong></span><span>结果 <strong>请查看错误详情</strong></span><span>数据状态 <strong>未判定</strong></span></>}</div> : isDeterministicRun ? <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>候选 <strong>{run?.candidates.length ?? 0}</strong></span><span>最优 Sharpe <strong>{(activeFactor?.metrics.sharpe ?? 0).toFixed(2)}</strong></span><span>最优收益 <strong>{formatPercent(activeFactor?.metrics.total_return)}</strong></span></div> : <div className="factor-console__training-meta"><span>阶段 <strong>{progressPhase}</strong></span><span>进度 <strong>{preparation ? '准备中' : run?.training ? `${currentStep} / ${totalSteps}` : '—'}</strong></span><span>最优 OOS <strong>{formatScore(run?.training?.best_score)}</strong></span><span>当前验证 <strong>{formatScore(history.val_score?.at(-1))}</strong></span></div>}
+        {inputFailure ? <div className="factor-console__phase-track factor-console__phase-track--failure" aria-label="任务创建结果"><span className="is-complete"><i>1</i>已提交标的与数据源</span><span className="is-current"><i>!</i>{isInputBlocked ? '闭合 K 线数量不足' : '后端请求失败'}</span></div> : isDeterministicRun ? <div className="factor-console__phase-track factor-console__phase-track--search" aria-label="确定性因子搜索阶段">{deterministicSearchPhases.map((phase, index) => <span key={phase} className={run?.state === 'COMPLETED' ? 'is-complete' : index === 0 ? 'is-current' : ''}><i>{index + 1}</i>{phase}</span>)}</div> : <div className="factor-console__phase-track" aria-label="AlphaMaster 真实训练阶段">{trainingPhaseOrder.map((phase, index) => <span key={phase} className={`${run?.state === 'COMPLETED' || (!preparation && index < currentPhaseIndex) ? 'is-complete' : ''}${(preparation ? index === 0 : run?.state !== 'COMPLETED' && index === currentPhaseIndex) ? ' is-current' : ''}`}><i>{index + 1}</i>{trainingPhaseLabels[phase]}</span>)}</div>}
+        <div className={`factor-console__progress${inputFailure ? ' factor-console__progress--blocked' : preparation ? ' factor-console__progress--indeterminate' : ''}`} role="progressbar" aria-label="因子训练进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={inputFailure || preparation ? undefined : trainingProgress} aria-valuetext={inputFailure ? '训练未启动' : preparation ? progressPhase : `${trainingProgress.toFixed(1)}%`}><span style={inputFailure || preparation ? undefined : { width: `${trainingProgress}%` }} /><strong>{inputFailure ? (isInputBlocked ? '训练未启动：请先补足已收盘 K 线' : '训练未启动：请根据错误详情修复后端请求') : preparation ? `准备阶段 · 自动重试 ${preparation.attempt}` : `${trainingProgress.toFixed(1)}%`}</strong></div>
+        <div className="factor-console__chart factor-console__chart--training">{inputFailure ? <div className="factor-console__input-blocked"><CircleAlert size={20} /><strong>{isInputBlocked ? '没有足够的真实历史数据' : 'MVP API 请求失败'}</strong><span>{isInputBlocked && inputFailure.requiredBars !== undefined && inputFailure.availableBars !== undefined ? `请求 ${inputFailure.requiredBars} 根，当前数据源仅返回 ${inputFailure.availableBars} 根闭合 K 线。请改用历史更长的标的或接入可提供归档历史的 Provider。` : inputFailure.message}</span></div> : isDeterministicRun ? <MiniCurve values={activeFactor?.equity_curve ?? []} tone="green" /> : <TrainingCurve best={history.best_score ?? []} validation={history.val_score ?? []} />}</div>
         <footer>{isDeterministicRun ? <><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--best" />最优候选权益曲线</span><span>由当前已收盘快照计算，不含 UI 模拟数据。</span><span>{progressMessage}</span></> : <><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--best" />最优样本外分数</span><span className="factor-console__legend"><i className="factor-console__legend-dot factor-console__legend-dot--validation" />当前验证分数</span><span>{progressMessage}</span></>}</footer>
       </article>
       <article className="factor-console__panel factor-console__panel--log"><header><div><span className="eyebrow">{inputFailure ? 'INPUT VALIDATION AUDIT' : isDeterministicRun ? 'SEARCH AUDIT STREAM' : 'TRAINING EVENT STREAM'}</span><h3>{inputFailure ? '输入校验日志' : isDeterministicRun ? '搜索审计日志' : '训练日志'}</h3></div><Activity size={16} /></header><pre>{trainingLog.join('\n') || (inputFailure ? `[INPUT_BLOCKED] ${inputFailure.message}${inputFailure.requiredBars !== undefined && inputFailure.availableBars !== undefined ? `\n[BAR_COUNT] required=${inputFailure.requiredBars}; available=${inputFailure.availableBars}` : ''}` : isDeterministicRun ? '搜索结果尚未返回；此处将显示快照解析与候选验证事件。' : '尚未启动任务。选择标的后，此处显示快照冻结、特征构建、强化学习与验证输出。')}</pre></article>

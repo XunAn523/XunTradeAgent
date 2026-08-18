@@ -305,28 +305,25 @@ class PostgresResearchService:
             await self._complete_alpha_run(current, result)
 
     async def _complete_alpha_run(self, run: dict[str, Any], worker_result: dict[str, Any]) -> None:
-        candidates: list[dict[str, Any]] = []
-        factor_artifacts: dict[str, StoredArtifact] = {}
+        raw_candidates: list[dict[str, Any]] = []
         for raw in worker_result.get("candidates", []):
             formula = str(raw.get("formula") or "")
             if not formula:
                 continue
-            logical_id = f"fac_{hashlib.sha256((run['snapshot_hash'] + formula).encode()).hexdigest()[:12]}"
-            factor_id = str(uuid.uuid5(uuid.NAMESPACE_URL, logical_id))
-            candidate = {
+            raw_candidates.append({
                 **raw,
-                "factor_id": factor_id,
-                "revision": 1,
                 "engine_id": "alpha_master_rl_v1",
                 "state": "VALIDATED",
                 "snapshot_id": run["snapshot_id"],
                 "snapshot_hash": run["snapshot_hash"],
-            }
-            candidates.append(candidate)
-            factor_artifacts[factor_id] = await self._store_json_artifact("factor", factor_id, "result", candidate)
+            })
+        candidates = await self._prepare_factor_candidates(raw_candidates)
         if not candidates:
             await self._mark_alpha_run_failed(run, "AlphaMaster 未返回可持久化候选公式。")
             return
+        factor_artifacts: dict[str, StoredArtifact] = {}
+        for candidate in candidates:
+            factor_artifacts[candidate["factor_id"]] = await self._store_factor_result_artifact(candidate)
         completed = {
             **run,
             "state": "COMPLETED",
@@ -518,6 +515,11 @@ class PostgresResearchService:
               from factor.factor_definitions definition
               join factor.factor_revisions revision on revision.factor_id = definition.factor_id
              where definition.tenant_id = $1::uuid
+               and revision.revision = (
+                    select max(latest.revision)
+                      from factor.factor_revisions latest
+                     where latest.factor_id = definition.factor_id
+               )
              order by definition.created_at desc
             """,
             LOCAL_TENANT_ID,
@@ -525,7 +527,7 @@ class PostgresResearchService:
         values: list[dict[str, Any]] = []
         for row in rows:
             try:
-                factor = await self._read_json_artifact("factor", str(row["factor_id"]), "result")
+                factor = await self._read_factor_revision_artifact(str(row["factor_id"]), int(row["revision"]))
             except Exception:  # noqa: BLE001
                 # Historical artifacts may reside in an optional object store
                 # that is temporarily offline.  Do not make a failed history
@@ -539,15 +541,22 @@ class PostgresResearchService:
 
     async def publish_factor(self, factor_id: str) -> dict[str, Any] | None:
         pool = await self._get_pool()
+        factor_revision: int | None = None
         async with pool.acquire() as connection:
             async with connection.transaction():
+                factor_revision = await connection.fetchval(
+                    "select max(revision) from factor.factor_revisions where factor_id = $1::uuid",
+                    factor_id,
+                )
+                if factor_revision is None:
+                    return None
                 result = await connection.execute(
                     """
                     update factor.factor_revisions
                        set state = 'PUBLISHED', published_at = now()
-                     where factor_id = $1::uuid and revision = 1 and state in ('VALIDATED', 'PUBLISHED')
+                     where factor_id = $1::uuid and revision = $2 and state in ('VALIDATED', 'PUBLISHED')
                     """,
-                    factor_id,
+                    factor_id, factor_revision,
                 )
                 if result == "UPDATE 0":
                     return None
@@ -555,31 +564,32 @@ class PostgresResearchService:
                     """
                     insert into factor.factor_publications (
                         publication_id, factor_id, factor_revision, channel, state, approved_by, approved_at
-                    ) values ($1::uuid, $2::uuid, 1, 'RESEARCH', 'PUBLISHED', $3::uuid, now())
+                    ) values ($1::uuid, $2::uuid, $3, 'RESEARCH', 'PUBLISHED', $4::uuid, now())
                     on conflict (factor_id, factor_revision, channel) do update
                         set state = 'PUBLISHED', approved_at = now()
                     """,
                     new_uuid7(),
                     factor_id,
+                    factor_revision,
                     _LOCAL_PRINCIPAL_ID,
                 )
                 event = EventEnvelope.create(
                     "factor.revision.published.v1",
-                    {"factor_id": factor_id, "revision": 1},
-                    dedup_key=f"{factor_id}:1:research",
+                    {"factor_id": factor_id, "revision": factor_revision},
+                    dedup_key=f"{factor_id}:{factor_revision}:research",
                     tenant_id=LOCAL_TENANT_ID,
                 )
                 await self._outbox.append(
                     event, aggregate_type="factor", aggregate_id=factor_id, connection=connection
                 )
-        factor = await self._read_json_artifact("factor", factor_id, "result")
+        factor = await self._read_factor_revision_artifact(factor_id, int(factor_revision))
         if factor is not None:
             factor["state"] = "PUBLISHED"
         return factor
 
     async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
         factor = await self._read_json_artifact("factor", factor_id, "result")
-        if factor is None or not await self._factor_is_published(factor_id):
+        if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
             raise ValueError("策略只能引用已发布的因子版本")
         strategy_id = new_uuid7()
         strategy = {
@@ -658,7 +668,7 @@ class PostgresResearchService:
     ) -> dict[str, Any]:
         clean_name = name.strip()
         factor = await self._read_json_artifact("factor", factor_id, "result")
-        if factor is None or not await self._factor_is_published(factor_id):
+        if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
             raise ValueError("strategy requires a published factor revision")
         clean_name = clean_name or f"{factor['formula']} strategy"
         context = await self._strategy_market_context(factor_id, int(factor.get("revision", 1)))
@@ -828,7 +838,7 @@ class PostgresResearchService:
         factor = await self._read_json_artifact("factor", factor_id, "result")
         if strategy is None:
             raise ValueError("strategy was not found")
-        if factor is None or not await self._factor_is_published(factor_id):
+        if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
             raise ValueError("strategy revision requires a published factor")
         context = await self._strategy_market_context(factor_id, int(factor.get("revision", 1)))
         risk = normalize_risk_rules(risk_rules)
@@ -1110,15 +1120,10 @@ class PostgresResearchService:
     async def _persist_factor_run(self, value: dict[str, Any], *, idempotency_key: str) -> dict[str, Any]:
         snapshot_id = value["snapshot_id"]
         run_output = dict(value)
-        candidates: list[dict[str, Any]] = []
+        candidates = await self._prepare_factor_candidates(value["candidates"])
         factor_artifacts: dict[str, StoredArtifact] = {}
-        for candidate in value["candidates"]:
-            persisted_id = str(uuid.uuid5(uuid.NAMESPACE_URL, candidate["factor_id"]))
-            persisted = {**candidate, "factor_id": persisted_id}
-            candidates.append(persisted)
-            factor_artifacts[persisted_id] = await self._store_json_artifact(
-                "factor", persisted_id, "result", persisted
-            )
+        for candidate in candidates:
+            factor_artifacts[candidate["factor_id"]] = await self._store_factor_result_artifact(candidate)
         run_output["candidates"] = candidates
         await self._store_json_artifact("factor_run", value["run_id"], "result", run_output)
         pool = await self._get_pool()
@@ -1169,27 +1174,37 @@ class PostgresResearchService:
         profile_id: str,
     ) -> None:
         formula_tokens = candidate.get("formula_tokens") or [candidate["formula"]]
+        formula_hash = self._formula_hash(formula_tokens)
         await connection.execute(
             """
             insert into factor.factor_definitions (
                 factor_id, tenant_id, canonical_name, formula_hash, formula_tokens, formula_text, family, created_from_run_id
             ) values ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6, $7, $8::uuid)
-            on conflict (factor_id) do nothing
+            on conflict (tenant_id, formula_hash) do nothing
             """,
             candidate["factor_id"], LOCAL_TENANT_ID, candidate["formula"],
-            hashlib.sha256(json.dumps(formula_tokens, sort_keys=True).encode()).hexdigest(),
+            formula_hash,
             json.dumps(formula_tokens), candidate["formula"], candidate["family"], run_id,
         )
+        canonical_factor_id = await connection.fetchval(
+            """
+            select factor_id from factor.factor_definitions
+             where tenant_id = $1::uuid and formula_hash = $2
+            """,
+            LOCAL_TENANT_ID, formula_hash,
+        )
+        if str(canonical_factor_id) != candidate["factor_id"]:
+            raise ValueError("factor identity changed while persisting a factor run; retry the run")
+        revision = int(candidate["revision"])
         metrics = {**candidate["metrics"], "result_artifact_id": artifact.artifact_id}
         await connection.execute(
             """
             insert into factor.factor_revisions (
                 factor_id, revision, dataset_snapshot_id, search_profile_id, search_profile_revision,
                 state, formula_tokens, metrics, validation_state
-            ) values ($1::uuid, 1, $2::uuid, $3::uuid, 1, 'VALIDATED', $4::jsonb, $5::jsonb, 'PASSED')
-            on conflict (factor_id, revision) do nothing
+            ) values ($1::uuid, $2, $3::uuid, $4::uuid, 1, 'VALIDATED', $5::jsonb, $6::jsonb, 'PASSED')
             """,
-            candidate["factor_id"], snapshot_id, profile_id,
+            candidate["factor_id"], revision, snapshot_id, profile_id,
             json.dumps(formula_tokens), json.dumps(metrics),
         )
         await connection.execute(
@@ -1197,10 +1212,10 @@ class PostgresResearchService:
             insert into factor.factor_validation_reports (
                 validation_id, factor_id, factor_revision, dataset_snapshot_id, validator_engine,
                 metrics, passed, report_artifact_id, report_hash
-            ) values ($1::uuid, $2::uuid, 1, $3::uuid, $4, $5::jsonb, true, $6::uuid, $7)
+            ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::jsonb, true, $7::uuid, $8)
             on conflict do nothing
             """,
-            new_uuid7(), candidate["factor_id"], snapshot_id,
+            new_uuid7(), candidate["factor_id"], revision, snapshot_id,
             f"{candidate.get('engine_id', 'deterministic_baseline_v1')}_validation_v1",
             json.dumps(candidate["metrics"]), artifact.artifact_id, artifact.sha256,
         )
@@ -1210,11 +1225,63 @@ class PostgresResearchService:
                     """
                     insert into factor.factor_coefficients (
                         factor_id, factor_revision, coefficient_name, effective_from, coefficient_value, source_run_id
-                    ) values ($1::uuid, 1, $2, now(), $3, $4::uuid)
+                    ) values ($1::uuid, $2, $3, now(), $4, $5::uuid)
                     on conflict do nothing
                     """,
-                    candidate["factor_id"], name, raw, run_id,
+                    candidate["factor_id"], revision, name, raw, run_id,
                 )
+
+    async def _prepare_factor_candidates(self, raw_candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Resolve each formula to one durable definition and its next revision.
+
+        The formula identity is stable across snapshots.  A new training run is
+        therefore a new *revision*, not a duplicate factor definition.  This
+        prevents the ``tenant_id + formula_hash`` uniqueness rule from turning
+        a valid repeatable search into a 500 response.
+        """
+        pool = await self._get_pool()
+        prepared: list[dict[str, Any]] = []
+        seen_hashes: set[str] = set()
+        async with pool.acquire() as connection:
+            for raw in raw_candidates:
+                formula_tokens = raw.get("formula_tokens") or [raw["formula"]]
+                formula_hash = self._formula_hash(formula_tokens)
+                if formula_hash in seen_hashes:
+                    continue
+                seen_hashes.add(formula_hash)
+                row = await connection.fetchrow(
+                    """
+                    select definition.factor_id, coalesce(max(revision.revision), 0) as latest_revision
+                      from factor.factor_definitions definition
+                 left join factor.factor_revisions revision on revision.factor_id = definition.factor_id
+                     where definition.tenant_id = $1::uuid and definition.formula_hash = $2
+                  group by definition.factor_id
+                    """,
+                    LOCAL_TENANT_ID, formula_hash,
+                )
+                factor_id = str(row["factor_id"]) if row is not None else str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"factor:{formula_hash}")
+                )
+                revision = int(row["latest_revision"] or 0) + 1 if row is not None else 1
+                prepared.append({
+                    **raw,
+                    "factor_id": factor_id,
+                    "revision": revision,
+                    "formula_tokens": formula_tokens,
+                })
+        return prepared
+
+    @staticmethod
+    def _formula_hash(formula_tokens: list[Any]) -> str:
+        return hashlib.sha256(json.dumps(formula_tokens, sort_keys=True).encode()).hexdigest()
+
+    async def _store_factor_result_artifact(self, candidate: dict[str, Any]) -> StoredArtifact:
+        """Store an immutable revision artifact and keep the factor link at latest."""
+        artifact = await self._store_json_artifact("factor", candidate["factor_id"], "result", candidate)
+        await self._link_artifact(
+            "factor_revision", f"{candidate['factor_id']}:{candidate['revision']}", "result", artifact.artifact_id
+        )
+        return artifact
 
     async def _strategy_market_context(self, factor_id: str, factor_revision: int) -> dict[str, Any]:
         pool = await self._get_pool()
@@ -1387,6 +1454,10 @@ class PostgresResearchService:
             artifact,
             metadata={"aggregate_type": aggregate_type, "aggregate_id": aggregate_id, "role": role},
         )
+        await self._link_artifact(aggregate_type, aggregate_id, role, artifact.artifact_id)
+        return artifact
+
+    async def _link_artifact(self, aggregate_type: str, aggregate_id: str, role: str, artifact_id: str) -> None:
         pool = await self._get_pool()
         await pool.execute(
             """
@@ -1395,9 +1466,8 @@ class PostgresResearchService:
             on conflict (tenant_id, aggregate_type, aggregate_id, role) do update
                 set artifact_id = excluded.artifact_id, created_at = now()
             """,
-            LOCAL_TENANT_ID, aggregate_type, aggregate_id, role, artifact.artifact_id,
+            LOCAL_TENANT_ID, aggregate_type, aggregate_id, role, artifact_id,
         )
-        return artifact
 
     async def _read_json_artifact(
         self, aggregate_type: str, aggregate_id: str | None, role: str
@@ -1418,6 +1488,10 @@ class PostgresResearchService:
         if artifact is None:
             return None
         return json.loads((await self._artifact_store.open_verified(artifact)).decode("utf-8"))
+
+    async def _read_factor_revision_artifact(self, factor_id: str, revision: int) -> dict[str, Any] | None:
+        value = await self._read_json_artifact("factor_revision", f"{factor_id}:{revision}", "result")
+        return value if value is not None else await self._read_json_artifact("factor", factor_id, "result")
 
     async def _read_parquet_rows(self, artifact_id: str) -> tuple[dict[str, Any], ...]:
         """Read only an artifact registered in PG and verified by its SHA-256."""
@@ -1466,10 +1540,15 @@ class PostgresResearchService:
         )
         return await self.get_run(str(run_id)) if run_id is not None else None
 
-    async def _factor_is_published(self, factor_id: str) -> bool:
+    async def _factor_is_published(self, factor_id: str, revision: int | None = None) -> bool:
         pool = await self._get_pool()
         state = await pool.fetchval(
-            "select state from factor.factor_revisions where factor_id = $1::uuid and revision = 1", factor_id
+            """
+            select state from factor.factor_revisions
+             where factor_id = $1::uuid
+               and revision = coalesce($2, (select max(latest.revision) from factor.factor_revisions latest where latest.factor_id = $1::uuid))
+            """,
+            factor_id, revision,
         )
         return state == "PUBLISHED"
 
