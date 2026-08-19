@@ -67,7 +67,7 @@ def test_order_book_read_enqueues_collection_without_fetching_in_the_http_reques
 def test_market_bars_accepts_the_full_bounded_history_window(client: TestClient) -> None:
     scheduled: list[int] = []
 
-    async def enqueue(query) -> None:  # type: ignore[no-untyped-def]
+    async def enqueue(query, *, priority) -> None:  # type: ignore[no-untyped-def]
         scheduled.append(query.limit)
 
     client.app.state.market_services.collector.request_bars = enqueue

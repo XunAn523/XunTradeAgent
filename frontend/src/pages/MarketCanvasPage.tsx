@@ -131,7 +131,9 @@ export default function MarketCanvasPage() {
   const requestedSymbol = searchParams.get('symbol')?.trim() ?? '';
   const autoOpenRequestRef = useRef<string | null>(null);
   const selectedInstrumentKeyRef = useRef<string | null>(null);
+  const selectedBarsKeyRef = useRef<string | null>(null);
   const pendingBarsRetryRef = useRef<number | null>(null);
+  const pendingBarsAttemptRef = useRef(0);
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [sourceId, setSourceId] = useState('');
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('A 股');
@@ -189,8 +191,10 @@ export default function MarketCanvasPage() {
     timeframe: CanonicalTimeframe,
     options: { live?: boolean } = {},
   ) => {
-    const targetKey = `${providerId}:${instrument.instrument_id}`;
-    const isCurrentTarget = () => selectedInstrumentKeyRef.current === targetKey;
+    const instrumentKey = `${providerId}:${instrument.instrument_id}`;
+    const targetKey = `${instrumentKey}:${timeframe}`;
+    const isCurrentTarget = () => selectedInstrumentKeyRef.current === instrumentKey && selectedBarsKeyRef.current === targetKey;
+    let waitingForCache = false;
     if (options.live) {
       setLoadingLiveBars(true);
     } else {
@@ -203,12 +207,17 @@ export default function MarketCanvasPage() {
       });
       if (isMarketCollectionPending(result)) {
         if (!isCurrentTarget()) return;
-        if (!options.live) setSearchMessage(result.message);
+        waitingForCache = true;
+        const attempt = pendingBarsAttemptRef.current + 1;
+        pendingBarsAttemptRef.current = attempt;
+        if (!options.live) {
+          setSearchMessage(`${result.message} 正在自动重试（第 ${attempt} 次）；无需再次点击搜索。`);
+        }
         if (pendingBarsRetryRef.current !== null) window.clearTimeout(pendingBarsRetryRef.current);
         pendingBarsRetryRef.current = window.setTimeout(() => {
           pendingBarsRetryRef.current = null;
           if (isCurrentTarget()) void loadBars(providerId, instrument, timeframe, options);
-        }, Math.max(result.retry_after_ms, 250));
+        }, Math.min(4_000, Math.max(result.retry_after_ms, 500) * Math.min(4, 1 + Math.floor(attempt / 3))));
         return;
       }
       if (!isCurrentTarget()) return;
@@ -216,16 +225,17 @@ export default function MarketCanvasPage() {
         window.clearTimeout(pendingBarsRetryRef.current);
         pendingBarsRetryRef.current = null;
       }
+      pendingBarsAttemptRef.current = 0;
       setBarsResult(result);
       if (!options.live) {
-        setSearchMessage(result.bars.length ? '已读取规范 K 线。交易时段内会自动刷新形成中的 K 线。' : '当前查询没有可展示的 K 线。');
+        setSearchMessage(result.bars.length ? `已显示 ${result.bars.length} 根规范 K 线；交易时段内会自动刷新形成中的 K 线。` : '当前查询没有可展示的 K 线。');
       }
     } catch (error) {
       if (!isCurrentTarget()) return;
       if (!options.live) setSearchMessage(apiErrorMessage(error));
     } finally {
       if (options.live) setLoadingLiveBars(false);
-      else setLoadingBars(false);
+      else if (!waitingForCache) setLoadingBars(false);
     }
   }, []);
 
@@ -319,9 +329,12 @@ export default function MarketCanvasPage() {
       window.clearTimeout(pendingBarsRetryRef.current);
       pendingBarsRetryRef.current = null;
     }
-    selectedInstrumentKeyRef.current = `${source.provider_id}:${instrument.instrument_id}`;
+    const instrumentKey = `${source.provider_id}:${instrument.instrument_id}`;
     const providerTimeframes = new Set([...instrument.native_timeframes, ...instrument.derived_timeframes]);
     const nextTimeframe = providerTimeframes.has(interval) ? interval : instrument.native_timeframes.includes('1d') ? '1d' : instrument.native_timeframes[0];
+    selectedInstrumentKeyRef.current = instrumentKey;
+    selectedBarsKeyRef.current = `${instrumentKey}:${nextTimeframe}`;
+    pendingBarsAttemptRef.current = 0;
     setSelected(instrument);
     setInterval(nextTimeframe);
     await Promise.all([
@@ -527,12 +540,15 @@ export default function MarketCanvasPage() {
 
   const clearSelection = (message: string) => {
     selectedInstrumentKeyRef.current = null;
+    selectedBarsKeyRef.current = null;
+    pendingBarsAttemptRef.current = 0;
     if (pendingBarsRetryRef.current !== null) {
       window.clearTimeout(pendingBarsRetryRef.current);
       pendingBarsRetryRef.current = null;
     }
     setSelected(null);
     setBarsResult(null);
+    setLoadingBars(false);
     setOrderBook(null);
     setTradeTape(null);
     setLoadingOrderBook(false);
@@ -629,6 +645,8 @@ export default function MarketCanvasPage() {
       pendingBarsRetryRef.current = null;
     }
     selectedInstrumentKeyRef.current = `${provider.provider_id}:${instrument.instrument_id}`;
+    selectedBarsKeyRef.current = `${provider.provider_id}:${instrument.instrument_id}:${nextTimeframe}`;
+    pendingBarsAttemptRef.current = 0;
     setSelected(instrument);
     setInterval(nextTimeframe);
     await Promise.all([
@@ -639,6 +657,8 @@ export default function MarketCanvasPage() {
 
   const selectTimeframe = (timeframe: CanonicalTimeframe) => {
     if (!source || !selected || timeframe === interval) return;
+    selectedBarsKeyRef.current = `${source.provider_id}:${selected.instrument_id}:${timeframe}`;
+    pendingBarsAttemptRef.current = 0;
     setInterval(timeframe);
     void loadBars(source.provider_id, selected, timeframe);
   };

@@ -56,6 +56,9 @@ type DetailChartState = {
   error: string | null;
 };
 
+const WATCHLIST_DETAIL_BAR_LIMIT = 360;
+const INITIAL_CHART_RETRY_LIMIT = 24;
+
 const categories: { id: WatchlistCategory; label: string }[] = [
   { id: 'ALL', label: '全部' },
   { id: 'CN_A_SHARE', label: 'A 股' },
@@ -300,12 +303,27 @@ export default function WatchlistPage() {
       }
       update(setter, { result: null, loading: true, error: null });
       try {
-        const result = await getMarketBars(selectedProviderId, selectedInstrumentId, timeframe);
-        if (isMarketCollectionPending(result)) {
-          update(setter, { result: null, loading: true, error: result.message });
-          return;
+        for (let attempt = 0; attempt < INITIAL_CHART_RETRY_LIMIT; attempt += 1) {
+          const result = await getMarketBars(selectedProviderId, selectedInstrumentId, timeframe, {
+            limit: WATCHLIST_DETAIL_BAR_LIMIT,
+          });
+          if (!isMarketCollectionPending(result)) {
+            update(setter, { result, loading: false, error: null });
+            return;
+          }
+          update(setter, {
+            result: null,
+            loading: true,
+            error: `${result.message} 正在自动重试（${attempt + 1}/${INITIAL_CHART_RETRY_LIMIT}）。`,
+          });
+          await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(500, result.retry_after_ms)));
+          if (!active) return;
         }
-        update(setter, { result, loading: false, error: null });
+        update(setter, {
+          result: null,
+          loading: false,
+          error: 'K 线采集超时；保留当前自选标的，可稍后自动重新选择或切换数据源。',
+        });
       } catch (reason) {
         update(setter, {
           result: null,
@@ -341,7 +359,10 @@ export default function WatchlistPage() {
     let timer: number | undefined;
     const refreshMinute = async () => {
       try {
-        const result = await getMarketBars(selectedProviderId, selectedInstrumentId, '1m', { cachePolicy: 'REFRESH' });
+        const result = await getMarketBars(selectedProviderId, selectedInstrumentId, '1m', {
+          cachePolicy: 'REFRESH',
+          limit: WATCHLIST_DETAIL_BAR_LIMIT,
+        });
         if (!disposed && !isMarketCollectionPending(result)) {
           setMinuteChart({ result, loading: false, error: null });
         }

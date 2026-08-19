@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
 from apps.api.src.dependencies import get_market_services
 from apps.market_gateway.bootstrap import MarketGatewayServices
+from platforms.data_hub.application.market_data_collector import CollectionPriority
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.market_query import MAX_BAR_QUERY_LIMIT, Adjustment, BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
@@ -58,6 +61,7 @@ async def bars(
     limit: int = Query(default=MAX_BAR_QUERY_LIMIT, ge=1, le=MAX_BAR_QUERY_LIMIT),
     include_forming: bool = False,
     cache_policy: CachePolicy = CachePolicy.CACHE_FIRST,
+    collection_priority: Literal["INTERACTIVE", "BACKGROUND"] = "INTERACTIVE",
     services: MarketGatewayServices = Depends(get_market_services),
 ) -> dict[str, object] | JSONResponse:
     """Read only cache; enqueue a single crawler job when data needs refreshing."""
@@ -71,12 +75,13 @@ async def bars(
         include_forming=include_forming,
         cache_policy=CachePolicy.CACHE_ONLY,
     )
+    priority = CollectionPriority[collection_priority]
     if cache_policy is not CachePolicy.CACHE_ONLY:
-        await services.collector.request_bars(query)
+        await services.collector.request_bars(query, priority=priority)
     try:
         return (await services.query_bars.execute(query)).to_dict()
     except CacheMissError:
-        await services.collector.request_bars(query)
+        await services.collector.request_bars(query, priority=priority)
         return JSONResponse(
             status_code=202,
             content={

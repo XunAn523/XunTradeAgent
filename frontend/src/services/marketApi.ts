@@ -91,7 +91,16 @@ export function isMarketCollectionPending(
 
 export type MarketBarsRequestOptions = {
   cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
+  /** Render a bounded current window first; complete history can be requested explicitly. */
+  limit?: number;
+  collectionPriority?: 'INTERACTIVE' | 'BACKGROUND';
 };
+
+// A market chart only draws its active viewport.  Requesting 50,000 public-web
+// rows before drawing the first candle makes search and watchlist navigation
+// appear broken, especially for paginated providers.  Callers that genuinely
+// need the full bounded history can still pass `limit: 50_000`.
+export const MARKET_RENDER_BAR_LIMIT = 1_200;
 
 export type OrderBookLevel = {
   level: number;
@@ -308,11 +317,10 @@ export function getMarketBars(
     instrument_id: instrumentId,
     timeframe,
     adjustment: 'NONE',
-    // The market canvas must retain the whole history the current public
-    // source exposes.  The backend/provider contract keeps this bounded.
-    limit: 50_000,
+    limit: options.limit ?? MARKET_RENDER_BAR_LIMIT,
     include_forming: 'true',
     cache_policy: options.cachePolicy ?? 'CACHE_FIRST',
+    collection_priority: options.collectionPriority ?? 'INTERACTIVE',
   });
 }
 

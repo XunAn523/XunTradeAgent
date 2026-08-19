@@ -6,6 +6,7 @@ import asyncio
 import logging
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import IntEnum
 
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
 from platforms.data_hub.application.query_bars import MarketQueryService
@@ -17,10 +18,19 @@ from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 logger = logging.getLogger(__name__)
 
 
+class CollectionPriority(IntEnum):
+    """One bounded crawler, with foreground rendering kept responsive."""
+
+    INTERACTIVE = 0
+    DETAIL = 1
+    BACKGROUND = 2
+
+
 @dataclass(frozen=True, slots=True)
 class _CollectionJob:
     key: str
     kind: str
+    priority: CollectionPriority = CollectionPriority.BACKGROUND
     bars_query: BarQuery | None = None
     provider_id: str | None = None
     instrument_id: str | None = None
@@ -46,7 +56,11 @@ class MarketDataCollector:
         self._query_order_book = query_order_book
         self._query_trade_tape = query_trade_tape
         self._watchlist = watchlist
-        self._queue: asyncio.Queue[_CollectionJob] = asyncio.Queue()
+        # Public-web collection stays single-worker to protect request budgets.
+        # A priority queue makes a just-selected chart render before deferred
+        # watchlist refreshes or depth/tape collection already waiting in line.
+        self._queue: asyncio.PriorityQueue[tuple[int, int, _CollectionJob]] = asyncio.PriorityQueue()
+        self._queue_sequence = 0
         self._pending: set[str] = set()
         self._pending_guard = asyncio.Lock()
         self._worker: asyncio.Task[None] | None = None
@@ -63,7 +77,12 @@ class MarketDataCollector:
             await self._worker
         self._worker = None
 
-    async def request_bars(self, query: BarQuery) -> None:
+    async def request_bars(
+        self,
+        query: BarQuery,
+        *,
+        priority: CollectionPriority = CollectionPriority.INTERACTIVE,
+    ) -> None:
         refresh_query = BarQuery(
             provider_id=query.provider_id,
             instrument_id=query.instrument_id,
@@ -80,6 +99,7 @@ class MarketDataCollector:
                     f"{query.adjustment.value}:{query.limit}:{query.include_forming}"
                 ),
                 kind="bars",
+                priority=priority,
                 bars_query=refresh_query,
             )
         )
@@ -89,6 +109,7 @@ class MarketDataCollector:
             _CollectionJob(
                 key=f"order-book:{provider_id}:{instrument_id}",
                 kind="order-book",
+                priority=CollectionPriority.DETAIL,
                 provider_id=provider_id,
                 instrument_id=instrument_id,
             )
@@ -101,6 +122,7 @@ class MarketDataCollector:
             _CollectionJob(
                 key=f"trade-tape:{provider_id}:{instrument_id}:{limit}",
                 kind="trade-tape",
+                priority=CollectionPriority.DETAIL,
                 provider_id=provider_id,
                 instrument_id=instrument_id,
                 trade_tape_limit=limit,
@@ -108,18 +130,25 @@ class MarketDataCollector:
         )
 
     async def request_watchlist_quotes(self) -> None:
-        await self._enqueue(_CollectionJob(key="watchlist-quotes", kind="watchlist-quotes"))
+        await self._enqueue(
+            _CollectionJob(
+                key="watchlist-quotes",
+                kind="watchlist-quotes",
+                priority=CollectionPriority.BACKGROUND,
+            )
+        )
 
     async def _enqueue(self, job: _CollectionJob) -> None:
         async with self._pending_guard:
             if job.key in self._pending:
                 return
             self._pending.add(job.key)
-            await self._queue.put(job)
+            self._queue_sequence += 1
+            await self._queue.put((int(job.priority), self._queue_sequence, job))
 
     async def _run(self) -> None:
         while True:
-            job = await self._queue.get()
+            _, _, job = await self._queue.get()
             try:
                 if job.kind == "bars" and job.bars_query is not None:
                     await self._query_bars.execute(job.bars_query, allow_refresh=True)
