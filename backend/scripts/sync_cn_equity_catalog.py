@@ -18,10 +18,8 @@ from platforms.data_hub.adapters.providers.eastmoney_public.listed_equities impo
     EastMoneyListedEquitiesClient,
     ListedEquity,
 )
+from platforms.shared.runtime.database import resolve_database_url
 
-DEFAULT_DATABASE_URL = (
-    "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
-)
 PROVIDER_ID = "eastmoney_public"
 MAPPING_NAMESPACE = uuid.UUID("19791ad4-3c9b-41b6-9a58-2963c4aebb53")
 
@@ -30,7 +28,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--database-url",
-        default=os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL),
+        default=resolve_database_url(),
     )
     parser.add_argument(
         "--minimum-instruments",

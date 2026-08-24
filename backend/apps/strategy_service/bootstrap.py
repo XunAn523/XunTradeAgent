@@ -9,6 +9,7 @@ from platforms.strategy_hub.application.authoring_service import (
     MemoryUserStrategyAuthoringService,
     PostgresUserStrategyAuthoringService,
 )
+from platforms.shared.runtime.database import resolve_database_url
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,10 +23,7 @@ class StrategyAuthoringServices:
 def build_strategy_authoring_services() -> StrategyAuthoringServices:
     backend = os.getenv("STRATEGY_STATE_BACKEND", os.getenv("MVP_RESEARCH_BACKEND", "memory")).casefold()
     if backend == "postgres":
-        database_url = os.getenv(
-            "DATABASE_URL",
-            "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-        )
+        database_url = resolve_database_url()
         authoring = PostgresUserStrategyAuthoringService(database_url)
     elif backend == "memory":
         authoring = MemoryUserStrategyAuthoringService()

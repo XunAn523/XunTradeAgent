@@ -13,6 +13,7 @@ from platforms.trading_hub.application.connection_service import (
     TradingConnectionService,
 )
 from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
+from platforms.shared.runtime.database import resolve_database_url
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,10 +33,7 @@ class TradingServices:
 def build_trading_services() -> TradingServices:
     backend = os.getenv("TRADING_STATE_BACKEND", "memory").casefold()
     if backend == "postgres":
-        database_url = os.getenv(
-            "DATABASE_URL",
-            "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-        )
+        database_url = resolve_database_url()
         broker = PostgresPaperBroker(database_url)
     elif backend == "memory":
         broker = PaperBroker()

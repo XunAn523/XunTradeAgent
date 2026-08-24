@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from platforms.shared.adapters.postgres.outbox_repository import PostgresOutboxRepository
+from platforms.shared.runtime.database import resolve_database_url
 
 try:
     from prometheus_client import Counter, Gauge
@@ -29,10 +30,7 @@ class PublisherSettings:
     @classmethod
     def from_environment(cls) -> "PublisherSettings":
         return cls(
-            database_url=os.getenv(
-                "DATABASE_URL",
-                "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-            ),
+            database_url=resolve_database_url(),
             bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094"),
             batch_size=int(os.getenv("OUTBOX_BATCH_SIZE", "100")),
             poll_seconds=float(os.getenv("OUTBOX_POLL_SECONDS", "1")),

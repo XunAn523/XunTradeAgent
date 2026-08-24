@@ -4,11 +4,13 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from platforms.shared.runtime.database import resolve_database_url
+
 
 @dataclass(frozen=True, slots=True)
 class MvpResearchSettings:
     backend: str = "memory"
-    database_url: str = "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
+    database_url: str = ""
     artifact_store: str = "filesystem"
     artifact_local_dir: Path = Path("var/artifacts")
     s3_endpoint_url: str | None = None
@@ -19,12 +21,10 @@ class MvpResearchSettings:
     @classmethod
     def from_environment(cls) -> "MvpResearchSettings":
         root = Path(__file__).resolve().parents[2]
+        backend = os.getenv("MVP_RESEARCH_BACKEND", "memory").casefold()
         return cls(
-            backend=os.getenv("MVP_RESEARCH_BACKEND", "memory").casefold(),
-            database_url=os.getenv(
-                "DATABASE_URL",
-                "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-            ),
+            backend=backend,
+            database_url=resolve_database_url(required=backend == "postgres"),
             artifact_store=os.getenv("ARTIFACT_STORE", "filesystem").casefold(),
             artifact_local_dir=Path(os.getenv("ARTIFACT_LOCAL_DIR", str(root / "var" / "artifacts"))),
             s3_endpoint_url=os.getenv("S3_ENDPOINT_URL") or None,

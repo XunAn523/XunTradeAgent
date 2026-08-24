@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import os
+
+from platforms.shared.runtime.database import resolve_database_url
 
 
 REQUIRED_TABLES = (
@@ -23,10 +24,7 @@ REQUIRED_TABLES = (
 async def main() -> None:
     import asyncpg
 
-    url = os.getenv(
-        "DATABASE_URL",
-        "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-    )
+    url = resolve_database_url()
     connection = await asyncpg.connect(url)
     try:
         migrations = await connection.fetchval("select count(*) from public.schema_migrations")

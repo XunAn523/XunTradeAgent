@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from platforms.shared.runtime.database import resolve_database_url
+
 
 _LOCAL_ENV_KEYS = frozenset({
     "CATALOG_BACKEND",
@@ -86,7 +88,7 @@ class MarketGatewaySettings:
     redis_url: str = "redis://localhost:6379/0"
     catalog_backend: str = "seeded"
     watchlist_backend: str = "memory"
-    database_url: str = "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
+    database_url: str = ""
     provider_rate_per_second: float = 2.0
     provider_burst: float = 4.0
     provider_max_inflight: int = 4
@@ -102,17 +104,20 @@ class MarketGatewaySettings:
     def from_environment(cls) -> "MarketGatewaySettings":
         _load_local_environment()
         catalog_backend = os.getenv("CATALOG_BACKEND", "seeded").casefold()
+        watchlist_backend = os.getenv(
+            "WATCHLIST_BACKEND",
+            "postgres" if catalog_backend == "postgres" else "memory",
+        ).casefold()
+        market_ingestion_backend = os.getenv("MARKET_INGESTION_BACKEND", "disabled").casefold()
         return cls(
             cache_backend=os.getenv("MARKET_CACHE_BACKEND", "memory").casefold(),
             redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
             catalog_backend=catalog_backend,
-            watchlist_backend=os.getenv(
-                "WATCHLIST_BACKEND",
-                "postgres" if catalog_backend == "postgres" else "memory",
-            ).casefold(),
-            database_url=os.getenv(
-                "DATABASE_URL",
-                "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
+            watchlist_backend=watchlist_backend,
+            database_url=resolve_database_url(
+                required=catalog_backend == "postgres"
+                or watchlist_backend == "postgres"
+                or market_ingestion_backend == "postgres"
             ),
             provider_rate_per_second=float(os.getenv("PROVIDER_RATE_PER_SECOND", "2")),
             provider_burst=float(os.getenv("PROVIDER_BURST", "4")),
@@ -123,5 +128,5 @@ class MarketGatewaySettings:
             clickhouse_url=os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
             clickhouse_user=os.getenv("CLICKHOUSE_USER", "xuntradeagent"),
             clickhouse_password=os.getenv("CLICKHOUSE_PASSWORD", "xuntradeagent_dev_only"),
-            market_ingestion_backend=os.getenv("MARKET_INGESTION_BACKEND", "disabled").casefold(),
+            market_ingestion_backend=market_ingestion_backend,
         )

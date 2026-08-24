@@ -9,6 +9,7 @@ def test_trading_terminal_exposes_a_safe_paper_broker(monkeypatch) -> None:
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
+    monkeypatch.setenv("TRADING_STATE_BACKEND", "memory")
     with TestClient(create_app()) as client:
         brokers = client.get("/v1/trading/brokers")
         orders = client.get("/v1/trading/orders")
@@ -26,6 +27,7 @@ def test_trading_order_contract_requires_a_nullable_stop_loss_key(monkeypatch) -
     monkeypatch.setenv("CATALOG_BACKEND", "seeded")
     monkeypatch.setenv("WATCHLIST_BACKEND", "memory")
     monkeypatch.setenv("AGENT_RUN_BACKEND", "memory")
+    monkeypatch.setenv("TRADING_STATE_BACKEND", "memory")
     with TestClient(create_app()) as client:
         response = client.post("/v1/trading/orders", json={})
 

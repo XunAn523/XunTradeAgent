@@ -6,10 +6,31 @@ import asyncio
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
+
+from platforms.shared.runtime.database import resolve_database_url, resolve_environment_value
 
 
 LEGACY_MIGRATIONS = frozenset(f"{number:04d}" for number in range(1, 10))
+_ROLE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def _migration_database_url() -> str:
+    """Prefer the DDL-only connection without breaking existing local setups."""
+
+    return resolve_environment_value("MIGRATION_DATABASE_URL") or resolve_database_url()
+
+
+def _migration_owner_role() -> str | None:
+    """Return the optional no-login owner role used for DDL ownership."""
+
+    role = resolve_environment_value("MIGRATION_DATABASE_OWNER_ROLE")
+    if not role:
+        return None
+    if not _ROLE_IDENTIFIER.fullmatch(role):
+        raise RuntimeError("MIGRATION_DATABASE_OWNER_ROLE must be a PostgreSQL role identifier")
+    return role
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -34,13 +55,13 @@ async def main() -> None:
     except ImportError as exc:  # pragma: no cover - operational script
         raise RuntimeError("Install backend dependencies before running migrations") from exc
 
-    database_url = os.getenv(
-        "DATABASE_URL",
-        "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-    )
+    database_url = _migration_database_url()
+    migration_owner_role = _migration_owner_role()
     migrations_dir = Path(__file__).resolve().parents[1] / "migrations"
     connection = await asyncpg.connect(database_url, command_timeout=10)
     try:
+        if migration_owner_role:
+            await connection.execute(f'SET ROLE "{migration_owner_role}"')
         await connection.execute(
             """
             create table if not exists schema_migrations (

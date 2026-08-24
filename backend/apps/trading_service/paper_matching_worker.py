@@ -9,15 +9,13 @@ from datetime import datetime
 
 from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
 from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
+from platforms.shared.runtime.database import resolve_database_url
 
 
 async def main() -> None:
     from aiokafka import AIOKafkaConsumer
 
-    database_url = os.getenv(
-        "DATABASE_URL",
-        "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent",
-    )
+    database_url = resolve_database_url()
     reader = ClickHouseMarketFactStore(
         os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
         os.getenv("CLICKHOUSE_USER", "xuntradeagent"),

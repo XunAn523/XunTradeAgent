@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
+
+from platforms.shared.runtime.database import resolve_database_url
 
 
 async def replay(*, database_url: str, limit: int, event_id: str | None) -> int:
@@ -50,9 +51,7 @@ def main() -> None:
     parser.add_argument("--event-id", help="replay one exact event UUID")
     parser.add_argument("--limit", type=int, default=100, help="maximum unreplayed dead letters")
     args = parser.parse_args()
-    database_url = os.getenv(
-        "DATABASE_URL", "postgresql://xuntradeagent:xuntradeagent_dev_only@localhost:5432/xuntradeagent"
-    )
+    database_url = resolve_database_url()
     print(f"replayed {asyncio.run(replay(database_url=database_url, limit=args.limit, event_id=args.event_id))} event(s)")
 
 
