@@ -25,6 +25,7 @@ class ExecutionConfig(BaseModel):
     initial_cash: BoundedDecimal = Field(default=Decimal("1000000"), gt=0, le=Decimal("1e18"))
     price_limit_rate: BoundedDecimal | None = Field(default=Decimal("0.10"), gt=0, le=1)
     annual_trading_sessions: int = Field(default=252, ge=1, le=366, strict=True)
+    session_minutes: int = Field(default=240, ge=1, le=1440, strict=True)
     fill_policy: Literal["next-session-open-v1"] = "next-session-open-v1"
     protection_policy: Literal["stop-first-no-same-bar-entry-exit-v1"] = "stop-first-no-same-bar-entry-exit-v1"
     fee_policy: Literal["cumulative-order-minimum-v1"] = "cumulative-order-minimum-v1"
@@ -34,6 +35,7 @@ class ExecutionConfig(BaseModel):
     def supported_market(self):
         if self.market == "CN_MAIN_BOARD_DAILY" and (
                 self.price_tick != Decimal("0.01") or self.quantity_step != 100
-                or self.contract_multiplier != 1 or self.settlement_sessions != 1 or self.price_limit_rate != Decimal("0.10")):
+                or self.contract_multiplier != 1 or self.settlement_sessions != 1 or self.price_limit_rate != Decimal("0.10")
+                or self.session_minutes != 240):
             raise ValueError("CN normal main-board model requires tick 0.01, buy lot 100, multiplier 1, T+1 and 10% price bands")
         return self

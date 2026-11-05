@@ -154,24 +154,48 @@ def interpret(expression: dict, context: ReadOnlyContext, index: int) -> float |
 
 def evaluate_definition(definition: dict, bars: tuple[dict, ...], *, quantity: float, cash: float, budget: int = 500_000,
                         factor_values:dict | None=None) -> dict:
+    evaluator = PreparedStrategy(definition, bars, budget=budget, factor_values=factor_values)
+    return evaluator.evaluate(len(bars)-1, quantity=quantity, cash=cash)
+
+
+class PreparedStrategy:
+    """Compile once; causal indicators are cached across sequential replay decisions."""
+
+    def __init__(self, definition, bars, *, budget=500_000, factor_values=None):
+        self.definition = definition
+        self.context = ReadOnlyContext(bars, 0, budget, factor_values=factor_values or {})
+        self.ir = prepare_definition(definition, bars)
+
+    def evaluate(self, index, *, quantity, cash):
+        if type(index) is not int or not 0 <= index < len(self.context.bars):
+            raise ValueError("strategy decision index is outside its market history")
+        quantity, cash = finite(quantity), finite(cash)
+        self.context.quantity = quantity
+        return evaluate_prepared(self.definition, self.ir, self.context, index, quantity, cash)
+
+
+def prepare_definition(definition, bars):
     if not bars or len(bars) > 50_000:
         raise ValueError("evaluation requires 1 to 50000 closed bars")
-    quantity, cash = finite(quantity), finite(cash)
     compiled = {name: compile_expression(definition["rules"][name], expected="bool")
                 for name in ("entry_long", "exit_long", "entry_short", "exit_short")}
     protection = {name: None if definition["order_template"].get(name) is None else compile_expression(definition["order_template"][name], expected="number")
                   for name in ("stop_loss_price", "take_profit_price", "limit_price")}
     if definition["order_template"].get("order_type") == "LIMIT" and protection["limit_price"] is None:
         raise ValueError("LIMIT evaluation requires an explicit limit_price expression")
-    ir = {"version": IR_VERSION, "rules": compiled, "protection": protection}
-    context = ReadOnlyContext(bars, finite(quantity), budget,factor_values=factor_values or {})
-    index = len(bars) - 1
+    return {"version": IR_VERSION, "rules": compiled, "protection": protection}
+
+
+def evaluate_prepared(definition, ir, context, index, quantity, cash):
+    compiled, protection = ir["rules"], ir["protection"]
     base = {"evaluator_version": EVALUATOR_VERSION, "semantics_version": SEMANTICS_VERSION,
             "expression_ir_hash": hashlib.sha256(json.dumps(ir, sort_keys=True).encode()).hexdigest(),
             "stop_loss_price": None, "take_profit_price": None, "limit_price": None, "target_exposure": None,
             "order_quantity": None, "channel": "RESEARCH"}
     try:
-        context.spend(sum(len(values)*8 for values in context.factor_values.values()))
+        if not getattr(context, "_factor_charged", False):
+            context.spend(sum(len(values)*8 for values in context.factor_values.values()))
+            context._factor_charged = True
         rules = {name: bool(interpret(node, context, index)) for name, node in compiled.items()}
         close = context.value("close", [], index)
         if close <= 0:

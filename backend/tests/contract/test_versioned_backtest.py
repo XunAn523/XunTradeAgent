@@ -94,3 +94,57 @@ def test_daily_order_sizes_respect_declared_volume_participation():
     assert Decimal(result["final_position"]) == 5
     assert result["trades"][0]["quantity_policy"] == "REDUCED_BY_CONSTRAINT"
     assert result["trades"][0]["requested_quantity"] == "50"
+
+
+def test_decisions_observe_actual_fills_and_cash_then_execute_on_next_bar():
+    from platforms.strategy_hub.domain.evaluator import PreparedStrategy
+    from tests.contract.test_user_strategy_evaluator import definition
+    rows = bars([10,10,12,12])
+    engine = PreparedStrategy(definition(entry_long="ctx.position() == 0", exit_long="ctx.position() > 0"), rows)
+    def decision(index, account):
+        return engine.evaluate(index, quantity=account.quantity, cash=account.cash)
+    result = replay(rows, None, config=config(), initial_cash=1000, decision=decision)
+    assert result["decisions"][1]["action"] == "EXIT_LONG"
+    assert result["decisions"][1]["position_quantity"] == "50"
+    assert Decimal(result["decisions"][1]["cash"]) == 495
+    assert [trade["side"] for trade in result["trades"][:2]] == ["BUY", "SELL"]
+    assert result["trades"][1]["index"] == 2
+    assert Decimal(result["observations"][3]["cash"]) == 1090
+
+
+def test_unavailable_decision_does_not_place_order_or_erase_existing_protection():
+    def decision(index, account):
+        if index == 0:
+            return {"state":"SUCCEEDED", "target_exposure":.5,"stop_loss_price":9}
+        return {"state":"UNAVAILABLE", "reason":"WARMUP_REQUIRED"}
+    result = replay(bars([10,10,10]), None, config=config(), initial_cash=1000, decision=decision)
+    assert [trade["reason"] for trade in result["trades"]] == ["TARGET_EXPOSURE","STOP_LOSS"]
+    assert result["trades"][1]["index"] == 2
+
+
+@pytest.mark.parametrize("timeframe,expected", [("1m",60480),("1h",1008),("1d",252),("1month",12)])
+def test_replay_report_samples_its_actual_timeframe(timeframe,expected):
+    rows = tuple({**bar,"timeframe":timeframe} for bar in bars([10,10,10]))
+    result = replay(rows,[0,0,0],config=config())
+    assert result["sampling"]["timeframe"] == timeframe
+    assert result["metrics"]["annual_periods"] == expected
+
+
+def test_mixed_scopes_or_invalid_callback_fail_before_replay():
+    rows = bars([10,10])
+    with pytest.raises(ValueError,match="single instrument"):
+        replay((rows[0],{**rows[1],"timeframe":"1h"}),[0,0],config=config())
+    with pytest.raises(ValueError,match="supported signal state"):
+        replay(rows,None,config=config(),decision=lambda *_:{"state":"FAILED"})
+
+
+def test_prepared_strategy_caches_indicators_without_changing_prefix_results():
+    from platforms.strategy_hub.domain.evaluator import PreparedStrategy,evaluate_definition
+    from tests.contract.test_user_strategy_evaluator import definition
+    rows=bars([10,11,12,13,14,15])
+    source=definition(entry_long="ctx.close > ctx.ema(2)")
+    evaluator=PreparedStrategy(source,rows)
+    for index in range(len(rows)):
+        cached=evaluator.evaluate(index,quantity=0,cash=1000)
+        prefix=evaluate_definition(source,rows[:index+1],quantity=0,cash=1000)
+        assert {k:v for k,v in cached.items() if k!='operations'} == {k:v for k,v in prefix.items() if k!='operations'}

@@ -13,14 +13,22 @@ from platforms.trading_hub.domain.execution import (
 from platforms.trading_hub.domain.performance import performance_metrics, periods_per_year
 
 
-BACKTEST_VERSION = "cash-equity-backtest-v1"
+BACKTEST_VERSION = "cash-equity-backtest-v2"
 
 
-def replay(bars: tuple[dict, ...], targets: list[float | None], *, config: ExecutionConfig,
+def replay(bars: tuple[dict, ...], targets: list[float | None] | None, *, config: ExecutionConfig,
            initial_cash=None, initial_position=0, expected_opens: list[str] | None = None,
-           stop_loss=None, take_profit=None, order_type="MARKET", limit_price=None) -> dict:
-    if len(bars) < 2 or len(targets) != len(bars) or len(bars) > 50000:
+           stop_loss=None, take_profit=None, order_type="MARKET", limit_price=None, decision=None) -> dict:
+    if (len(bars) < 2 or len(bars) > 50000 or (targets is None) == (decision is None)
+            or (targets is not None and len(targets) != len(bars))):
         raise ValueError("backtest requires 2 to 50000 bars and matching target exposures")
+    targets = list(targets) if targets is not None else [None]*len(bars)
+    scope = {(bar.get("instrument_id"), bar.get("timeframe")) for bar in bars}
+    if len(scope) != 1:
+        raise ValueError("backtest requires a single instrument and timeframe")
+    timeframe = bars[0].get("timeframe")
+    annual = periods_per_year(timeframe, annual_sessions=config.annual_trading_sessions,
+                             session_minutes=config.session_minutes)
     opens = [datetime.fromisoformat(str(bar["open_time"])) for bar in bars]
     closes = [datetime.fromisoformat(str(bar["close_time"])) for bar in bars]
     if (any(value.tzinfo is None for value in opens + closes)
@@ -67,7 +75,7 @@ def replay(bars: tuple[dict, ...], targets: list[float | None], *, config: Execu
     equity = [float(initial_equity)]
     observations = [{"at": opens[0].isoformat(), "phase": "INITIAL", "equity": str(initial_equity),
                      "cash": str(cash), "quantity": str(quantity)}]
-    trades, rejected = [], []
+    trades, rejected, decisions = [], [], []
     total_notional, total_fees = Decimal(0), Decimal(0)
     last_entry = -1
     for index, bar in enumerate(bars):
@@ -119,12 +127,29 @@ def replay(bars: tuple[dict, ...], targets: list[float | None], *, config: Execu
         equity.append(float(marked))
         observations.append({"at": closes[index].isoformat(), "phase": "CLOSE", "equity": str(marked),
                              "cash": str(account.cash), "quantity": str(account.quantity), "available": str(account.available)})
-    annual = periods_per_year("1d", annual_sessions=config.annual_trading_sessions, session_minutes=240)
+        if decision is not None:
+            signal = decision(index, account)
+            if not isinstance(signal, dict) or signal.get("state") not in {"SUCCEEDED", "UNAVAILABLE"}:
+                raise ValueError("strategy decision did not produce a supported signal state")
+            if signal["state"] == "SUCCEEDED":
+                target = number(signal.get("target_exposure"))
+                if not 0 <= target <= 1:
+                    raise ValueError("cash-equity replay supports target exposures in [0,1]")
+                targets[index] = float(target)
+                stop_loss, take_profit = signal.get("stop_loss_price"), signal.get("take_profit_price")
+                order_type, limit_price = signal.get("order_type", "MARKET"), signal.get("limit_price")
+                if order_type not in {"MARKET", "LIMIT"} or (order_type == "LIMIT" and limit_price is None):
+                    raise ValueError("strategy decision requires a supported order type and limit")
+                if any(price is not None and number(price) <= 0 for price in (stop_loss,take_profit,limit_price)):
+                    raise ValueError("strategy decision prices must be positive")
+            decisions.append({**signal, "index": index, "decision_at": closes[index].isoformat(),
+                              "position_quantity": str(account.quantity), "cash": str(account.cash)})
     metrics = performance_metrics(equity, annual_periods=annual, turnover=float(total_notional / initial_equity))
     return {"engine_version": BACKTEST_VERSION, "execution_config": config.model_dump(mode="json"),
         "metrics": {**metrics, "initial_equity": float(initial_equity), "final_equity": equity[-1],
                     "net_profit": equity[-1]-float(initial_equity), "trade_count": len(trades), "total_fees": str(total_fees)},
         "equity_curve": equity, "observations": observations, "trades": trades, "rejected": rejected,
+        "decisions": decisions,
         "final_cash": str(account.cash), "final_position": str(account.quantity), "final_available": str(account.available),
         "initial_position_policy": "initial quantity is settled at first session open",
-        "sampling": {"timeframe": "1d", "annual_periods": annual, "initial_equity_anchor": True}}
+        "sampling": {"timeframe": timeframe, "annual_periods": annual, "initial_equity_anchor": True}}
