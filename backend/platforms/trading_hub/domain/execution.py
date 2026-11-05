@@ -125,7 +125,7 @@ def apply_fill(account: Account, *, side: str, quantity, price, config: Executio
         return updated, updated_progress, receipt
 
 
-def affordable_buy(cash: Decimal, wanted: Decimal, price: Decimal, config: ExecutionConfig) -> Decimal:
+def affordable_buy(cash: Decimal, wanted: Decimal, price: Decimal, config: ExecutionConfig,*,progress:FeeProgress=FeeProgress()) -> Decimal:
     lots = int(rounded(wanted, config.quantity_step, ROUND_FLOOR) / config.quantity_step)
     low, high, answer = 0, lots, 0
     while low <= high:
@@ -134,7 +134,7 @@ def affordable_buy(cash: Decimal, wanted: Decimal, price: Decimal, config: Execu
             affordable = True
         else:
             notional = _notional(Decimal(middle) * config.quantity_step, price, config)
-            fee, _ = incremental_fees("BUY", notional, config)
+            fee, _ = incremental_fees("BUY", notional, config,progress)
             affordable = notional + fee <= cash
         if affordable:
             answer, low = middle, middle + 1

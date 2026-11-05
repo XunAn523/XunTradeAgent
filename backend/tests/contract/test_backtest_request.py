@@ -11,6 +11,7 @@ from platforms.trading_hub.domain.backtest_contracts import BacktestRequest
     {"initial_position":-1},{"source_text":"print('not an execution input')"},
     {"execution":{"market":"CONFIGURED_TEST"}},
     {"execution":{"session_minutes":390}},
+    {"execution":{"order_policy":"paper-gtc-residual-v1"}},
 ])
 def test_public_backtest_rejects_ambiguous_or_unsupported_inputs(change):
     with pytest.raises(ValueError):

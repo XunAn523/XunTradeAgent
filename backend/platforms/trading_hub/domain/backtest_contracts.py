@@ -24,6 +24,8 @@ class BacktestRequest(BaseModel):
     def supported(self):
         if self.execution is not None and self.execution.market != "CN_MAIN_BOARD_DAILY":
             raise ValueError("the public backtest contract requires the supported CN daily model")
+        if self.execution is not None and self.execution.order_policy!='day-orders-sized-to-participation-v1':
+            raise ValueError('the public backtest contract requires the DAY replay policy')
         if self.scope == "FACTOR_HOLDOUT_REPLAY" and (self.mode != "FACTOR" or self.initial_position != 0):
             raise ValueError("holdout replay requires one frozen factor and a flat initial position")
         return self

@@ -1,6 +1,8 @@
 """Frozen simulation parameters shared by research, backtests and Paper."""
 from decimal import Decimal
 from typing import Literal, Annotated
+import hashlib
+import json
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -29,7 +31,7 @@ class ExecutionConfig(BaseModel):
     fill_policy: Literal["next-session-open-v1"] = "next-session-open-v1"
     protection_policy: Literal["stop-first-no-same-bar-entry-exit-v1"] = "stop-first-no-same-bar-entry-exit-v1"
     fee_policy: Literal["cumulative-order-minimum-v1"] = "cumulative-order-minimum-v1"
-    order_policy: Literal["day-orders-sized-to-participation-v1"] = "day-orders-sized-to-participation-v1"
+    order_policy: Literal["day-orders-sized-to-participation-v1","paper-gtc-residual-v1"] = "day-orders-sized-to-participation-v1"
 
     @model_validator(mode="after")
     def supported_market(self):
@@ -39,3 +41,15 @@ class ExecutionConfig(BaseModel):
                 or self.session_minutes != 240):
             raise ValueError("CN normal main-board model requires tick 0.01, buy lot 100, multiplier 1, T+1 and 10% price bands")
         return self
+
+
+PAPER_STORAGE_BROKER_ID='paper_cash_equity_v1'
+PAPER_ORDER_POLICY='paper-gtc-residual-v1'
+
+
+def execution_hash(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+
+def paper_execution_config(**overrides):
+    return ExecutionConfig.model_validate({**ExecutionConfig().model_dump(mode='json'),**overrides,'order_policy':PAPER_ORDER_POLICY})

@@ -142,6 +142,8 @@ class SearchConfiguration(Contract):
 
     @model_validator(mode="after")
     def valid_configuration(self):
+        if self.execution.order_policy!='day-orders-sized-to-participation-v1':
+            raise ValueError('factor evaluation requires the DAY replay policy')
         required = max(max(values) + (1 if template.kind in {"MOMENTUM", "VOLATILITY", "PRICE_VOLUME"} else 0)
                        for template in self.templates for values in template.parameters.values())
         if self.split.warmup < required:

@@ -39,6 +39,7 @@ class TimeInForce(StrEnum):
 
 class OrderStatus(StrEnum):
     ACCEPTED = "ACCEPTED"
+    PARTIALLY_FILLED = 'PARTIALLY_FILLED'
     REJECTED = "REJECTED"
     FILLED = "FILLED"
     CANCELLED = "CANCELLED"

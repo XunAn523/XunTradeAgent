@@ -59,6 +59,8 @@ def test_affordability_buy_lots_and_odd_lot_liquidation():
     cfg = ExecutionConfig()
     assert affordable_buy(D(1000), D(100), D(10), cfg) == 0
     assert affordable_buy(D(1005), D(100), D(10), cfg) == 100
+    # A previous partial fill has already paid the order minimum.
+    assert affordable_buy(D(1000), D(100), D(10), cfg,progress=FeeProgress(D(1000),D(5),D(0),'BUY'))==100
     account = Account(D(10000), D(150), D(150))
     assert sellable_quantity(D(150), account, cfg) == 150
     assert sellable_quantity(D(120), account, cfg) == 100

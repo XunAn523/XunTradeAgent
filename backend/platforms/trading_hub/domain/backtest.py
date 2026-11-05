@@ -19,6 +19,8 @@ BACKTEST_VERSION = "cash-equity-backtest-v2"
 def replay(bars: tuple[dict, ...], targets: list[float | None] | None, *, config: ExecutionConfig,
            initial_cash=None, initial_position=0, expected_opens: list[str] | None = None,
            stop_loss=None, take_profit=None, order_type="MARKET", limit_price=None, decision=None) -> dict:
+    if config.order_policy!='day-orders-sized-to-participation-v1':
+        raise ValueError('backtest requires the supported DAY replay policy')
     if (len(bars) < 2 or len(bars) > 50000 or (targets is None) == (decision is None)
             or (targets is not None and len(targets) != len(bars))):
         raise ValueError("backtest requires 2 to 50000 bars and matching target exposures")

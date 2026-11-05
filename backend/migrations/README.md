@@ -28,3 +28,5 @@ PostgreSQL 保存参考数据、用户状态、任务、因子与策略版本、
 历史自动标记 `VALIDATED/PASSED` 的候选按原验证来源兼容读取，不能批量升级为新协议通过。新增版本身份、报告和发布约束前，检查现有因子、策略引用与产物，采用新增字段、兼容读取和补验证的迁移顺序。
 
 `0032_paper_order_request_identity.sql` 为订单意图增加成对的可空摘要/版本，旧数据原值保留。匹配的显式重试可补记当前身份摘要，异参返回冲突；应用回退保留列和收据，不删除已受理订单。详见 [Paper 请求身份合同](../../docs/development/paper-order-identity.md)。
+
+`0033_paper_execution_ledger.sql` 增加 Paper 冻结执行参数、账户规则修订、累计成交/费用进度、逐行情决策收据及持仓会话。新版本订单使用独立的内部 Broker 身份 `paper_cash_equity_v1`，旧撮合程序不会选择这些订单。迁移不自动改造旧订单或持仓批次，不改变账户现金；按已有余额减已有流水补记唯一期初核对项，重复执行不重复记账。已有现金或持仓无法核对时，新账本明确拒绝执行。回退保留新增字段和收据，停止新版本撮合，不将其重新交给旧撮合器。组件验收见 [S06](../../docs/development/optimization/acceptance/06-backtest-correctness.md)。

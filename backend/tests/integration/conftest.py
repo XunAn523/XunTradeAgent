@@ -9,7 +9,7 @@ import pytest_asyncio
 
 
 @pytest_asyncio.fixture
-async def fresh_database_url():
+async def fresh_database_url(request):
     url = os.getenv("XUNTRADE_TEST_DATABASE_URL", "")
     if not url:
         pytest.skip("Set an isolated XUNTRADE_TEST_DATABASE_URL")
@@ -24,7 +24,11 @@ async def fresh_database_url():
         connection = await asyncpg.connect(target)
         try:
             migrations = Path(__file__).resolve().parents[2] / "migrations"
+            migration_limit=getattr(request,'param',None)
+            assert migration_limit is None or migration_limit=='0032'
             for path in sorted(migrations.glob("*.sql")):
+                if migration_limit is not None and path.name[:4]>migration_limit:
+                    continue
                 await connection.execute(path.read_text(encoding="utf-8"))
         finally:
             await connection.close()
