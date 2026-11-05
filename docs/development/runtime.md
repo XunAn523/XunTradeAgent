@@ -50,7 +50,7 @@ API 地址由 `VITE_API_BASE_URL` 配置。后端运行日志位于被 Git 忽�
 先为本机 `xuntradeagent_test_*` 数据库执行项目迁移并安装前端依赖，再在 `backend` 执行：
 
 ```powershell
-uv sync --locked --extra dev --extra browser
+uv sync --locked --extra dev --extra storage --extra browser
 uv run --no-sync python -m playwright install chromium
 $env:XUNTRADE_TEST_DATABASE_URL = 'postgresql://<test-role>:<test-password>@127.0.0.1:<port>/xuntradeagent_test_browser'
 $env:XUNTRADE_BROWSER_CHANNEL = 'chromium'
@@ -62,6 +62,6 @@ uv run --no-sync python -m pytest -q tests/e2e/test_strategy_authoring_browser.p
 
 ## CI
 
-`.github/workflows/ci.yml` 包含 Ubuntu 与 Windows 后端、前端构建和独立 PostgreSQL 浏览器任务。基础任务不连接真实行情、模型或研究库。第三方 Action 固定提交，uv、Node 与 pnpm 固定版本；浏览器任务在单独临时数据库执行迁移和保存验收。
+`.github/workflows/ci.yml` 包含 Ubuntu 与 Windows 后端、前端构建、独立 PostgreSQL/浏览器和 ClickHouse 来源隔离任务。基础任务不连接真实行情、模型或研究库。第三方 Action 固定提交，uv、Node 与 pnpm 固定版本；PostgreSQL 任务执行空库迁移、快照与策略求值集成以及浏览器保存和评估验收。
 
 [完整优化与验收](optimization/complete-optimization-plan.md) · [第二步方案](optimization/02-runtime-dependencies-and-ci.md)

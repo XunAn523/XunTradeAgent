@@ -10,7 +10,7 @@ from typing import Any
 
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
-from platforms.strategy_hub.domain.python_dsl import validate_python_strategy
+from platforms.strategy_hub.domain.python_dsl import COMPILER_VERSION, validate_python_strategy
 
 
 _LOCAL_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000002"
@@ -122,7 +122,7 @@ class MemoryUserStrategyAuthoringService:
                 "source_text": draft["source_text"],
                 "canonical_definition": draft["canonical_definition"],
                 "compiler_id": "python_strategy_compiler",
-                "compiler_version": "python_strategy.v1",
+                "compiler_version": COMPILER_VERSION,
                 "validation_hash": draft["validation_hash"],
                 "revision_hash": revision_hash,
                 "state": "PUBLISHED",
@@ -370,7 +370,7 @@ class PostgresUserStrategyAuthoringService:
                         compiler_id, compiler_version, validation_hash, revision_hash, state
                     ) values (
                         $1::uuid, $2, 'PYTHON', $3, $4::jsonb,
-                        'python_strategy_compiler', 'python_strategy.v1', $5, $6, 'PUBLISHED'
+                        'python_strategy_compiler', 'python_strategy.v2', $5, $6, 'PUBLISHED'
                     )
                     """,
                     strategy_id, revision, draft["source_text"], json.dumps(draft["canonical_definition"]),

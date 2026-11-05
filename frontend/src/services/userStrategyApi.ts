@@ -66,8 +66,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new UserStrategyApiError('无法连接策略编排 API，请确认后端已经启动。', 0);
   }
-  const body = await response.json().catch(() => ({})) as T & { detail?: string; error?: { message?: string } };
-  if (!response.ok) throw new UserStrategyApiError(body.detail ?? body.error?.message ?? `请求失败（HTTP ${response.status}）。`, response.status);
+  const body = await response.json().catch(() => ({})) as T & { detail?: string | { msg?: string }[]; error?: { message?: string } };
+  if (!response.ok) {
+    const detail = Array.isArray(body.detail) ? body.detail.map((issue) => issue.msg ?? '字段无效').join('；') : body.detail;
+    throw new UserStrategyApiError(detail ?? body.error?.message ?? `请求失败（HTTP ${response.status}）。`, response.status);
+  }
   return body;
 }
 
@@ -91,3 +94,20 @@ export const bindUserStrategy = (strategyId: string, revision: number, payload: 
 });
 
 export type StrategyRouteCatalog = { connections: TradingConnection[]; accounts: TradingAccountBinding[] };
+
+export type UserStrategyEvaluation = {
+  run_id: string;
+  input: { strategy_id: string; revision: number; snapshot_id: string; as_of: string };
+  result: { state: 'SUCCEEDED' | 'UNAVAILABLE' | 'FAILED'; action?: string; reason?: string; message?: string;
+    target_exposure: number | null; stop_loss_price: number | null; take_profit_price: number | null;
+    result_hash: string; evaluator_version?: string; channel: 'RESEARCH' };
+  created_at: string;
+};
+
+export const evaluateUserStrategy = (strategyId: string, revision: number, payload: {
+  snapshot_id: string; as_of: string | null; position: { version: string; quantity: number; cash: number };
+}, signal: AbortSignal) => request<{ run: UserStrategyEvaluation }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/revisions/${revision}/evaluate`, {
+  method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(payload),
+});
+
+export const getUserStrategyEvaluation = (runId: string, signal: AbortSignal) => request<{ run: UserStrategyEvaluation }>(`/v1/user-strategies/evaluation-runs/${encodeURIComponent(runId)}`, { signal });

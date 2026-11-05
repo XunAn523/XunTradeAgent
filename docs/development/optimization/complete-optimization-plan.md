@@ -620,7 +620,7 @@ Agent 用例保留阶段一诊断、阶段二决策和审计的现有边界。�
 | 01 策略保存与跨域 | 通过 | 验收记录所在提交 | [S01 验收](acceptance/01-strategy-save-and-cors.md) | 无 |
 | 02 环境与 CI | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) | 可选事件、AlphaMaster 尚未验收 |
 | 03 数据用途与快照 | 通过 | `17d9788`、`cfbcd6a` | [S03 验收](acceptance/03-data-policy-and-snapshots.md) | 正式因子评价仍由 05 验收 |
-| 04 自定义策略执行 | 待实施 | — | — | — |
+| 04 自定义策略执行 | 实施中 | 本批基础求值提交 | [S04 验收](acceptance/04-user-strategy-runtime.md) | 因子修订引用与 05 联合验收 |
 | 05 因子挖掘与执行一致性 | 待实施 | — | — | AlphaMaster 按实际独立验收 |
 | 06 回测成交与指标 | 待实施 | — | — | — |
 | 07 Paper 与恢复 | 待实施 | — | — | — |

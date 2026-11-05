@@ -36,7 +36,7 @@ def create_app() -> FastAPI:
         app.state.trading_services = build_trading_services()
         app.state.mvp_services = build_mvp_services(app.state.market_services)
         app.state.snapshot_services = build_snapshot_services(app.state.market_services)
-        app.state.strategy_authoring_services = build_strategy_authoring_services()
+        app.state.strategy_authoring_services = build_strategy_authoring_services(app.state.snapshot_services.snapshots)
         try:
             yield
         finally:

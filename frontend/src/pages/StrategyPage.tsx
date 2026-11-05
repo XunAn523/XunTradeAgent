@@ -21,6 +21,7 @@ import {
 } from '../services/tradingApi';
 import './pages.css';
 import './strategy.css';
+import UserStrategyEvaluationPanel from '../components/strategy/UserStrategyEvaluationPanel';
 
 type Channel = 'RESEARCH' | 'PAPER' | 'LIVE';
 const assetClasses: AssetClass[] = ['EQUITY', 'FUND', 'INDEX', 'BOND', 'FUTURE', 'OPTION', 'FX_SPOT', 'FX_FORWARD', 'CFD', 'COMMODITY'];
@@ -47,7 +48,7 @@ strategy = Strategy(
     schema_version="python_strategy.v1",
     name="your strategy name",
     scope=Scope(
-        instrument_ids=["EQUITY:SSE:600519"],
+        instrument_ids=["EQUITY:CN.SSE:600519"],
         asset_class="EQUITY",
         timeframe="1d",
         trigger="ON_CLOSED_BAR",
@@ -259,6 +260,7 @@ export default function StrategyPage() {
         <header className="strategy-authoring-main__header"><div><span className="eyebrow">{selected.strategy_id} · {selected.state}</span><h3>{selected.name}</h3><small>草稿状态：{selected.draft.validation_state} · 源码：{selected.draft.source_format} · 更新时间：{formatMoment(selected.draft.updated_at)}</small></div><div className="strategy-authoring-main__actions"><button className="toolbar-button" type="button" onClick={() => void save()} disabled={busy !== null}><Save size={14} /> 保存</button><button className="secondary-button" type="button" onClick={() => void validate()} disabled={busy !== null}><BadgeCheck size={14} /> 校验</button><button className="primary-button" type="button" onClick={() => void publish()} disabled={busy !== null || selected.draft.validation_state !== 'VALIDATED' || selected.draft.source_format !== 'PYTHON'}><Send size={14} /> 发布版本</button></div></header>
         <section className="strategy-authoring-editor"><header><span><Code2 size={15} /> Python 策略编码区</span><small>使用 Python DSL；后端只解析 AST，不导入、不执行任意 Python 代码。</small></header><textarea className="strategy-authoring-editor__python" value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} placeholder={pythonStrategyPlaceholder} aria-label="Python 策略代码" /></section>
         <section className="strategy-authoring-validation"><header><span>Python 编译与校验结果</span><code>{selected.draft.validation_hash ?? '未校验'}</code></header>{selected.draft.validation_errors.length ? <ul>{selected.draft.validation_errors.map((issue, index) => <li key={`${issue.path}-${index}`}><code>{issue.path}</code><span>{issue.message}</span></li>)}</ul> : <p>{selected.draft.validation_state === 'VALIDATED' ? 'Python DSL 静态校验通过。发布时将冻结 canonical definition 与哈希。' : '保存后点击“校验”，查看字段级错误。'}</p>}</section>
+        <UserStrategyEvaluationPanel key={selected.strategy_id} strategy={selected} />
       </main> : <main className="strategy-detail strategy-detail--empty"><Workflow size={28} /><strong>选择或新建一条策略</strong><span>策略页面只展示用户编写的 Python 策略；因子推导策略和回测数据仍保留在各自页面。</span></main>}
 
       <aside className="strategy-authoring-route">

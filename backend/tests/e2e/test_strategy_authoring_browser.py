@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import asyncio
+from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
@@ -49,6 +51,24 @@ def _stop(process: subprocess.Popen | None) -> None:
             process.wait(timeout=5)
 
 
+async def _evaluation_snapshot(database_url: str, directory: Path) -> dict:
+    from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputGateway
+    from platforms.data_hub.application.snapshot_service import DatasetSnapshotService, SnapshotRequest
+    from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+    from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    bars = AnalysisInputGateway._builtin_replay_bars("EQUITY:CN.SSE:600519", CanonicalTimeframe.D1, 60)
+    bars = tuple(replace(bar, source=replace(bar.source, provider_id="eastmoney_public")) for bar in bars)
+    service = DatasetSnapshotService(database_url=database_url, artifact_store=FilesystemArtifactStore(directory),
+        query_bars=SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(bars=bars))), history_reader=None)
+    try:
+        return await service.create(SnapshotRequest("eastmoney_public", bars[0].instrument_id, CanonicalTimeframe.D1,
+            min_bars=40, max_bars=60), idempotency_key="browser-evaluation:" + uuid4().hex)
+    finally:
+        await service.close()
+
+
 @pytest.mark.integration
 @pytest.mark.browser
 def test_browser_strategy_save_survives_api_restart() -> None:
@@ -68,6 +88,7 @@ def test_browser_strategy_save_survives_api_restart() -> None:
     assert node, "Node.js is required for browser acceptance"
     runtime = backend / "var/validation/s01"
     runtime.mkdir(parents=True, exist_ok=True)
+    snapshot = asyncio.run(_evaluation_snapshot(database_url, runtime / "artifacts"))
     api_port = _free_port()
     frontend_port = int(os.getenv("XUNTRADE_BROWSER_PORT", "0")) or _free_port()
     api_url = f"http://127.0.0.1:{api_port}"
@@ -116,7 +137,8 @@ def test_browser_strategy_save_survives_api_restart() -> None:
                         page.get_by_role("button", name="新建空白策略").click()
                         editor = page.get_by_role("textbox", name="Python 策略代码")
                         playwright.expect(editor).to_be_visible()
-                        source = _source() + "\n# first browser save\n"
+                        source = (_source().replace("EQUITY:SSE:600519", "EQUITY:CN.SSE:600519")
+                                  .replace("development-profile", snapshot["provenance"]["data_use"]["data_profile_id"])) + "\n# first browser save\n"
                         editor.fill(source)
                         page.get_by_role("button", name="保存", exact=True).click()
                         playwright.expect(page.get_by_text("草稿已保存；修改后需要重新校验。", exact=True)).to_be_visible()
@@ -155,6 +177,20 @@ def test_browser_strategy_save_survives_api_restart() -> None:
                         page.reload()
                         page.get_by_role("button").filter(has=page.get_by_text(name, exact=True)).click()
                         playwright.expect(editor).to_have_value(source)
+                        page.get_by_role("textbox", name="评估快照 ID", exact=True).fill(snapshot["snapshot_id"])
+                        page.get_by_role("button", name="运行研究评估", exact=True).click()
+                        playwright.expect(page.get_by_text("评估状态：SUCCEEDED", exact=False)).to_be_visible()
+                        playwright.expect(page.get_by_text("目标敞口：20.00%", exact=False)).to_be_visible()
+                        page.get_by_role("button", name="读取运行记录", exact=True).click()
+                        playwright.expect(page.get_by_text("评估状态：SUCCEEDED", exact=False)).to_be_visible()
+                        evaluation_id = page.get_by_role("textbox", name="历史评估运行 ID", exact=True).input_value()
+                        _stop(api)
+                        api = start_api()
+                        page.reload()
+                        page.get_by_role("button").filter(has=page.get_by_text(name, exact=True)).click()
+                        page.get_by_role("textbox", name="历史评估运行 ID", exact=True).fill(evaluation_id)
+                        page.get_by_role("button", name="读取运行记录", exact=True).click()
+                        playwright.expect(page.get_by_text("目标敞口：20.00%", exact=False)).to_be_visible()
                         page.screenshot(path=str(runtime / (urlparse(origin).hostname + ".png")), full_page=True)
                         observations.append({"origin": origin, "save_twice": True, "invalid_draft": True, "network_failure_retains_edit": True, "published_revision": 1, "api_restart_persistence": True})
                         page.goto(origin + "/factors")

@@ -10,17 +10,22 @@ from platforms.strategy_hub.application.authoring_service import (
     PostgresUserStrategyAuthoringService,
 )
 from platforms.shared.runtime.database import resolve_database_url
+from platforms.strategy_hub.application.runtime_service import UserStrategyRuntimeService
 
 
 @dataclass(frozen=True, slots=True)
 class StrategyAuthoringServices:
     authoring: MemoryUserStrategyAuthoringService | PostgresUserStrategyAuthoringService
+    runtime: UserStrategyRuntimeService | None = None
+    evaluation_enabled: bool = True
 
     async def close(self) -> None:
+        if self.runtime is not None:
+            await self.runtime.close()
         await self.authoring.close()
 
 
-def build_strategy_authoring_services() -> StrategyAuthoringServices:
+def build_strategy_authoring_services(snapshots=None) -> StrategyAuthoringServices:
     backend = os.getenv("STRATEGY_STATE_BACKEND", os.getenv("MVP_RESEARCH_BACKEND", "memory")).casefold()
     if backend == "postgres":
         database_url = resolve_database_url()
@@ -29,4 +34,8 @@ def build_strategy_authoring_services() -> StrategyAuthoringServices:
         authoring = MemoryUserStrategyAuthoringService()
     else:
         raise ValueError("STRATEGY_STATE_BACKEND must be 'memory' or 'postgres'")
-    return StrategyAuthoringServices(authoring=authoring)
+    switch = os.getenv("USER_STRATEGY_EVALUATION_ENABLED", "1").casefold()
+    if switch not in {"0", "1", "true", "false"}:
+        raise ValueError("USER_STRATEGY_EVALUATION_ENABLED must be 0 or 1")
+    runtime = UserStrategyRuntimeService(database_url=database_url, authoring=authoring, snapshots=snapshots) if backend == "postgres" and snapshots is not None else None
+    return StrategyAuthoringServices(authoring=authoring, runtime=runtime, evaluation_enabled=switch in {"1", "true"})

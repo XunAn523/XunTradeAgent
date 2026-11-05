@@ -3,7 +3,7 @@
 The source is real Python syntax, but it is *never imported or executed* while
 being saved, validated, published, or route-checked.  We parse its AST and
 accept one declarative ``strategy = Strategy(...)`` assignment.  Rule lambdas
-are retained as auditable source text for a future sandboxed evaluator.
+are compiled to bounded typed expressions and retained as auditable source text.
 """
 
 from __future__ import annotations
@@ -11,8 +11,12 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from typing import Any
+from platforms.strategy_hub.domain.expressions import compile_expression, IR_VERSION
+
+COMPILER_VERSION = "python_strategy.v2"
 
 
 _TIMEFRAMES = frozenset({"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1month"})
@@ -41,7 +45,7 @@ class PythonStrategyValidation:
             "errors": list(self.errors),
             "validation_hash": self.validation_hash,
             "compiler_id": "python_strategy_compiler",
-            "compiler_version": "python_strategy.v1",
+            "compiler_version": COMPILER_VERSION,
         }
 
 
@@ -54,7 +58,7 @@ def _is_positive_number(value: Any, *, allow_zero: bool = False) -> bool:
         number = float(value)
     except (TypeError, ValueError):
         return False
-    return number >= 0 if allow_zero else number > 0
+    return math.isfinite(number) and (number >= 0 if allow_zero else number > 0)
 
 
 def _call_name(node: ast.expr) -> str | None:
@@ -100,7 +104,7 @@ def _literal(node: ast.AST, path: str, errors: list[dict[str, str]], *, allow_ru
 
 
 def _validate_rule_expression(node: ast.AST, path: str, errors: list[dict[str, str]]) -> None:
-    """Keep rule lambdas declarative for future sandboxed execution."""
+    """Surface check before the typed expression compiler enforces budgets."""
     allowed_nodes = (
         ast.BoolOp, ast.BinOp, ast.UnaryOp, ast.Compare, ast.Call, ast.Attribute,
         ast.Name, ast.Constant, ast.Load, ast.And, ast.Or, ast.Not, ast.USub,
@@ -132,11 +136,15 @@ def _parse_source(source_text: str) -> tuple[dict[str, Any] | None, list[dict[st
     if not text:
         return None, [_error("$", "strategy source is empty")]
     try:
+        if len(text) > 100_000:
+            return None, [_error("$", "strategy source exceeds budget")]
         tree = ast.parse(text, mode="exec")
-    except SyntaxError as exc:
-        line = exc.lineno or 1
-        column = (exc.offset or 1) - 1
-        return None, [_error(f"line {line}, column {column}", exc.msg)]
+        if len(list(ast.walk(tree))) > 2048:
+            return None, [_error("$", "strategy AST exceeds node budget")]
+    except (SyntaxError, RecursionError) as exc:
+        line = getattr(exc, "lineno", 1) or 1
+        column = (getattr(exc, "offset", 1) or 1) - 1
+        return None, [_error(f"line {line}, column {column}", str(exc))]
 
     errors: list[dict[str, str]] = []
     strategy_call: ast.Call | None = None
@@ -173,6 +181,19 @@ def _parse_source(source_text: str) -> tuple[dict[str, Any] | None, list[dict[st
 
 
 def _validate_definition(definition: dict[str, Any], errors: list[dict[str, str]]) -> None:
+    allowed = {
+        "$": {"schema_version", "name", "scope", "inputs", "rules", "portfolio", "order_template", "routing"},
+        "scope": {"instrument_ids", "asset_class", "timeframe", "trigger", "data_profile_id"},
+        "rules": {"entry_long", "exit_long", "entry_short", "exit_short"},
+        "portfolio": {"target_exposure", "allow_short"},
+        "order_template": {"order_type", "time_in_force", "stop_loss_price", "take_profit_price", "limit_price"},
+        "routing": {"execution_scope", "connection_id", "account_binding_id"},
+    }
+    for section, keys in allowed.items():
+        value = definition if section == "$" else definition.get(section)
+        if isinstance(value, dict):
+            for key in value.keys() - keys:
+                errors.append(_error(f"{section}.{key}", "unsupported strategy field"))
     if definition.get("schema_version") != "python_strategy.v1":
         errors.append(_error("schema_version", "must be 'python_strategy.v1'"))
     if not isinstance(definition.get("name"), str) or not definition["name"].strip():
@@ -204,6 +225,11 @@ def _validate_definition(definition: dict[str, Any], errors: list[dict[str, str]
             value = rules.get(field)
             if not isinstance(value, (str, bool)):
                 errors.append(_error(f"rules.{field}", "must be false, true, a restricted expression, or a lambda ctx: ..."))
+            else:
+                try:
+                    compile_expression(value, expected="bool")
+                except ValueError as exc:
+                    errors.append(_error(f"rules.{field}", str(exc)))
 
     portfolio = definition.get("portfolio")
     if not isinstance(portfolio, dict):
@@ -227,12 +253,19 @@ def _validate_definition(definition: dict[str, Any], errors: list[dict[str, str]
             errors.append(_error("order_template.time_in_force", "must be DAY or GTC"))
         if "stop_loss_price" not in order:
             errors.append(_error("order_template.stop_loss_price", "field is required and may be None"))
-        for field in ("stop_loss_price", "take_profit_price"):
+        if order.get("order_type") == "LIMIT" and order.get("limit_price") is None:
+            errors.append(_error("order_template.limit_price", "LIMIT requires a number or restricted expression"))
+        for field in ("stop_loss_price", "take_profit_price", "limit_price"):
             value = order.get(field)
             if value is not None and not isinstance(value, (str, int, float)):
                 errors.append(_error(f"order_template.{field}", "must be None, a number, or a restricted expression string"))
             if isinstance(value, (int, float)) and not _is_positive_number(value):
                 errors.append(_error(f"order_template.{field}", "must be positive when supplied"))
+            if value is not None:
+                try:
+                    compile_expression(value, expected="number")
+                except ValueError as exc:
+                    errors.append(_error(f"order_template.{field}", str(exc)))
 
     routing = definition.get("routing")
     if not isinstance(routing, dict):
@@ -258,6 +291,8 @@ def validate_python_strategy(source_text: str) -> PythonStrategyValidation:
     if errors:
         return PythonStrategyValidation(False, None, tuple(errors), None)
     canonical = json.loads(json.dumps(definition, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    canonical["runtime_contract"] = {"expression_version": IR_VERSION,
+        "rules": {name: compile_expression(value, expected="bool") for name, value in canonical["rules"].items()}}
     digest = hashlib.sha256(json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     return PythonStrategyValidation(True, canonical, (), digest)
 

@@ -234,6 +234,18 @@ class DatasetSnapshotService:
         require_data_use(provider_id, use, profile=profile, frozen=proof.get("data_use", {}))
         return descriptor
 
+    async def read_rows(self, snapshot_id: str, use: DataUse) -> tuple[dict, tuple[dict, ...]]:
+        import pyarrow.parquet as pq
+        snapshot = await self.authorize(snapshot_id, use)
+        artifact = await self._artifacts.find(snapshot["parquet_artifact_id"])
+        if artifact is None:
+            raise ValueError("dataset snapshot artifact is unavailable")
+        raw = await self._artifact_store.open_verified(artifact)
+        rows = tuple(pq.read_table(io.BytesIO(raw)).to_pylist())
+        if not rows:
+            raise ValueError("dataset snapshot contains no bars")
+        return snapshot, rows
+
     async def retire(self, snapshot_id: str, *, reason: str) -> dict[str, Any]:
         """Retire an immutable snapshot from new research without deleting facts.
 

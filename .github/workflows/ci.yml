@@ -88,7 +88,7 @@ jobs:
         working-directory: backend
       - run: uv run --no-sync python -m scripts.migrate
         working-directory: backend
-      - run: uv run --no-sync python -m pytest -q tests/integration/test_snapshot_provenance.py
+      - run: uv run --no-sync python -m pytest -q tests/integration/test_snapshot_provenance.py tests/integration/test_user_strategy_runtime.py
         working-directory: backend
       - run: uv run --no-sync python -m pytest -q tests/e2e/test_strategy_authoring_browser.py
         working-directory: backend

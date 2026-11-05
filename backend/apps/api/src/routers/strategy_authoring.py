@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Annotated
+from datetime import datetime
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
 
 from apps.api.src.dependencies import get_strategy_authoring_services, get_trading_services
@@ -12,7 +14,7 @@ from apps.strategy_service.bootstrap import StrategyAuthoringServices
 from apps.trading_service.bootstrap import TradingServices
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.shared.kernel.errors import DataHubError
-from platforms.strategy_hub.domain.python_dsl import validate_python_strategy
+from platforms.strategy_hub.domain.python_dsl import COMPILER_VERSION, validate_python_strategy
 
 
 router = APIRouter(prefix="/v1/user-strategies", tags=["user-strategies"])
@@ -37,6 +39,50 @@ class BindUserStrategyRequest(BaseModel):
     # The scope is still compiler-checked.  Supplying it here lets the route
     # preflight reject a connector that cannot trade the strategy's market.
     asset_class: AssetClass | None = None
+
+
+class EvaluationPosition(BaseModel):
+    context_id: str = Field(default="research", min_length=1, max_length=80)
+    version: str = Field(min_length=1, max_length=80)
+    quantity: float = Field(default=0, ge=-1e12, le=1e12, allow_inf_nan=False)
+    cash: float = Field(default=100_000, ge=0, le=1e18, allow_inf_nan=False)
+    as_of: datetime | None = None
+    pending_orders: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=100)
+
+
+class EvaluateUserStrategyRequest(BaseModel):
+    snapshot_id: UUID
+    as_of: datetime | None = None
+    position: EvaluationPosition
+
+
+@router.post("/{strategy_id}/revisions/{revision}/evaluate")
+async def evaluate_user_strategy(strategy_id: UUID, revision: int, payload: EvaluateUserStrategyRequest,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=160),
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services)) -> dict:
+    if not services.evaluation_enabled or services.runtime is None:
+        raise HTTPException(status_code=409, detail="Strategy evaluation requires an enabled PostgreSQL runtime")
+    try:
+        return {"run": await services.runtime.evaluate(str(strategy_id), revision,
+            snapshot_id=str(payload.snapshot_id), as_of=payload.as_of,
+            position=payload.position.model_dump(mode="json"), idempotency_key=idempotency_key)}
+    except DataHubError:
+        raise
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="Strategy evaluation requires storage dependencies: install --extra storage") from exc
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/evaluation-runs/{run_id}")
+async def get_user_strategy_evaluation(run_id: UUID,
+    services: StrategyAuthoringServices = Depends(get_strategy_authoring_services)) -> dict:
+    if services.runtime is None:
+        raise HTTPException(status_code=409, detail="Strategy evaluation requires PostgreSQL persistence")
+    run = await services.runtime.get(str(run_id))
+    if run is None:
+        raise HTTPException(status_code=404, detail="evaluation run was not found")
+    return {"run": run}
 
 
 def _http_error(error: ValueError) -> HTTPException:
@@ -103,7 +149,7 @@ async def validate_user_strategy(
             "errors": draft["validation_errors"],
             "validation_hash": draft["validation_hash"],
             "compiler_id": "python_strategy_compiler",
-            "compiler_version": "python_strategy.v1",
+            "compiler_version": COMPILER_VERSION,
         },
     }
 
