@@ -44,7 +44,7 @@ async def test_default_five_templates_complete_all_eighteen_attempts(fresh_datab
         assert completed['trial_count']==trials['total']==18
         assert {item['summary_json']['kind'] for item in trials['items']}=={'MOMENTUM','EMA_SPREAD','MEAN_REVERSION','VOLATILITY','PRICE_VOLUME'}
         assert all(item['status'] not in {'STARTED','INTERRUPTED'} for item in trials['items'])
-        assert completed['summary']['runtime_policy']=='owned-process-durable-admission-v2'
+        assert completed['summary']['runtime_policy']=='owned-process-db-clock-admission-v3'
     finally:
         await repository.close()
         await artifacts.close()

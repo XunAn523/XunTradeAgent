@@ -3,7 +3,7 @@ import asyncio
 import logging
 import traceback
 from contextlib import suppress
-from datetime import datetime,timezone
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -95,12 +95,7 @@ class MiningWorker:
             await self.repository.checkpoint(run_id,token,stage=stage,artifact_id=artifact.artifact_id,
                 artifact_hash=artifact.sha256,summary=summary,snapshot_id=snapshot_id)
         async def execute(role,payload):
-            if role=="prepare":
-                seconds=min(30,request.budget.data_wait_seconds-(datetime.now(timezone.utc)-grant["created_at"]).total_seconds())
-            else:
-                pool=await self.repository.pool()
-                started=await pool.fetchval("select compute_started_at from factor.mining_runs where run_id=$1::uuid",run_id)
-                seconds=request.budget.max_seconds-(datetime.now(timezone.utc)-started).total_seconds()
+            seconds=await self.repository.remaining_seconds(run_id,token,role)
             if seconds<=0:
                 raise PhaseStopped("FAILED" if role=="prepare" else "BUDGET_EXHAUSTED",
                     "DATA_WAIT_TIMEOUT" if role=="prepare" else "WALL_TIME_LIMIT")
@@ -115,6 +110,8 @@ class MiningWorker:
                 await self.repository.usage(run_id,token,maximum_rss_bytes=outcome.maximum_rss_bytes,elapsed_ms=outcome.elapsed_ms)
             if outcome.state!="SUCCEEDED":
                 raise PhaseStopped(outcome.state,outcome.reason)
+            if role!='prepare' and await self.repository.remaining_seconds(run_id,token,role)<=0:
+                raise PhaseStopped('BUDGET_EXHAUSTED','WALL_TIME_LIMIT')
             return result
         stage=grant["stage"]
         if stage!='PREPARING' and decoded(grant['summary_json']).get('runtime_policy')!=RUNTIME_POLICY:

@@ -5,7 +5,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import re
-from datetime import datetime,timezone
+from datetime import datetime
 
 from platforms.factor_hub.domain.mining_contracts import MiningRequest, TERMINAL_STATES
 from platforms.factor_hub.domain.registry import registry_manifest
@@ -42,7 +42,7 @@ class PostgresMiningRepository:
             async with self._guard:
                 if self._pool is None:
                     import asyncpg
-                    self._pool = await asyncpg.create_pool(self._database_url,min_size=1,max_size=5)
+                    self._pool = await asyncpg.create_pool(self._database_url,min_size=1,max_size=5,timeout=5,command_timeout=5)
         return self._pool
 
     async def close(self):
@@ -184,16 +184,14 @@ class PostgresMiningRepository:
     async def heartbeat(self, run_id: str, token: str, *, lease_seconds=5) -> dict | None:
         if not 1<=lease_seconds<=60:
             raise ValueError("invalid lease duration")
-        pool=await self.pool()
-        async with pool.acquire() as connection:
-            async with connection.transaction():
-                row=await connection.fetchrow("""update factor.mining_runs set lease_until=now()+make_interval(secs=>$3::integer),
-                    heartbeat_at=now(),updated_at=now() where run_id=$1::uuid and tenant_id=$4::uuid
-                    and lease_token=$2::uuid and lease_until>now() and state in ('RUNNING','VALIDATING')
-                    returning attempt_count,cancel_requested,compute_started_at""",run_id,token,max(1,lease_seconds),LOCAL_TENANT_ID)
-                if row:
-                    await connection.execute("update factor.mining_run_attempts set heartbeat_at=now() where run_id=$1::uuid and attempt=$2 and lease_token=$3::uuid",run_id,row["attempt_count"],token)
-                return dict(row) if row else None
+        try:
+            async with self.owned(run_id,token,allow_cancel=True) as (connection,row):
+                await connection.execute("""update factor.mining_runs set lease_until=clock_timestamp()+make_interval(secs=>$3::integer),
+                    heartbeat_at=clock_timestamp(),updated_at=clock_timestamp() where run_id=$1::uuid and lease_token=$2::uuid""",run_id,token,lease_seconds)
+                await connection.execute("update factor.mining_run_attempts set heartbeat_at=clock_timestamp() where run_id=$1::uuid and attempt=$2 and lease_token=$3::uuid",run_id,row['attempt_count'],token)
+                return {key:row[key] for key in ('attempt_count','cancel_requested','compute_started_at')}
+        except LeaseLost:
+            return None
 
     @asynccontextmanager
     async def owned(self, run_id: str, token: str, *, allow_cancel=False):
@@ -205,9 +203,26 @@ class PostgresMiningRepository:
                     and state in ('RUNNING','VALIDATING') for update""",run_id,token,LOCAL_TENANT_ID)
                 if row is None:
                     raise LeaseLost("factor mining lease is no longer owned")
+                # now() is fixed at transaction start, before a possible row
+                # lock wait. Recheck with the authority clock after acquisition.
+                checked_at=await connection.fetchval('select clock_timestamp()')
+                if row['lease_until']<=checked_at:
+                    raise LeaseLost('factor mining lease expired while waiting for ownership')
                 if row["cancel_requested"] and not allow_cancel:
                     raise CancellationRequested("factor mining cancellation was requested")
-                yield connection,row
+                yield connection,{**dict(row),'authority_checked_at':checked_at}
+
+    async def remaining_seconds(self,run_id,token,phase):
+        if phase not in {'prepare','search','validate'}:
+            raise ValueError('unknown budget phase')
+        async with self.owned(run_id,token) as (_,row):
+            request=MiningRequest.model_validate(decoded(row['request_json']))
+            started=row['created_at'] if phase=='prepare' else row['compute_started_at']
+            if started is None:
+                raise MiningConflict('compute budget requires a durable start clock')
+            elapsed=max(0,(row['authority_checked_at']-started).total_seconds())
+            remaining=(request.budget.data_wait_seconds if phase=='prepare' else request.budget.max_seconds)-elapsed
+            return min(30,remaining) if phase=='prepare' else remaining
 
     async def checkpoint(self, run_id: str, token: str, *, stage: str, artifact_id: str, artifact_hash: str,
                          snapshot_id: str | None=None, summary: dict | None=None):
@@ -241,7 +256,7 @@ class PostgresMiningRepository:
             if row["stage"]!="PREPARING":
                 raise MiningConflict("data waiting cannot reset an executing or frozen experiment")
             request=MiningRequest.model_validate(decoded(row["request_json"]))
-            if (datetime.now(timezone.utc)-row["created_at"]).total_seconds()>=request.budget.data_wait_seconds:
+            if (row['authority_checked_at']-row["created_at"]).total_seconds()>=request.budget.data_wait_seconds:
                 await self.finish(connection,row,"FAILED",error={"reason":"DATA_WAIT_TIMEOUT"})
                 return
             await connection.execute("""update factor.mining_runs set state='WAITING_FOR_DATA',
@@ -251,7 +266,7 @@ class PostgresMiningRepository:
             await self.event(connection,run_id,row["attempt_count"],"WAITING_FOR_DATA",{"reason":reason})
 
     async def trial_progress(self,run_id: str,token: str,progress: dict):
-        """A flushed START occupies budget even if evaluation never returns."""
+        """A committed START admits calculation and consumes budget until completion or interruption."""
         if set(progress)!={"type","trial"} or progress["type"] not in {"START","DONE"}:
             raise ValueError("invalid mining trial progress record")
         trial=progress["trial"]
