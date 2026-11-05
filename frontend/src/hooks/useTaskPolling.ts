@@ -1,0 +1,40 @@
+import { useEffect, useRef, useState } from 'react';
+
+/** One request at a time; a different task or an unmount invalidates every response. */
+export function useTaskPolling<T>(key: string | null, load: (key: string, signal: AbortSignal) => Promise<T>, terminal: (value: T) => boolean) {
+  const callbacks = useRef({ load, terminal });
+  callbacks.current = { load, terminal };
+  const [value, setValue] = useState<T | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    setValue(null);
+    setLoadedKey(key);
+    setError('');
+    const poll = async () => {
+      if (!key || controller.signal.aborted) return;
+      if (document.hidden) { timer = setTimeout(() => void poll(), 4000); return; }
+      let ended = false;
+      try {
+        const next = await callbacks.current.load(key, controller.signal);
+        if (controller.signal.aborted) return;
+        setValue(next);
+        setError('');
+        failures = 0;
+        ended = callbacks.current.terminal(next);
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        setError(failure instanceof Error ? failure.message : '读取任务失败');
+        failures += 1;
+      }
+      if (!ended && !controller.signal.aborted) timer = setTimeout(() => void poll(), Math.min(8000, 1000 * 2 ** failures));
+    };
+    void poll();
+    return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer); };
+  }, [key, retry]);
+  return { value: loadedKey === key ? value : null, error: loadedKey === key ? error : '', refresh: () => setRetry((current) => current + 1) };
+}

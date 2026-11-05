@@ -1,91 +1,117 @@
-import { Activity, ChartNoAxesCombined, CircleAlert, Play, RefreshCw, ShieldCheck } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import AxisSeriesChart from '../components/charts/AxisSeriesChart';
-import { createBacktest, listFactors, listStrategies, type Backtest, type Factor, type Strategy } from '../services/mvpApi';
+import BacktestReport from '../components/research/BacktestReport';
+import { useTaskPolling } from '../hooks/useTaskPolling';
+import { cancelReplay, createReplay, getReplay, isReplayTerminal, listReplays, type ReplayMode, type ReplayRequest, type ReplayRun } from '../services/backtestApi';
+import { requestJson } from '../services/http';
 import './pages.css';
+import './research.css';
 
-const formatPercent = (value: number | undefined) => `${((value ?? 0) * 100).toFixed(2)}%`;
-const formatNumber = (value: number | undefined) => new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value ?? 0);
-
-function EquityCurve({ values }: { values: number[] }) {
-  return <AxisSeriesChart series={[{ id: 'equity', label: '资金权益', values, color: '#0fedbe' }]} xAxisLabel="回放序号" yAxisLabel="资金权益" ariaLabel="回测资金权益曲线" emptyText="运行回测后显示资金权益曲线" />;
-}
+type Choice = { id: string; revision: number; label: string; mode: ReplayMode };
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export default function BacktestPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requestedMode = searchParams.get('mode') === 'strategy' ? 'strategy' : 'factor';
-  const requestedResource = searchParams.get('resource') ?? '';
-  const [mode, setMode] = useState<'factor' | 'strategy'>(requestedMode);
-  const [factors, setFactors] = useState<Factor[]>([]);
-  const [strategies, setStrategies] = useState<Strategy[]>([]);
-  const [resource, setResource] = useState(requestedResource);
-  const [initialCash, setInitialCash] = useState('');
-  const [initialPosition, setInitialPosition] = useState('');
-  const [run, setRun] = useState<Backtest | null>(null);
+  const [params, setParams] = useSearchParams();
+  const initialMode = params.get('mode') === 'strategy' ? 'USER_STRATEGY' : 'FACTOR';
+  const [mode, setMode] = useState<ReplayMode>(initialMode);
+  const [resource, setResource] = useState(params.get('resource') ?? '');
+  const [revision, setRevision] = useState(params.get('revision') ?? '1');
+  const [snapshot, setSnapshot] = useState(params.get('snapshot') ?? '');
+  const [scope, setScope] = useState<ReplayRequest['scope']>(initialMode === 'FACTOR' ? 'FACTOR_HOLDOUT_REPLAY' : 'EXPLORATORY');
+  const [cash, setCash] = useState('1000000');
+  const [position, setPosition] = useState('0');
+  const [commission, setCommission] = useState('0.0003');
+  const [minimumFee, setMinimumFee] = useState('5');
+  const [tax, setTax] = useState('0.0005');
+  const [slippage, setSlippage] = useState('5');
+  const [choices, setChoices] = useState<Choice[]>([]);
+  const [history, setHistory] = useState<ReplayRun[]>([]);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('选择已发布版本，填写初始资金与初始持仓后运行回测。');
-  const options = useMemo(
-    () => mode === 'factor'
-      ? factors.map((item) => [item.factor_id, item.formula] as const)
-      : strategies.map((item) => [item.strategy_id, item.name] as const),
-    [factors, mode, strategies],
-  );
-  const cash = Number(initialCash);
-  const position = Number(initialPosition);
-  const validInputs = resource.length > 0 && initialCash.trim() !== '' && initialPosition.trim() !== ''
-    && Number.isFinite(cash) && cash >= 0 && Number.isFinite(position);
+  const [notice, setNotice] = useState('指定已发布修订及快照后创建任务，由回测服务处理。');
+  const [legacyId, setLegacyId] = useState('');
+  const [legacy, setLegacy] = useState<unknown>(null);
+  const command = useRef<AbortController | null>(null);
+  const taskId = params.get('run');
+  const task = useTaskPolling(taskId, getReplay, isReplayTerminal);
+  const frozen = scope === 'FACTOR_HOLDOUT_REPLAY';
+  const valid = uuid.test(resource) && uuid.test(snapshot) && /^[1-9]\d*$/.test(revision)
+    && Number(revision) <= 1000000 && (frozen || [cash, position, commission, minimumFee, tax, slippage].every((value) => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0) && Number(cash) > 0);
 
-  const refresh = async () => {
-    const [factorResult, strategyResult] = await Promise.all([listFactors(), listStrategies()]);
-    setFactors(factorResult.factors);
-    setStrategies(strategyResult.strategies);
-  };
-  useEffect(() => { void refresh().catch((error: Error) => setNotice(error.message)); }, []);
+  useEffect(() => () => command.current?.abort(), []);
   useEffect(() => {
-    setMode(requestedMode);
-    setResource(requestedResource);
-    setRun(null);
-  }, [requestedMode, requestedResource]);
+    const controller = new AbortController();
+    const load = async () => {
+      const results = await Promise.allSettled([
+        requestJson<{ items: Array<{ factor_id: string; revision: number; state: string; canonical_name: string }> }>('/v1/factor-mining/factors?limit=100', { signal: controller.signal }),
+        requestJson<{ strategies: Array<{ strategy_id: string; name: string; current_revision: number | null }> }>('/v1/user-strategies', { signal: controller.signal }),
+      ]);
+      if (controller.signal.aborted) return;
+      const values: Choice[] = [];
+      if (results[0].status === 'fulfilled') values.push(...results[0].value.items.filter((item) => item.state === 'PUBLISHED').map((item) => ({ id: item.factor_id, revision: item.revision, label: item.canonical_name, mode: 'FACTOR' as const })));
+      if (results[1].status === 'fulfilled') values.push(...results[1].value.strategies.filter((item) => item.current_revision !== null).map((item) => ({ id: item.strategy_id, revision: item.current_revision!, label: item.name, mode: 'USER_STRATEGY' as const })));
+      setChoices(values);
+    };
+    void load();
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void listReplays(controller.signal).then((value) => { if (!controller.signal.aborted) setHistory(value.items); })
+      .catch((error: Error) => { if (!controller.signal.aborted) setNotice(error.message); });
+    return () => controller.abort();
+  }, [taskId, task.value?.state]);
 
-  const selectMode = (nextMode: 'factor' | 'strategy') => {
-    setMode(nextMode);
-    setResource('');
-    setRun(null);
-    setSearchParams(nextMode === 'factor' ? {} : { mode: nextMode });
-  };
-
+  const selectRun = (id: string) => setParams((current) => { const next = new URLSearchParams(current); next.set('run', id); return next; });
   const start = async () => {
-    if (!validInputs) return;
+    if (!valid || busy) return;
+    const controller = new AbortController(); command.current?.abort(); command.current = controller;
     setBusy(true);
-    setNotice('正在按下一根开盘价回放目标仓位，并生成逐笔成交账本。');
+    const payload: ReplayRequest = { mode, resource_id: resource, revision: Number(revision), snapshot_id: snapshot, scope, initial_position: frozen ? '0' : position };
+    if (!frozen) payload.execution = { initial_cash: cash, commission_rate: commission, minimum_commission: minimumFee, sell_tax_rate: tax, slippage_bps: slippage };
     try {
-      const result = await createBacktest(mode, resource, cash, position);
-      setRun(result.run);
-      setNotice(`回测完成：${result.run.trades.length} 笔成交，未创建任何真实订单。`);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : '回测失败');
-    } finally {
-      setBusy(false);
-    }
+      const result = await createReplay(payload, controller.signal);
+      if (!controller.signal.aborted) { selectRun(result.run.run_id); setNotice('任务已保存，等待回测服务处理。'); }
+    } catch (error) { if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : '创建任务失败'); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
+  };
+  const cancel = async () => {
+    if (!taskId || busy) return;
+    const controller = new AbortController(); command.current?.abort(); command.current = controller; setBusy(true);
+    try { await cancelReplay(taskId, controller.signal); if (!controller.signal.aborted) task.refresh(); }
+    catch (error) { if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : '取消失败'); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
+  };
+  const readLegacy = async () => {
+    const controller = new AbortController(); command.current?.abort(); command.current = controller; setBusy(true);
+    try {
+      const value = await requestJson(`/v1/backtest-runs/${encodeURIComponent(legacyId)}`, { signal: controller.signal });
+      if (!controller.signal.aborted) setLegacy(value);
+    } catch (error) { if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : '读取失败'); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
   };
 
-  return <section className="page page--scroll backtest-console-page">
-    <header className="route-title"><h2>回测</h2></header>
-    <section className="backtest-console__launch">
-      <div className="backtest-console__launch-title"><ChartNoAxesCombined size={17} /><div><strong>启动回测</strong><span>信号在 t 收盘后确定，并在 t+1 开盘价调仓。</span></div></div>
-      <label><span>回测类型</span><select value={mode} onChange={(event) => selectMode(event.target.value as 'factor' | 'strategy')}><option value="factor">因子回测</option><option value="strategy">策略回测</option></select></label>
-      <label className="backtest-console__resource"><span>版本</span><select value={resource} onChange={(event) => setResource(event.target.value)}><option value="" disabled>选择已发布 revision</option>{options.map(([id, title]) => <option key={id} value={id}>{id} · {title}</option>)}</select></label>
-      <label><span>初始资金</span><input type="number" min="0" step="0.01" inputMode="decimal" value={initialCash} onChange={(event) => setInitialCash(event.target.value)} placeholder="例如 100000" /></label>
-      <label><span>初始持仓（数量）</span><input type="number" step="any" inputMode="decimal" value={initialPosition} onChange={(event) => setInitialPosition(event.target.value)} placeholder="例如 0" /></label>
-      <button className="primary-button" type="button" disabled={!validInputs || busy} onClick={() => void start()}>{busy ? <RefreshCw className="is-spinning" size={15} /> : <Play size={15} />} 运行回测</button>
+  return <section className="page page--scroll research-workspace">
+    <header><h2>版本回测</h2><span>沪市普通主板 · 日频 · 现金长仓</span></header>
+    <section className="research-panel"><h3>创建回测</h3>
+      <p>决策在收盘后确定，下一根可成交行情执行。费用、滑点、数量及 T+1 规则随报告冻结。</p>
+      <fieldset className="research-form" disabled={busy}>
+        <label>回测类型<select value={mode} onChange={(event) => { const next = event.target.value as ReplayMode; setMode(next); setScope(next === 'FACTOR' ? 'FACTOR_HOLDOUT_REPLAY' : 'EXPLORATORY'); setResource(''); }}><option value="FACTOR">已发布 F1 因子</option><option value="USER_STRATEGY">已发布自定义策略</option></select></label>
+        <label>从已发布版本选择<select value="" onChange={(event) => { const item = choices[Number(event.target.value)]; setResource(item.id); setRevision(String(item.revision)); }}><option value="" disabled>也可直接填写 ID 和历史修订</option>{choices.map((item, index) => item.mode === mode && <option key={`${item.id}:${item.revision}`} value={index}>{item.label} · r{item.revision}</option>)}</select></label>
+        <label>资源 ID<input value={resource} onChange={(event) => setResource(event.target.value.trim())} placeholder="UUID" /></label>
+        <label>明确修订<input type="number" min="1" step="1" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
+        <label>数据快照 ID<input value={snapshot} onChange={(event) => setSnapshot(event.target.value.trim())} placeholder="已冻结的日频快照 UUID" /></label>
+        <label>回放范围<select value={scope} onChange={(event) => setScope(event.target.value as ReplayRequest['scope'])}>{mode === 'FACTOR' && <option value="FACTOR_HOLDOUT_REPLAY">原留出段复现</option>}<option value="EXPLORATORY">探索回放</option></select></label>
+        {!frozen && <><label>初始现金<input value={cash} onChange={(event) => setCash(event.target.value)} /></label><label>初始持仓数量<input value={position} onChange={(event) => setPosition(event.target.value)} /></label><label>佣金率<input value={commission} onChange={(event) => setCommission(event.target.value)} /></label><label>最低佣金<input value={minimumFee} onChange={(event) => setMinimumFee(event.target.value)} /></label><label>卖出税率<input value={tax} onChange={(event) => setTax(event.target.value)} /></label><label>滑点（bps）<input value={slippage} onChange={(event) => setSlippage(event.target.value)} /></label></>}
+      </fieldset>
+      {frozen && <p>沿用原独立验证的快照、初始现金、费用和映射，初始持仓为零；该留出段已经使用，复现不构成新的独立检验。</p>}
+      <div className="research-actions"><button disabled={!valid || busy} onClick={() => void start()}>创建回测任务</button><span role="status">{notice}</span></div>
     </section>
-    <section className="backtest-console__report">
-      <article className="backtest-console__equity-panel"><header><div><span className="eyebrow">EQUITY CURVE</span><h3>{run ? `${run.mode === 'factor' ? '因子' : '策略'}资金权益曲线` : '等待回测任务'}</h3></div>{run && <code>{run.snapshot_hash.slice(0, 12)}</code>}</header><div className="backtest-console__chart"><EquityCurve values={run?.equity_curve ?? []} /></div><footer>{run ? <><span>初始权益 {formatNumber(run.metrics.initial_equity)}</span><span>最终权益 {formatNumber(run.metrics.final_equity)}</span><span>成交 {run.metrics.trade_count ?? 0} 笔</span><span>{run.fill_policy}</span></> : <span>填写资金与持仓后执行回放</span>}</footer></article>
-      <aside className="backtest-console__metrics"><header><span className="eyebrow">PERFORMANCE</span><h3>资金与绩效</h3></header><div><span>净收益</span><strong className={(run?.metrics.net_profit ?? 0) >= 0 ? 'is-positive' : 'is-negative'}>{run ? formatNumber(run.metrics.net_profit) : '—'}</strong></div><div><span>总收益</span><strong className={(run?.metrics.total_return ?? 0) >= 0 ? 'is-positive' : 'is-negative'}>{run ? formatPercent(run.metrics.total_return) : '—'}</strong></div><div><span>Sharpe</span><strong>{run ? (run.metrics.sharpe ?? 0).toFixed(2) : '—'}</strong></div><div><span>最大回撤</span><strong>{run ? formatPercent(run.metrics.max_drawdown) : '—'}</strong></div><div><span>最终持仓</span><strong>{run ? formatNumber(run.final_position) : '—'}</strong></div></aside>
+    <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
+      {taskId && <p data-testid="replay-status">{taskId} · {task.value?.state ?? '读取中'} · 尝试 {task.value?.attempt_count ?? '—'}{task.value?.error_reason && ` · ${task.value.error_reason}`}</p>}
+      {task.error && <p className="research-error" role="alert">{task.error} <button onClick={task.refresh}>重新读取</button></p>}
+      <div className="research-history">{history.map((item) => <button key={item.run_id} aria-pressed={taskId === item.run_id} onClick={() => selectRun(item.run_id)}>{item.state} · r{item.request.revision} · {item.run_id.slice(-8)}</button>)}</div>
     </section>
-    <section className="backtest-console__audit"><ShieldCheck size={17} /><div><strong>可审计回放</strong><span>{run ? `快照 ${run.snapshot_id}；初始现金 ${formatNumber(run.initial_cash)}，初始持仓 ${formatNumber(run.initial_position)}。当前 MVP 不计费用和滑点，允许小数仓位及合成空头，结果仅作研究用途。` : '报告将记录快照哈希、初始资金、初始持仓、每笔成交、现金与仓位变动。'}</span></div></section>
-    <section className="backtest-console__trades"><header><div><span className="eyebrow">EXECUTION LEDGER</span><h3>买卖点与成交账本</h3></div><Activity size={16} /></header>{run?.trades.length ? <div className="backtest-console__trade-table backtest-console__trade-table--fills"><div><span>序号 / 时间</span><span>操作</span><span>成交数量</span><span>成交价</span><span>成交额</span><span>持仓变化</span><span>现金变化</span></div>{run.trades.map((trade) => <div key={trade.sequence}><span><b>{trade.sequence}</b><small>{new Date(trade.open_time).toLocaleString('zh-CN')}</small></span><span className={trade.side === 'BUY' ? 'is-positive' : 'is-negative'}>{trade.side}</span><span>{formatNumber(trade.quantity)}</span><span>{formatNumber(trade.price)}</span><span>{formatNumber(trade.notional)}</span><span>{formatNumber(trade.position_before)} → {formatNumber(trade.position_after)}</span><span>{formatNumber(trade.cash_before)} → {formatNumber(trade.cash_after)}</span></div>)}</div> : <p className="research-empty-state">完成回测后显示按目标仓位变化生成的真实回放买卖点。</p>}</section>
-    <p className="factor-mining-notice"><CircleAlert size={14} /> {notice}</p>
+    {task.value?.report && <BacktestReport key={taskId} report={task.value.report} hash={task.value.result_hash} runId={task.value.run_id} />}
+    <details className="research-panel"><summary>读取旧版报告</summary><p>旧报告按原版本保留，不在读取时改算。旧模型的费用和空头假设以原报告为准。</p><div className="research-actions"><label>旧报告 ID <input value={legacyId} onChange={(event) => setLegacyId(event.target.value)} /></label><button disabled={!legacyId || busy} onClick={() => void readLegacy()}>读取原报告</button></div>{legacy !== null && <pre>{JSON.stringify(legacy, null, 2)}</pre>}</details>
   </section>;
 }

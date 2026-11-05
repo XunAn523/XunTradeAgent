@@ -105,5 +105,14 @@ async def test_api_queues_explicit_revision_without_computing(fresh_database_url
             assert (await client.get("/v1/versioned-backtests" )).json()["total"] == 1
             assert (await client.post(f'/v1/versioned-backtests/{run["run_id"]}/cancel')).json()["run"]["state"] == "CANCELLED"
             assert (await client.get('/v1/versioned-backtests/'+str(uuid4()))).status_code == 404
+            assert (await client.get(f'/v1/versioned-backtests/{run["run_id"]}/report')).status_code == 409
+            completed=await repo.create(request(),"api-export-report")
+            grant=await repo.lease("report-export")
+            report={"unavailable":None,"numeric_representation":12.0,"cash":"1090.00"}
+            await repo.finish(completed["run_id"],str(grant["lease_token"]),state="SUCCEEDED",report=report)
+            exported=await client.get(f'/v1/versioned-backtests/{completed["run_id"]}/report')
+            assert exported.status_code==200 and 'attachment' in exported.headers['content-disposition']
+            from platforms.factor_hub.domain.mining_contracts import canonical_hash
+            assert canonical_hash(exported.json()['report'])==exported.json()['report_hash']
     finally:
         await repo.close()

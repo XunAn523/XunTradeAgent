@@ -1,7 +1,9 @@
 """Immutable version-specific reports, separate from legacy MVP reports."""
 from uuid import UUID
+import json
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import Response
 
 from platforms.trading_hub.adapters.backtest_repository import BacktestConflict
 from platforms.trading_hub.domain.backtest import BACKTEST_VERSION
@@ -64,3 +66,18 @@ async def attempts(run_id: UUID,repo=Depends(repository)):
     if await repo.get(str(run_id),include_report=False) is None:
         raise HTTPException(status_code=404,detail="Backtest was not found")
     return {"items":await repo.attempts(str(run_id))}
+
+
+@router.get("/{run_id}/report")
+async def download_report(run_id: UUID,repo=Depends(repository)):
+    try:
+        value = await repo.get(str(run_id))
+    except BacktestConflict as exc:
+        raise HTTPException(status_code=409,detail=str(exc)) from exc
+    if value is None:
+        raise HTTPException(status_code=404,detail="Backtest was not found")
+    if value["state"] != "SUCCEEDED":
+        raise HTTPException(status_code=409,detail="Backtest has no completed report")
+    raw = json.dumps({"run_id":value["run_id"],"report_hash":value["result_hash"],"report":value["report"]},
+        sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
+    return Response(raw,media_type="application/json",headers={"Content-Disposition":f'attachment; filename="backtest-{run_id}.json"'})

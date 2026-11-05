@@ -50,6 +50,8 @@ DSL 通过 `PreparedStrategy` 一次编译、缓存因果指标并累计计量�
 
 `GET /v1/versioned-backtests` 分页返回摘要，`GET /{run_id}` 返回校验 SHA-256 的持久报告，`?include_report=false` 只取进度，`GET /{run_id}/attempts` 查看尝试和资源测量，`POST /{run_id}/cancel` 幂等取消。历史报告在重启、后续新草稿或权限收紧后仍按原值读取；新任务必须重新授权。
 
+`GET /{run_id}/report` 下载含运行 ID、报告摘要和完整报告的 JSON 文件；服务端在验证持久哈希后编码，前端按原字节保存，不在浏览器重新编码数值。JSON 数值在不同语言中的字符串表示可能不同，因此不得通过浏览器重新 stringify 生成声称与原摘要一致的审计文件。校验文件时对其中 `report` 使用本项目 `canonical_hash`，与外层 `report_hash` 比较。
+
 在正常隔离配置中执行迁移后，独立终端启动：
 
 ```powershell
@@ -58,4 +60,6 @@ cd backend
 .\.venv\Scripts\python.exe -m apps.backtest_service.worker
 ```
 
-worker 使用与 API 相同的明确 PostgreSQL 和对象存储配置，`MVP_RESEARCH_BACKEND=postgres`；完整配置隔离遵循运行环境文档。`--once` 仅处理一次领取，用于服务检查和集成验收。回退先停止该 worker，保留新表与证据，旧报告不删除、不改算。回测页面与 Paper 统一记账仍按 S06 后续批次联合验收。
+worker 使用与 API 相同的明确 PostgreSQL 和对象存储配置，`MVP_RESEARCH_BACKEND=postgres`；完整配置隔离遵循运行环境文档。`--once` 仅处理一次领取，用于服务检查和集成验收。回退先停止该 worker，保留新表与证据，旧报告不删除、不改算。
+
+`/backtests` 已使用新任务入口，填写明确资源/修订和快照，选择留出复现或探索范围。探索回放可配置初始现金/数量及费用；留出复现沿用原冻结配置。报告展示哈希、范围、版本、实际采样、权益、费用、约束原因和分页账本，支持下载全部原始记录。旧报告通过独立只读入口保留，页面不再创建旧零费用模型回测。Paper 共用规则继续按 S06 后续批次联合验收。
