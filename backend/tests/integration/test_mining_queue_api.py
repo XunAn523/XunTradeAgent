@@ -33,6 +33,7 @@ async def test_mining_api_has_durable_pending_identity_conflicts_paging_and_canc
             cancelled=await client.post(f"/v1/factor-mining/runs/{run_id}/cancel")
             assert cancelled.json()["run"]["state"]=="CANCELLED"
             app.state.factor_mining_services.enabled=False
+            assert not (await client.get('/v1/factor-mining/capabilities')).json()['formal_mining_enabled']
             assert (await client.post("/v1/factor-mining/runs",json=config.canonical(),headers={"Idempotency-Key":"disabled-new-key"})).status_code==409
             assert (await client.get(f"/v1/factor-mining/runs/{run_id}")).status_code==200
     restarted=create_app()
@@ -58,4 +59,4 @@ async def test_mining_api_cannot_bypass_data_uses_or_claim_other_markets(fresh_d
             assert response.status_code==422
             assert (await client.get("/v1/factor-mining/runs")).json()["total"]==0
             capabilities=(await client.get("/v1/factor-mining/capabilities")).json()
-            assert capabilities["durable_queue_enabled"] and not capabilities["formal_mining_enabled"]
+            assert capabilities["durable_queue_enabled"] and capabilities["formal_mining_enabled"]

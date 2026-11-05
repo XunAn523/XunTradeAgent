@@ -85,18 +85,18 @@ F1 按合同、数据、注册表、搜索求值、评价、去重、任务恢�
 | 02 | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) |
 | 03 | 通过 | `17d9788`、`cfbcd6a` | [S03 验收](acceptance/03-data-policy-and-snapshots.md) |
 | 04 | 通过 | `380cd85`、`5838db0` | [S04 验收](acceptance/04-user-strategy-runtime.md) |
-| 05 | 实施中 | 分批实施 | [S05 验收](acceptance/05-factor-mining.md) |
+| 05 | 通过（F1 模板范围） | 分批实施及矩阵提交 | [S05 验收](acceptance/05-factor-mining.md)、[逐项矩阵](acceptance/05-f1-matrix.md) |
 | 06 | 实施中 | 共享组件、任务和报告页面 | [S06 验收](acceptance/06-backtest-correctness.md) |
 | 07 | 实施中 | Outbox 与持久化消费 | [S07 验收](acceptance/07-paper-loop-and-recovery.md) |
 | 08 | 实施中 | 首批共用 HTTP 和任务轮询 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md) |
 
 ## 第一批开发任务
 
-- [ ] 修复 `PUT` 预检，并从浏览器验证草稿保存和读取。
-- [ ] 将 API、worker 和测试统一到项目解释器。
-- [ ] 建立无本机配置依赖的后端与前端 CI。
-- [ ] 更新根目录和前后端 README 的功能状态。
-- [ ] 确定数据用途策略及历史快照的兼容方式。
-- [ ] 冻结 F1 因子挖掘合同、标签和分段，修正候选自动标记验证通过的边界。
-- [ ] 建立模板参数搜索、独立求值和评价的固定样例，记录实际特征和算子摘要。
-- [ ] 提前修复 Outbox 过期租约和消费进度提交问题，再启用自动 Paper 闭环。
+- [x] 修复 `PUT` 预检，并从浏览器验证草稿保存和读取。
+- [x] 将 API、worker 和测试统一到项目解释器。
+- [x] 建立无本机配置依赖的后端与前端 CI。
+- [x] 更新根目录和前后端 README 的功能状态。
+- [x] 确定数据用途策略及历史快照的兼容方式。
+- [x] 冻结 F1 因子挖掘合同、标签和分段，修正候选自动标记验证通过的边界。
+- [x] 建立模板参数搜索、独立求值和评价的固定样例，记录实际特征和算子摘要。
+- [x] 提前修复 Outbox 过期租约和消费进度提交问题，再启用自动 Paper 闭环。

@@ -96,7 +96,8 @@ class FactorLibrary:
         snapshot=await self.snapshots.authorize(str(row["dataset_snapshot_id"]),DataUse.FACTOR)
         metrics=decoded(row["revision_metrics"])
         run=await self.repository.get(metrics["run_id"])
-        if run is None or run["state"]!="SUCCEEDED" or run["summary"].get("selection_hash")!=row["selection_hash"]:
+        if (run is None or run["state"]!="SUCCEEDED" or run["summary"].get("selection_hash")!=row["selection_hash"]
+                or canonical_hash(run['request'])!=run['request_hash']):
             raise MiningConflict("factor revision has no complete immutable mining result")
         report=await self.artifacts.get(str(row["report_artifact_id"]),run_id=run["run_id"],request_hash=run["request_hash"],
             role="report."+str(metrics["trial_sequence"]),expected_hash=row["report_hash"])

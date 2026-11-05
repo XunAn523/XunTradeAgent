@@ -6,7 +6,7 @@ EastMoney 的公开行情 CDN 可能对个别编号节点（如 `82.push2`）直
 
 ## 本地运行
 
-用户策略可对指定发布修订和固定快照进行单次研究评估并读取持久化结果，见[求值合同](../docs/development/user-strategy-runtime.md)。因子修订引用及自动 Paper 路由仍分别等待第五、七步联合验收。
+用户策略可对指定发布修订和固定快照进行单次研究评估并读取持久化结果，支持冻结因子修订及真实持仓反馈，见[求值合同](../docs/development/user-strategy-runtime.md)。自动 Paper 路由继续按第七步验收。
 
 数据用途和快照预检见[服务端合同](../docs/development/data-use-and-preflight.md)。公共行情可用于观察和冻结后的研究，Paper/订单权限独立校验；旧无来源证明的快照保留读取，新执行重新冻结。新接口 `POST /v1/factor-data-preflight` 返回 F1 分段与拒绝原因，不以运行下限替代正式评价门槛。
 
@@ -69,7 +69,7 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 
 执行 `python -m scripts.migrate` 后，`CATALOG_BACKEND=postgres` 会默认启用 `WATCHLIST_BACKEND=postgres`，将自选写入 PostgreSQL。无 PostgreSQL 的本地启动仍使用进程内存回退，方便前端开发但重启后不保留收藏。
 
-东财 Provider 的质量标签为 `DISPLAY_ONLY`，Agent 另有 `LIVE_OBSERVATION` 观察模式；数据用途判断目前分布在多个配置入口，待统一。正式因子研究和 Paper 必须按明确来源用途及验证协议检查，不能仅凭能够获取行情就认定可执行。详见[数据用途优化方案](../docs/development/optimization/03-documentation-and-data-policy.md)。
+东财 Provider 的质量标签为 `DISPLAY_ONLY`，Agent 另有 `LIVE_OBSERVATION` 观察模式；数据用途已通过统一服务端策略和快照证明校验。公共来源可用于观察和冻结研究，Paper/订单另行授权，未知来源不默认允许。详见[数据用途合同](../docs/development/data-use-and-preflight.md)。
 
 ## Agent 两阶段分析与审计
 
@@ -105,17 +105,17 @@ LLM 路径严格执行“市场诊断 → 策略文件路由与历史经验 → 
 
 ## 因子挖掘与研究发布
 
-当前 `factor_hub` 有三个固定公式的确定性基线，以及可选 AlphaMaster 独立工作进程。持久化路径冻结规范数据快照，保存候选、因子修订和研究发布；进度、取消和历史查询已有 API。完整的预检、参数搜索、独立评价、去重及恢复仍按[功能设计](../docs/architecture/factor-mining.md)实施。
+F1 已接通规范快照、五类有限模板、独立进程搜索/验证、去重、因子库、指定修订发布及原执行器重算。DSL 引用和版本回测固定原修订与映射。逐项证据见 [F1 矩阵](../docs/development/optimization/acceptance/05-f1-matrix.md)。
 
-现有入口：
+新研究入口：
 
-- `GET /v1/factor-capabilities`、`GET /v1/factor-engines`。
-- `POST /v1/factor-runs`、`GET /v1/factor-runs`、`GET /v1/factor-runs/active`。
-- `GET /v1/factor-runs/{run_id}`、`POST /v1/factor-runs/{run_id}/cancel`。
-- `GET /v1/factors`、`POST /v1/factors/{factor_id}/publish`、`DELETE /v1/factors/{factor_id}`。
+- `/v1/factor-mining/capabilities`、`/validate-request`、`/preflight`。
+- `/v1/factor-mining/runs` 及指定运行的取消、事件、trials 和按需详情。
+- `/v1/factor-mining/factors`、指定修订的详情/引用/重算/撤销及 `/publications`。
+- `/v1/versioned-backtests`：指定修订的原留出复现或探索任务。
 
-当前创建请求使用来源、单一标的、周期、40 至 10000 根数据、引擎及训练预算。内存模式执行确定性基线；AlphaMaster 要求可选依赖、外部引擎目录、PostgreSQL 持久化快照及独立工作进程。引擎返回 `READY` 目前主要表示运行依赖就绪，不等同于正式评价协议验收。
+默认 `FACTOR_MINING_ENABLED=0`。启用 PostgreSQL、执行现有全部迁移、配置产物存储后，分别启动 API 与 `python -m apps.factor_mining_service.worker`；回测另启 `python -m apps.backtest_service.worker`。API 不隐式启动计算。正式研究还需要匹配的交易日历、来源与单位证明，以及至少 120/40/40 个有效样本。
 
-当前候选状态和报告有自动标记验证通过的路径，新版必须由独立评价服务决定。已存在的旧记录保留兼容读取，不据此自动授予新标准发布资格。新增配置、预检、报告和指定修订发布的协议见设计文档，尚不能按现有 API 调用。
+旧 `/v1/factor-runs` 的确定性基线新结果为 DRAFT/LEGACY/NOT_RUN，旧状态及报告保持读取，旧发布接口不能绕过 F1 报告门槛。AlphaMaster 为 NOT_ENABLED，不因依赖就绪而启用新搜索。完整请求、分页、预算、发布与回退见 [F1 合同](../docs/development/factor-mining-contract.md)。
 
 实施见[第五步方案](../docs/development/optimization/05-factor-runtime-consistency.md)，验证见[因子挖掘验收清单](../docs/development/factor-mining-acceptance.md)。

@@ -1,4 +1,4 @@
-"""F1 contract preview; durable execution is enabled after worker acceptance."""
+"""Verified F1 template research, explicit publication and historical reads."""
 from fastapi import APIRouter,Depends,HTTPException,Header,Query
 from uuid import UUID
 import re
@@ -9,7 +9,7 @@ from apps.factor_mining_service.bootstrap import FactorMiningServices
 from platforms.data_hub.application.data_policy import authorize_source
 
 from platforms.data_hub.domain.data_use import DataUse, require_data_use
-from platforms.factor_hub.domain.mining_contracts import MiningRequest, PublishRevision, CONTRACT_VERSION,Contract
+from platforms.factor_hub.domain.mining_contracts import MiningRequest, PublishRevision, CONTRACT_VERSION,Contract,RUNTIME_POLICY
 from platforms.factor_hub.domain.registry import registry_manifest
 from platforms.factor_hub.domain.template_search import template_count
 
@@ -19,10 +19,11 @@ router = APIRouter(prefix="/v1/factor-mining", tags=["factor-mining"])
 
 @router.get("/capabilities")
 async def capabilities(services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
-    return {"contract_version": CONTRACT_VERSION, "formal_mining_enabled": False,
+    return {"contract_version": CONTRACT_VERSION, "formal_mining_enabled":services.enabled and services.repository is not None,
+            'formal_protocol_supported':True,'runtime_policy':RUNTIME_POLICY,
             "durable_queue_enabled":services.enabled and services.repository is not None,
             "modes": ["TIMESERIES_SINGLE"], "engines": [{"engine_id": "template_search_v1",
-            "runtime_status": "READY", "protocol_status": "IMPLEMENTING"},
+            "runtime_status": "READY", "protocol_status": "PASSED"},
             {"engine_id": "deterministic_baseline_v1", "runtime_status": "READY", "protocol_status": "LEGACY_COMPATIBILITY"},
             {"engine_id": "alpha_master_rl_v1", "protocol_status": "NOT_ENABLED"}],
             "registry": registry_manifest(), "publication_schema": PublishRevision.model_json_schema()}
@@ -35,7 +36,8 @@ async def validate_request(request: MiningRequest) -> dict:
     return {"contract_version": CONTRACT_VERSION, "request": request.canonical(),
             "request_hash": request.request_hash(), "configured_attempts": template_count(request),
             "registry": registry_manifest(), "formal_mining_enabled": False,
-            "message": "配置已校验；完整搜索、独立评价和发布仍待任务服务联合验收。"}
+            'validation_only':True,'formal_protocol_supported':True,
+            "message": "配置结构已校验；请运行数据预检，以已冻结请求创建独立研究任务。"}
 
 
 def queue(services:FactorMiningServices):

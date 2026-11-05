@@ -11,7 +11,7 @@ from platforms.data_hub.domain.data_use import DataUse
 from platforms.factor_hub.adapters.mining_finalizer import MiningFinalizer
 from platforms.factor_hub.adapters.phase_executor import execute_phase
 from platforms.factor_hub.adapters.postgres_mining_repository import LeaseLost,CancellationRequested,decoded
-from platforms.factor_hub.domain.mining_contracts import MiningRequest,RUNTIME_POLICY
+from platforms.factor_hub.domain.mining_contracts import MiningRequest,RUNTIME_POLICY,canonical_hash
 from platforms.factor_hub.domain.registry import registry_manifest
 
 
@@ -84,6 +84,8 @@ class MiningWorker:
     async def _run(self,grant,heartbeat):
         run_id,token=str(grant["run_id"]),str(grant["lease_token"])
         request=MiningRequest.model_validate(grant["request_json"])
+        if request.request_hash()!=grant['request_hash'] or canonical_hash(grant['request_json'])!=grant['request_hash']:
+            raise PhaseStopped('FAILED','REQUEST_HASH_MISMATCH')
         if grant["registry_manifest"]!=registry_manifest():
             raise PhaseStopped("FAILED","REGISTRY_IMPLEMENTATION_CHANGED")
         async def put(role,payload):

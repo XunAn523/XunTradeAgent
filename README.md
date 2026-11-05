@@ -6,7 +6,7 @@
 
 MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
-已验收策略保存、独立环境和 CI、数据用途及快照边界。因子独立评价、自定义策略执行和完整 Paper 恢复仍按优化文档推进。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
+已接通并验证策略保存、独立环境和 CI、数据用途/快照、自定义 DSL，以及 F1 模板挖掘、独立评价、指定修订发布和版本回测。Paper 共用记账、自动路由与完整恢复、全量前端性能仍按优化文档推进。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
 
 主要目录：
 
@@ -22,7 +22,9 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 ## 因子挖掘
 
-现有 `/factors` 页面已接入三个固定公式的基线搜索，以及可选 AlphaMaster 强化学习工作进程。完整功能在此基础上增加数据预检、模板参数搜索、独立验证、候选去重、因子库、指定版本发布和策略复用。现有计算成功与候选状态不代表已经完成新标准的独立评价。
+`/factors` 提供完整配置预检、五类有限模板搜索、训练/选择验证/最终留出、去重、因子库、明确修订发布、原公式重算和策略引用。任务由独立 worker 领取，具备持久化预算、取消、租约、硬退出恢复和 SHA 产物证明；指定修订可由 DSL 与版本回测复用。入口与操作见 [F1 合同](docs/development/factor-mining-contract.md)，逐项证据见 [F1 矩阵](docs/development/optimization/acceptance/05-f1-matrix.md)。
+
+默认研究开关关闭；启用 PostgreSQL、完整迁移、合格快照和独立 worker 后使用。旧三个固定公式只保留 LEGACY 计算/历史，不能经旧接口正式发布。AlphaMaster 新搜索为 NOT_ENABLED，F2/F3 仍为扩展；研究发布不会自动创建 Paper 订单。
 
 - [功能设计](docs/architecture/factor-mining.md)：范围、数据、搜索、评价、存储、接口和工作台。
 - [实施方案](docs/development/optimization/05-factor-runtime-consistency.md)：FM01 至 FM10 十项任务及依赖。

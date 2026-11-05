@@ -2,11 +2,13 @@
 
 XunTradeAgent 的因子挖掘功能负责从已冻结的研究数据中搜索公式，评价候选的有效性与重复程度，保存可复算证据，并把经过验证的因子版本交给策略和回测。目标是形成“数据准备 → 搜索 → 独立验证 → 因子库 → 策略引用”的完整功能。
 
-本设计更新于 2026 年 11 月 5 日。它是对现有基线搜索和 AlphaMaster 适配的扩展方案，新增接口字段、状态阶段和发布门槛均待实施。实施顺序见[第五步优化方案](../development/optimization/05-factor-runtime-consistency.md)，逐项验证见[因子挖掘验收清单](../development/factor-mining-acceptance.md)。
+本设计更新于 2026 年 11 月 6 日。F1 模板搜索、独立验证、因子库、指定修订发布、策略与回测复用及工作台已接通；实施记录见[第五步验收](../development/optimization/acceptance/05-factor-mining.md)，逐项证据见[F1 矩阵](../development/optimization/acceptance/05-f1-matrix.md)。AlphaMaster 新搜索、F2/F3 扩展尚未启用。
 
 因子功能与其他七个步骤的依赖、联合验收和整体完成条件，统一见[完整优化实施与验收文档](../development/optimization/complete-optimization-plan.md)。
 
-## 当前实现与缺口
+## 初始实现与改造目标
+
+下表保留本轮优化开始时的基线，当前实现和验收状态以以上合同及记录为准。
 
 | 能力 | 当前实现 | 本次补充目标 |
 | --- | --- | --- |

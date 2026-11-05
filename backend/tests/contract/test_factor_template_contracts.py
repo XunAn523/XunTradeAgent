@@ -119,7 +119,7 @@ def test_publication_contract_requires_exact_revision_report_and_research_channe
             PublishRevision.model_validate({**payload, **override})
 
 
-def test_contract_preview_exposes_real_registry_without_claiming_formal_readiness():
+def test_contract_validation_is_separate_from_verified_protocol_and_enabled_runtime():
     from fastapi.testclient import TestClient
     from apps.api.src.main import create_app
     with TestClient(create_app()) as client:
@@ -127,10 +127,14 @@ def test_contract_preview_exposes_real_registry_without_claiming_formal_readines
         response = client.post("/v1/factor-mining/validate-request", json=body)
         assert response.status_code == 200 and response.json()["configured_attempts"] == 2
         assert response.json()["formal_mining_enabled"] is False
+        assert response.json()['validation_only'] and response.json()['formal_protocol_supported']
         bad = client.post("/v1/factor-mining/validate-request", json={**body, "engine_id": "unknown"})
         assert bad.status_code == 422
         capabilities = client.get("/v1/factor-mining/capabilities").json()
         assert capabilities["registry"] == registry_manifest()
+        assert capabilities['formal_protocol_supported'] and not capabilities['formal_mining_enabled']
+        assert capabilities['engines'][0]['protocol_status']=='PASSED'
+        assert capabilities['runtime_policy']=='owned-process-db-clock-admission-v3'
         assert capabilities["engines"][-1]["protocol_status"] == "NOT_ENABLED"
 
 

@@ -1,12 +1,12 @@
 # F1 挖掘合同与模板求值 v1
 
-已接通合同、注册表、持久化任务、独立计算进程、评价、因子登记、指定修订发布与公式重算。策略/回测复用及工作台仍在实施，`formal_mining_enabled=false`；环境 READY 只说明组件可调用。
+F1 合同、注册表、持久化任务、独立计算、评价、去重、因子登记、指定修订发布、公式重算、策略/回测复用及工作台已通过首版验收，见 [36 项矩阵](optimization/acceptance/05-f1-matrix.md)。`capabilities` 的模板协议状态为 PASSED；`formal_mining_enabled` 仅在研究开关和 PG 持久化均启用时为 true，默认关闭。环境 READY 与协议通过分别表达，AlphaMaster 为 NOT_ENABLED。
 
 ## 请求与身份
 
 `factor-mining.v1` 仅接受 `TIMESERIES_SINGLE` 和 `template_search_v1`。输入为一个固定 snapshot ID，或一个待准备的来源请求，两者不能同时使用。请求显式包含研究系列 ID、种子、模板、预热和标签分段、独立评价门槛、资源预算以及费用和市场参数。未知版本、F2、未知引擎或字段拒绝，不静默采用默认兼容模式。
 
-默认配置包含 18 次模板组合，最大尝试 64、公式节点 32、时间 30 秒、内存 512 MiB、并发 1。重复和失败同样占用尝试数；取消与预算耗尽分开。worker 已通过真实资源故障、四阶段中断恢复及登记事务验收，完整交付仍需工作台、策略及回测联合验收。
+默认配置包含 18 次模板组合，最大尝试 64、公式节点 32、时间 30 秒、内存 512 MiB、并发 1。枚举顺序固定，种子保存于请求，不宣称随机提案。重复和失败同样占用尝试数；取消与预算耗尽分开。worker 已通过默认完整组合、真实资源故障、四阶段中断、硬退出恢复及登记事务验收。
 
 默认正式研究分段至少需要训练 120、选择验证 40、最终留出 40 个有效样本；较小固定样例使用显式 `TECHNICAL_TEST`，不能伪装正式评价。模板要求的最大回看不能超过配置预热。请求哈希绑定实际费用、滑点、分段、门槛、预算与种子，不能只使用几个引擎标签。
 
@@ -26,12 +26,12 @@
 
 冻结公式的身份包含引擎、求值器、参数、特征和算子摘要，独立于某个数据快照。重算只解释该公式；注册表或版本不兼容时拒绝。三个旧固定公式保留兼容语义，不与新模板引擎自动合并。AlphaMaster 未通过此协议的真实独立验收，当前标记 NOT_ENABLED，不以安装依赖宣称正式支持。
 
-## API 预览和状态
+## API 合同和状态
 
 - `GET /v1/factor-mining/capabilities`：返回版本、实际注册表、引擎协议状态和指定修订发布合同。
 - `POST /v1/factor-mining/validate-request`：校验配置并返回规范请求、摘要和组合数量，不启动任务。
 
-已接通的持久化队列接口包括 `POST/GET /v1/factor-mining/runs`、`GET /runs/{id}`、`POST /runs/{id}/cancel` 及 `GET /runs/{id}/events`，均在该前缀下。创建需要 Idempotency-Key；分页 limit 最大 100，列表仅返回摘要，不带大序列。默认 `FACTOR_MINING_ENABLED=0`，显式启用且 PostgreSQL 已迁移至 0027 后可排队，关闭开关仍可读取和取消已有任务。worker 全链路验收前正式挖掘标志保持 false。
+持久化队列接口包括 `POST/GET /v1/factor-mining/runs`、`GET /runs/{id}`、`POST /runs/{id}/cancel` 及 `GET /runs/{id}/events`，均在该前缀下。创建需要 Idempotency-Key；分页 limit 最大 100，列表仅返回摘要，不带大序列。默认 `FACTOR_MINING_ENABLED=0`，执行全部现有迁移并显式启用 PG 研究后可排队，关闭开关仍可读取和取消已有任务。`validate-request` 仅校验结构，其兼容字段 `formal_mining_enabled=false` 和 `validation_only=true` 不授予数据或执行资格；实际运行能力以 `capabilities` 和完整预检为准。
 
 新任务合同的终态为 SUCCEEDED、FAILED、CANCELLED、BUDGET_EXHAUSTED；PENDING、WAITING_FOR_DATA、RUNNING、VALIDATING 为非终态。旧 API 的 COMPLETED 对应其数据库 SUCCEEDED，只在兼容入口保留。阶段、候选评价状态和发布状态分别表达。新候选为 CANDIDATE/NOT_RUN，搜索完成不能代替独立报告。
 
@@ -66,11 +66,13 @@ DSL 引用见[用户策略合同](user-strategy-runtime.md)，需执行 `0028`�
 
 ## 任务 worker
 
-在项目声明的 Python 环境中安装锁定的 `dev`、`storage` 依赖，执行至迁移 0027。显式配置 PostgreSQL 和产物存储、设置 `MVP_RESEARCH_BACKEND=postgres`、`FACTOR_MINING_ENABLED=1` 后，在 `backend` 运行 `python -m apps.factor_mining_service.worker`；`--once` 处理至多一个可领取任务。Windows `scripts/start_local_workers.ps1` 仅在进程环境显式启用该开关时增加挖掘 worker。API 不隐式启动 worker。
+在项目声明的 Python 环境中安装锁定的 `dev`、`storage` 依赖，执行全部现有迁移。显式配置 PostgreSQL 和产物存储、设置 `MVP_RESEARCH_BACKEND=postgres`、`FACTOR_MINING_ENABLED=1` 后，在 `backend` 运行 `python -m apps.factor_mining_service.worker`；`--once` 处理至多一个可领取任务。Windows `scripts/start_local_workers.ps1` 仅在进程环境显式启用该开关时增加挖掘 worker。API 不隐式启动 worker。
 
 准备阶段单独接收数据库和存储配置，不能把这些配置传入搜索或验证阶段。准备结果包含实际请求分段参数的预检和已登记交易时段；缺少日历会失败。源数据不足时任务保留 ID 进入有独立截止时间的 WAITING_FOR_DATA。准备本次执行上限 30 秒；搜索、验证及重启共用原计算起点和总墙钟预算。
 
 SEARCHING 中断后显式重新搜索，保留已消费次数、快照和计算起点；FREEZING/VALIDATING 恢复同一个冻结，不能重选；FINALIZING 从已验证产物重试登记。无法验证冻结产物时失败，不自动重搜。留出授权先落库，真正交给验证前登记 READ。最终产物、因子修订、报告和 outbox 持久化成功后才写 SUCCEEDED；数据库阶段失败整体回滚，保留对象证据用于排查。
+
+领取后立即校验规范请求与已保存摘要，失配返回 REQUEST_HASH_MISMATCH，尚未读取新的留出。最终登记事务再次检查当前请求，发布资格也检查完整请求摘要；缺失/损坏冻结对象明确失败。零入选任务遵守相同身份与预算检查。
 
 ## 共享成交参数
 
@@ -100,6 +102,6 @@ F1 因子库分页列出每个具体修订，独立报告详情展示原引擎�
 
 搜索前缀原始值、已发布公式原始值、选择验证成本权益、最终留出成本权益有独立标签。因子无效掩码保留原 K 线序号，图表断开路径，不填零、不压缩时间轴，也不通过缺口连线。常数、样本不足及零候选保留实际状态，不格式化为伪造分数。
 
-`GET /v1/factor-mining/legacy-history` 分页返回旧任务和旧因子元数据，不附值序列，标记 `LEGACY` 且不能作为正式发布证明。工作台提供原任务只读入口，旧状态保持原值，不把旧 PASSED 升级为 F1 独立通过。旧创建/验证路径的进一步收敛与完整 F1 矩阵仍以验收记录为准。
+`GET /v1/factor-mining/legacy-history` 分页返回旧任务和旧因子元数据，不附值序列，标记 `LEGACY` 且不能作为正式发布证明。工作台提供原任务只读入口，旧状态保持原值，不把旧 PASSED 升级为 F1 独立通过。旧基线新计算只生成 DRAFT/NOT_RUN，旧发布接口拒绝绕过独立报告；历史 AlphaMaster GET 不训练或登记新修订。
 
 新工作台与版本回测复用共用 HTTP 和任务 hooks。上一轮完成后才安排下一次轮询；切换和卸载取消，终态停止；明确的 4xx 业务拒绝停止自动重试，暂时网络失败退避。历史和因子库在当前任务终态后刷新，原始序列不随进度轮询返回。

@@ -31,6 +31,9 @@ class MiningFinalizer:
             if report!=item["report"] or values!={"definition":item["definition"],"values":item["values"],"snapshot_hash":prepared["snapshot"]["snapshot_hash"]}:
                 raise ValueError("registered output objects differ from independent validation")
         async with self.repository.owned(run_id,token) as (connection,row):
+            current=json.loads(row['request_json']) if isinstance(row['request_json'],str) else row['request_json']
+            if request.request_hash()!=row['request_hash'] or canonical_hash(current)!=row['request_hash']:
+                raise ValueError('mining request changed before final registration')
             if row["stage"]!="FINALIZING":
                 raise ValueError("factor registration requires the finalizing checkpoint")
             if searched["selection_hash"]!=canonical_hash(searched["selected"]):
