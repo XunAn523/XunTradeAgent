@@ -12,6 +12,7 @@ class HistoryRead:
     bars: tuple[CanonicalMarketBar, ...]
     high_watermark: dict[str, int]
     quality_summary: dict[str, int]
+    read_authority: str = "CANONICAL_FACTS"
 
 
 class CanonicalHistoryReader(Protocol):

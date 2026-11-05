@@ -1,4 +1,5 @@
 from dataclasses import replace
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -47,3 +48,24 @@ def test_snapshot_rejects_incompatible_history(violation):
     }[violation]
     with pytest.raises(ValueError):
         DatasetSnapshotService._validate_history(request, (bar, bad))
+
+
+@pytest.mark.parametrize("changes", [{"open": Decimal("NaN")}, {"high": Decimal("1")},
+    {"volume": Decimal("-1")}, {"revision": 0}, {"revision": True}])
+def test_snapshot_rejects_invalid_canonical_numeric_input(changes):
+    request, bars = inputs()
+    with pytest.raises(ValueError, match="invalid OHLC"):
+        DatasetSnapshotService._validate_history(request, (replace(bars[1], **changes),))
+
+
+async def test_cache_and_fact_reads_preserve_the_same_content_and_quality():
+    request, bars = inputs()
+    query = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(bars=bars)))
+    cache = DatasetSnapshotService(database_url="", artifact_store=None, query_bars=query, history_reader=None)
+    expected = bars[1:4]
+    reader = SimpleNamespace(read_closed_bars=AsyncMock(return_value=HistoryRead(expected,
+        {bar.open_time.isoformat(): bar.revision for bar in expected}, {"AVAILABLE": 3})))
+    fact = DatasetSnapshotService(database_url="", artifact_store=None, query_bars=query, history_reader=reader)
+    cached, persisted = await cache._load_history(request), await fact._load_history(request)
+    assert cached.bars == persisted.bars and cached.quality_summary == persisted.quality_summary
+    assert cached.high_watermark == persisted.high_watermark

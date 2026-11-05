@@ -85,7 +85,7 @@ F1 按合同、数据、注册表、搜索求值、评价、去重、任务恢�
 | 02 | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) |
 | 03 | 通过 | `17d9788`、`cfbcd6a` | [S03 验收](acceptance/03-data-policy-and-snapshots.md) |
 | 04 | 实施中 | 本批基础求值提交 | [S04 验收](acceptance/04-user-strategy-runtime.md) |
-| 05 | 待实施 | — | — |
+| 05 | 实施中 | 分批实施 | [S05 验收](acceptance/05-factor-mining.md) |
 | 06 | 待实施 | — | — |
 | 07 | 待实施 | — | — |
 | 08 | 待实施 | — | — |

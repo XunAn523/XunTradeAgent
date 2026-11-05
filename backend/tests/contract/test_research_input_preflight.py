@@ -64,3 +64,10 @@ def test_final_holdout_changes_do_not_change_search_partitions():
     assert first["segments"]["train"] == second["segments"]["train"]
     assert first["segments"]["validation"] == second["segments"]["validation"]
     assert first["segments"]["holdout"] != second["segments"]["holdout"]
+
+
+def test_preliminary_warmup_data_is_not_silently_treated_as_available():
+    bars, calendar = fixture()
+    bars[48]["quality_status"] = "PRELIMINARY"
+    report = preflight(bars, calendar, InputProtocol())
+    assert any(row["calendar_index"] == 50 and row["reason"] == "INVALID_LABEL_INPUT" for row in report["excluded"])

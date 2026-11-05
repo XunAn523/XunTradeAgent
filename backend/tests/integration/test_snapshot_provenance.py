@@ -12,6 +12,7 @@ from platforms.data_hub.application.snapshot_service import DatasetSnapshotServi
 from platforms.data_hub.application.data_policy import resolve_profile
 from platforms.data_hub.domain.data_use import DataUse, DataUseDeniedError, require_data_use
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.ports.history_reader import HistoryRead
 from platforms.factor_hub.application.postgres_research_service import PostgresResearchService
 from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
 
@@ -31,6 +32,17 @@ async def test_snapshot_provenance_survives_restart_and_current_restrictions(fre
     descriptor = await snapshots.create(request, idempotency_key="provenance-fixed-input")
     assert descriptor["provenance"]["data_use"]["allowed_uses"] == ["OBSERVE", "FACTOR", "BACKTEST"]
     assert descriptor["provenance"]["calendar"]["timezone"] == "Asia/Shanghai"
+    reader = SimpleNamespace(read_closed_bars=AsyncMock(return_value=HistoryRead(bars,
+        {bar.open_time.isoformat(): bar.revision for bar in bars}, {"AVAILABLE": len(bars)})))
+    fact_snapshots = DatasetSnapshotService(database_url=fresh_database_url, artifact_store=store,
+        query_bars=query, history_reader=reader)
+    try:
+        fact = await fact_snapshots.create(request, idempotency_key="provenance-fact-path")
+        assert fact["snapshot_id"] == descriptor["snapshot_id"]
+        with pytest.raises(ValueError, match="different snapshot request"):
+            await fact_snapshots.create(replace(request, max_bars=59), idempotency_key="provenance-fact-path")
+    finally:
+        await fact_snapshots.close()
     await snapshots.authorize(descriptor["snapshot_id"], DataUse.BACKTEST)
     research = PostgresResearchService(query, None, database_url=fresh_database_url, artifact_store=store, snapshots=snapshots)
     preflight = await research.preflight_data(descriptor["snapshot_id"])

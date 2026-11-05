@@ -77,8 +77,8 @@ def preflight(bars: list[dict], expected_opens: list[str], protocol: InputProtoc
             signal, entry_bar, exit_bar = bars[index], bars[entry], bars[exit_]
             prices = [float(entry_bar["open"]), float(exit_bar["open"])]
             if (not all(math.isfinite(price) and price > 0 for price in prices)
-                    or not all(bar.get("is_closed") and bar.get("quality_status") == "AVAILABLE"
-                               for bar in (signal, entry_bar, exit_bar))):
+                    or not all(bars[lookup[value]].get("is_closed") and bars[lookup[value]].get("quality_status") == "AVAILABLE"
+                               for value in needed)):
                 result["excluded"].append({"calendar_index": position, "segment": name, "reason": "INVALID_LABEL_INPUT"})
                 continue
             if datetime.fromisoformat(str(signal["close_time"])) > calendar[entry_position]:

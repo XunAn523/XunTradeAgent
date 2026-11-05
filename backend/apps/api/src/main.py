@@ -22,6 +22,7 @@ from apps.snapshot_service.bootstrap import build_snapshot_services
 from apps.strategy_service.bootstrap import build_strategy_authoring_services
 from apps.api.src.routers.mvp import router as mvp_router
 from apps.api.src.routers.strategy_authoring import router as strategy_authoring_router
+from apps.api.src.routers.factor_mining import router as factor_mining_router
 from platforms.shared.kernel.errors import DataHubError
 
 
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(snapshots_router)
     app.include_router(mvp_router)
     app.include_router(strategy_authoring_router)
+    app.include_router(factor_mining_router)
     return app
 
 

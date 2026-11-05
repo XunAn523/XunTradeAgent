@@ -16,4 +16,6 @@
 
 未完成：S04.6 的指定因子修订引用与第五步重算联合验收；S04 主步骤待该项完成后再判定。可选 AlphaMaster、F2/F3 和自动 Paper 不在本批通过范围。
 
+基础求值实施提交 `380cd85` 的 [Actions 42064269981](https://github.com/XunAn523/XunTradeAgent/actions/runs/42064269981) 五个任务全部成功，包括 Linux/Windows 基础、前端、PG/浏览器和 ClickHouse；S04.1 至 S04.5 及单次评估界面通过。主步骤继续等待因子修订引用。
+
 复验入口：`backend/tests/contract/test_user_strategy_evaluator.py`、`backend/tests/integration/test_user_strategy_runtime.py` 和 `backend/tests/e2e/test_strategy_authoring_browser.py`。输入、版本和规则清单见[研究求值合同](../../user-strategy-runtime.md)。

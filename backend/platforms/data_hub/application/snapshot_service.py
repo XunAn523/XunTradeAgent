@@ -113,7 +113,8 @@ class DatasetSnapshotService:
         existing = await self._find_existing(snapshot_hash)
         if existing is not None:
             await self.authorize(existing["snapshot_id"], DataUse.FACTOR)
-            return existing
+            resource_id = await self._remember_idempotency(idempotency_key, request_hash, existing["snapshot_id"])
+            return await self._descriptor(resource_id)
 
         snapshot_id = new_uuid7()
         first_open_at = datetime.fromisoformat(str(rows[0]["open_time"]))
@@ -162,7 +163,8 @@ class DatasetSnapshotService:
                     "select snapshot_id from market.dataset_snapshots where snapshot_hash = $1", snapshot_hash
                 )
                 if str(created_id) != snapshot_id:
-                    return await self._descriptor(str(created_id))
+                    resource_id = await self._remember_idempotency(idempotency_key, request_hash, str(created_id), connection=connection)
+                    return await self._descriptor(resource_id, connection=connection)
                 await connection.execute(
                     """
                     insert into market.dataset_snapshot_members (
@@ -202,16 +204,8 @@ class DatasetSnapshotService:
                 await self._outbox.append(
                     event, aggregate_type="dataset_snapshot", aggregate_id=snapshot_id, connection=connection
                 )
-                await connection.execute(
-                    """
-                    insert into core.idempotency_keys (
-                        tenant_id, scope, idempotency_key, request_hash, resource_type, resource_id, expires_at
-                    ) values ($1::uuid, 'market.snapshot.create', $2, $3, 'dataset_snapshot', $4, now() + interval '7 days')
-                    on conflict (tenant_id, scope, idempotency_key) do nothing
-                    """,
-                    LOCAL_TENANT_ID, idempotency_key, request_hash, snapshot_id,
-                )
-        return await self._descriptor(snapshot_id)
+                resource_id = await self._remember_idempotency(idempotency_key, request_hash, snapshot_id, connection=connection)
+        return await self._descriptor(resource_id)
 
     async def get(self, snapshot_id: str) -> dict[str, Any] | None:
         pool = await self._get_pool()
@@ -267,7 +261,7 @@ class DatasetSnapshotService:
                 if row is None:
                     raise ValueError("snapshot was not persisted")
                 if row["state"] == "RETIRED":
-                    return await self._descriptor(snapshot_id)
+                    return await self._descriptor(snapshot_id, connection=connection)
                 if row["state"] != "READY":
                     raise ValueError(f"snapshot in state {row['state']} cannot be retired")
                 await connection.execute(
@@ -324,10 +318,14 @@ class DatasetSnapshotService:
             and (request.end_at is None or bar.open_time <= request.end_at)
         ), key=lambda bar: bar.open_time))[-request.max_bars:]
         self._validate_history(request, bars)
+        quality: dict[str, int] = {}
+        for bar in bars:
+            quality[bar.quality_status.value] = quality.get(bar.quality_status.value, 0) + 1
         return HistoryRead(
             bars=bars,
             high_watermark={bar.open_time.isoformat(): bar.revision for bar in bars},
-            quality_summary={"PROVIDER_FALLBACK": len(bars)},
+            quality_summary=quality,
+            read_authority="PROVIDER_CACHE",
         )
 
     @staticmethod
@@ -338,6 +336,14 @@ class DatasetSnapshotService:
                     or bar.instrument_id != request.instrument_id
                     or bar.timeframe != request.timeframe or not bar.is_closed):
                 raise ValueError("historical bars do not match the requested source and scope")
+            prices = [bar.open, bar.high, bar.low, bar.close]
+            if (not all(value.is_finite() and value > 0 for value in prices)
+                    or bar.low > min(bar.open, bar.close) or bar.high < max(bar.open, bar.close)
+                    or bar.low > bar.high or type(bar.revision) is not int or bar.revision < 1
+                    or bar.open_time.tzinfo is None or bar.close_time.tzinfo is None
+                    or bar.close_time <= bar.open_time
+                    or any(value is not None and (not value.is_finite() or value < 0) for value in (bar.volume, bar.turnover))):
+                raise ValueError("historical bars contain invalid OHLC, units, revisions or timestamps")
             if ((previous is not None and bar.open_time <= previous)
                     or (request.start_at is not None and bar.open_time < request.start_at)
                     or (request.end_at is not None and bar.open_time > request.end_at)):
@@ -391,9 +397,22 @@ class DatasetSnapshotService:
             raise ValueError("Idempotency-Key was already used for a different snapshot request")
         return await self._descriptor(row["resource_id"])
 
-    async def _descriptor(self, snapshot_id: str) -> dict[str, Any]:
-        pool = await self._get_pool()
-        row = await pool.fetchrow(
+    async def _remember_idempotency(self, key: str, request_hash: str, resource_id: str, *, connection=None) -> str:
+        executor = connection or await self._get_pool()
+        row = await executor.fetchrow("""
+            insert into core.idempotency_keys (
+                tenant_id,scope,idempotency_key,request_hash,resource_type,resource_id,expires_at)
+            values ($1::uuid,'market.snapshot.create',$2,$3,'dataset_snapshot',$4,now()+interval '7 days')
+            on conflict (tenant_id,scope,idempotency_key) do update set idempotency_key=excluded.idempotency_key
+            returning request_hash,resource_id
+        """, LOCAL_TENANT_ID, key, request_hash, resource_id)
+        if row["request_hash"] != request_hash:
+            raise ValueError("Idempotency-Key was already used for a different snapshot request")
+        return str(row["resource_id"])
+
+    async def _descriptor(self, snapshot_id: str, *, connection=None) -> dict[str, Any]:
+        executor = connection or await self._get_pool()
+        row = await executor.fetchrow(
             """
             select snapshot_id, snapshot_hash, start_at, end_at, bar_count, high_watermark,
                    parquet_artifact_id, quality_report_artifact_id, state, created_at, provenance
@@ -459,6 +478,7 @@ class DatasetSnapshotService:
             "high_watermark": history.high_watermark,
             "quality_summary": history.quality_summary,
             "canonical_schema": sorted(first.keys()),
+            "read_authority": history.read_authority,
         }
 
     async def close(self) -> None:

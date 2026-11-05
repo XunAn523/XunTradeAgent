@@ -1,0 +1,44 @@
+# F1 挖掘合同与模板求值 v1
+
+本批交付合同预览、注册表和有限模板搜索组件。完整持久化搜索、独立评价和发布尚在实施，`formal_mining_enabled=false`；环境 READY 只说明组件可调用。
+
+## 请求与身份
+
+`factor-mining.v1` 仅接受 `TIMESERIES_SINGLE` 和 `template_search_v1`。输入为一个固定 snapshot ID，或一个待准备的来源请求，两者不能同时使用。请求显式包含研究系列 ID、种子、模板、预热和标签分段、独立评价门槛、资源预算以及费用和市场参数。未知版本、F2、未知引擎或字段拒绝，不静默采用默认兼容模式。
+
+默认配置包含 18 次模板组合，最大尝试 64、公式节点 32、时间 30 秒、内存 512 MiB、并发 1。重复和失败同样占用尝试数；取消与预算耗尽分开。worker 的资源、租约和恢复尚需后续集成验收，纯搜索组件通过显式回调报告进度、取消和资源限制。
+
+默认正式研究分段至少需要训练 120、选择验证 40、最终留出 40 个有效样本；较小固定样例使用显式 `TECHNICAL_TEST`，不能伪装正式评价。模板要求的最大回看不能超过配置预热。请求哈希绑定实际费用、滑点、分段、门槛、预算与种子，不能只使用几个引擎标签。
+
+## 注册表及模板
+
+实际注册表按 OPEN、HIGH、LOW、CLOSE、VOLUME 顺序登记字段、类型、量纲和缺失规则，算子登记实际名称、参数约束、回看、公式、数值规则及求值实现的 SHA-256。摘要从内容计算，LF/CRLF 归一化后各平台一致。
+
+| 模板 | v1 数值语义 | 所需历史 |
+| --- | --- | --- |
+| MOMENTUM | close[t]/close[t-n]-1 | n+1 根 |
+| EMA_SPREAD | (EMA_fast-EMA_slow)/EMA_slow，SMA 初始化 | max(fast,slow) 根，fast<slow |
+| MEAN_REVERSION | -(close/SMA_n-1) | n 根 |
+| VOLATILITY | n 个简单收益的总体标准差 | n+1 根 |
+| PRICE_VOLUME | MOMENTUM_n × (volume/SMA_volume_n-1) | n+1 根 |
+
+窗口为 2 至 250 的字面量整数。预热、缺失、除零和超出数值范围使用有效掩码，不补成假分数。EMA 遇到缺失价格后不自动重新播种。常数因子可以被求值，是否可评价由独立评价阶段判定。
+
+冻结公式的身份包含引擎、求值器、参数、特征和算子摘要，独立于某个数据快照。重算只解释该公式；注册表或版本不兼容时拒绝。三个旧固定公式保留兼容语义，不与新模板引擎自动合并。AlphaMaster 未通过此协议的真实独立验收，当前标记 NOT_ENABLED，不以安装依赖宣称正式支持。
+
+## API 预览和状态
+
+- `GET /v1/factor-mining/capabilities`：返回版本、实际注册表、引擎协议状态和指定修订发布合同。
+- `POST /v1/factor-mining/validate-request`：校验配置并返回规范请求、摘要和组合数量，不启动任务。
+
+新任务合同的终态为 SUCCEEDED、FAILED、CANCELLED、BUDGET_EXHAUSTED；PENDING、WAITING_FOR_DATA、RUNNING、VALIDATING 为非终态。旧 API 的 COMPLETED 对应其数据库 SUCCEEDED，只在兼容入口保留。阶段、候选评价状态和发布状态分别表达。新候选为 CANDIDATE/NOT_RUN，搜索完成不能代替独立报告。
+
+正式发布请求固定 factor ID、revision、validation report ID 与 RESEARCH 通道，不能在并发新修订到达时改为发布最新修订。完整发布端点、分页和 worker 生命周期将在后续批次接通。
+
+## 共享成交参数
+
+`cash-equity-execution-v1` 为研究、回测和 Paper 冻结费用、滑点、数量、价格、乘数、结算和保护政策。CN_MAIN_BOARD_DAILY 首批限定普通主板日频模拟规则；单笔最大数量、零股、涨跌停、停牌和实际交易会话由后续成交组件及数据合同共同校验。费率和滑点是显式研究参数，报告保存原值，不当作所有账户的统一费率。
+
+主板模型中的买入数量单位、价格单位和交收约束依据[上交所现行交易规则及附件](https://www.sse.com.cn/lawandrules/sselawsrules2025/trade/universal/c/c_20260424_10816492.shtml)核对；该版自 2026 年 7 月 6 日施行，暂缓实施附件也已核对。首批不据此声明已实现其他板块、融资融券或真实券商成交。
+
+逐项结果和未完成项见[第五步验收记录](optimization/acceptance/05-factor-mining.md)。
