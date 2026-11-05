@@ -125,6 +125,12 @@ async def list_factors(offset:int=Query(default=0,ge=0,le=100000),limit:int=Quer
     return await library(services).list(offset=offset,limit=limit)
 
 
+@router.get("/legacy-history")
+async def legacy_history(offset:int=Query(default=0,ge=0,le=100000),limit:int=Query(default=20,ge=1,le=100),
+                         services:FactorMiningServices=Depends(get_factor_mining_services)):
+    return await library(services).legacy_history(offset,limit)
+
+
 @router.get("/factors/{factor_id}/revisions/{revision}")
 async def get_revision(factor_id:UUID,revision:int,services:FactorMiningServices=Depends(get_factor_mining_services)):
     if revision<1:

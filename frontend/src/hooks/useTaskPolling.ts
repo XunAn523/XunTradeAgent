@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ApiError } from '../services/http';
 
 /** One request at a time; a different task or an unmount invalidates every response. */
 export function useTaskPolling<T>(key: string | null, load: (key: string, signal: AbortSignal) => Promise<T>, terminal: (value: T) => boolean) {
@@ -30,6 +31,7 @@ export function useTaskPolling<T>(key: string | null, load: (key: string, signal
         if (controller.signal.aborted) return;
         setError(failure instanceof Error ? failure.message : '读取任务失败');
         failures += 1;
+        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && ![408, 429].includes(failure.status)) ended = true;
       }
       if (!ended && !controller.signal.aborted) timer = setTimeout(() => void poll(), Math.min(8000, 1000 * 2 ** failures));
     };

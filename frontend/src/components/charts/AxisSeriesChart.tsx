@@ -4,7 +4,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 export type AxisSeries = {
   id: string;
   label: string;
-  values: number[];
+  values: Array<number | null>;
   color: string;
 };
 
@@ -40,7 +40,7 @@ function defaultFormat(value: number) {
 
 function finiteValues(series: AxisSeries[], enabled: Set<string>, start: number) {
   return series.flatMap((item) => enabled.has(item.id)
-    ? item.values.slice(start).filter((value) => Number.isFinite(value))
+    ? item.values.slice(start).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
     : []);
 }
 
@@ -111,10 +111,15 @@ export default function AxisSeriesChart({
       return next;
     });
   };
-  const pointsFor = (item: AxisSeries) => item.values.slice(start, start + count)
-    .map((value, index) => Number.isFinite(value) ? `${xFor(start + index)},${yFor(value)}` : null)
-    .filter((value): value is string => value !== null)
-    .join(' ');
+  const pathFor = (item: AxisSeries) => {
+    let connected = false;
+    return item.values.slice(start, start + count).map((value, index) => {
+      if (typeof value !== 'number' || !Number.isFinite(value)) { connected = false; return ''; }
+      const point = `${connected ? 'L' : 'M'}${xFor(start + index)},${yFor(value)}`;
+      connected = true;
+      return point;
+    }).join(' ');
+  };
   const yGrid = [0, .25, .5, .75, 1];
   const xGrid = [0, .25, .5, .75, 1];
 
@@ -139,8 +144,8 @@ export default function AxisSeriesChart({
       <line x1={width - padding.right} x2={width - padding.right} y1={padding.top} y2={height - padding.bottom} className="axis-series-chart__axis-line" />
       <text x={padding.left} y={padding.top - 5} className="axis-series-chart__axis-title">{yAxisLabel}</text>
       <text x={width - padding.right} y={height - 8} textAnchor="end" className="axis-series-chart__axis-title">{xAxisLabel}</text>
-      {series.filter((item) => enabled.has(item.id)).map((item) => <polyline key={item.id} points={pointsFor(item)} className="axis-series-chart__line" style={{ stroke: item.color }} />)}
-      {showHover && <g className="axis-series-chart__crosshair"><line x1={xFor(visibleIndex)} x2={xFor(visibleIndex)} y1={padding.top} y2={height - padding.bottom} /><rect x={xFor(visibleIndex) - 21} y={height - padding.bottom + 4} width="42" height="16" /><text x={xFor(visibleIndex)} y={height - padding.bottom + 15} textAnchor="middle">{visibleIndex + 1}</text>{series.filter((item) => enabled.has(item.id)).map((item, index) => { const value = item.values[visibleIndex]; return Number.isFinite(value) ? <g key={item.id}><circle cx={xFor(visibleIndex)} cy={yFor(value)} r="3" style={{ fill: item.color }} /><text x={padding.left + 6} y={padding.top + 15 + index * 14} style={{ fill: item.color }} className="axis-series-chart__readout">{item.label} {formatY(value)}</text></g> : null; })}</g>}
+      {series.filter((item) => enabled.has(item.id)).map((item) => <path key={item.id} d={pathFor(item)} className="axis-series-chart__line" style={{ stroke: item.color }} />)}
+      {showHover && <g className="axis-series-chart__crosshair"><line x1={xFor(visibleIndex)} x2={xFor(visibleIndex)} y1={padding.top} y2={height - padding.bottom} /><rect x={xFor(visibleIndex) - 21} y={height - padding.bottom + 4} width="42" height="16" /><text x={xFor(visibleIndex)} y={height - padding.bottom + 15} textAnchor="middle">{visibleIndex + 1}</text>{series.filter((item) => enabled.has(item.id)).map((item, index) => { const value = item.values[visibleIndex]; return typeof value === 'number' && Number.isFinite(value) ? <g key={item.id}><circle cx={xFor(visibleIndex)} cy={yFor(value)} r="3" style={{ fill: item.color }} /><text x={padding.left + 6} y={padding.top + 15 + index * 14} style={{ fill: item.color }} className="axis-series-chart__readout">{item.label} {formatY(value)}</text></g> : null; })}</g>}
     </svg>
   </div>;
 }

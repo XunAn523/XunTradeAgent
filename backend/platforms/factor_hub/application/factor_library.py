@@ -236,6 +236,22 @@ class FactorLibrary:
             reference,digest=manifest["search"]["artifact_id"],manifest["search"]["sha256"]
         return await self.artifacts.get(reference,run_id=run["run_id"],request_hash=run["request_hash"],role="search",expected_hash=digest)
 
+    async def legacy_history(self,offset=0,limit=20):
+        pool=await self.repository.pool()
+        runs=await pool.fetch("""select factor_run_id as run_id,engine_id,state,dataset_snapshot_id,created_at
+            from factor.factor_runs where tenant_id=$1::uuid and engine_id<>'template_search_v1'
+            order by created_at desc,factor_run_id offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
+        factors=await pool.fetch("""select fd.factor_id,fd.formula_text,fd.engine_id,fd.created_from_run_id,fr.revision,
+            fr.state,fr.validation_state,fr.validation_origin,fr.dataset_snapshot_id
+            from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
+            where fd.tenant_id=$1::uuid and fr.validation_origin='LEGACY'
+            order by fr.created_at desc,fd.factor_id,fr.revision desc offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
+        total_runs=await pool.fetchval("select count(*) from factor.factor_runs where tenant_id=$1::uuid and engine_id<>'template_search_v1'",LOCAL_TENANT_ID)
+        total_factors=await pool.fetchval("""select count(*) from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
+            where fd.tenant_id=$1::uuid and fr.validation_origin='LEGACY'""",LOCAL_TENANT_ID)
+        return {"runs":[self._json(row) for row in runs],"factors":[{**self._json(row),"can_publish_formal":False} for row in factors],
+                "total_runs":total_runs,"total_factors":total_factors,"offset":offset,"limit":limit,"validation_origin":"LEGACY"}
+
     @staticmethod
     def _json(row):
         from datetime import datetime

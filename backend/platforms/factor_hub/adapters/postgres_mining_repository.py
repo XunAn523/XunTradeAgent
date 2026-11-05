@@ -107,7 +107,7 @@ class PostgresMiningRepository:
         items=[]
         for row in rows:
             value=self.public(row)
-            value.pop("request",None)
+            value["research_series_id"]=value.pop("request")["research_series_id"]
             items.append(value)
         return {"items":items,"offset":offset,"limit":limit,"total":total}
 

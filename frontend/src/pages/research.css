@@ -7,6 +7,7 @@
 .research-form label { display: grid; gap: 7px; font-size: 12px; color: var(--color-text-secondary); }
 .research-form input, .research-form select, .research-workspace textarea { width: 100%; min-height: 36px; padding: 8px; border: 1px solid var(--color-border-muted); border-radius: 4px; color: var(--color-text-primary); background: #111720; box-sizing: border-box; }
 .research-form textarea { min-height: 180px; }
+.research-workspace input:not([type="checkbox"]) { min-height: 36px; padding: 8px; border: 1px solid var(--color-border-muted); border-radius: 4px; color: var(--color-text-primary); background: #111720; max-width: 100%; box-sizing: border-box; }
 .research-workspace button { padding: 7px 12px; border: 1px solid var(--color-border-muted); border-radius: 4px; color: var(--color-text-primary); background: #172230; cursor: pointer; }
 .research-workspace button:disabled { opacity: .45; cursor: default; }
 .research-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }

@@ -57,3 +57,31 @@ async def test_preflight_warns_about_already_exposed_holdout(fresh_database_url,
     result=await service(library.repository,f1_fixture,tmp_path).inspect(config)
     assert result['state']=='READY' and not result['can_create']
     assert result['warnings']==['HOLDOUT_PREVIOUSLY_SEEN']
+
+
+@pytest.mark.integration
+async def test_legacy_history_is_lightweight_and_does_not_upgrade_validation(mined):
+    from uuid import uuid4
+    library,_,_,run,_=mined
+    listed=await library.repository.list()
+    assert listed['items'][0]['research_series_id']=='library-fixture'
+    assert 'request' not in listed['items'][0]
+    pool=await library.repository.pool()
+    legacy_run,legacy_factor=str(uuid4()),str(uuid4())
+    await pool.execute("""insert into factor.factor_runs(factor_run_id,tenant_id,idempotency_key,dataset_snapshot_id,
+        search_profile_id,search_profile_revision,engine_id,state)
+        select $2::uuid,tenant_id,'legacy-history-fixture',dataset_snapshot_id,search_profile_id,search_profile_revision,
+        'deterministic_baseline_v1','SUCCEEDED' from factor.factor_runs where factor_run_id=$1::uuid""",run['run_id'],legacy_run)
+    await pool.execute("""insert into factor.factor_definitions(factor_id,tenant_id,canonical_name,formula_hash,formula_tokens,
+        formula_text,family,created_from_run_id,engine_id) select $2::uuid,tenant_id,'LEGACY_FIXTURE',$3,'{}'::jsonb,
+        'legacy SMA(2)','trend',factor_run_id,'deterministic_baseline_v1' from factor.factor_runs where factor_run_id=$1::uuid""",legacy_run,legacy_factor,'a'*64)
+    await pool.execute("""insert into factor.factor_revisions(factor_id,revision,dataset_snapshot_id,search_profile_id,search_profile_revision,
+        state,formula_tokens,metrics,validation_state,validation_origin) select $2::uuid,1,dataset_snapshot_id,search_profile_id,
+        search_profile_revision,'VALIDATED','{}'::jsonb,'{}'::jsonb,'PASSED','LEGACY' from factor.factor_runs where factor_run_id=$1::uuid""",legacy_run,legacy_factor)
+    result=await library.legacy_history()
+    assert result['total_runs']==1 and result['total_factors']==1
+    assert result['runs'][0]['run_id']==legacy_run
+    factor=result['factors'][0]
+    assert factor['factor_id']==legacy_factor and factor['validation_state']=='PASSED' and factor['validation_origin']=='LEGACY'
+    assert not factor['can_publish_formal'] and 'values' not in json.dumps(result) and 'metrics' not in factor
+    assert (await library.inspect(legacy_factor,1))['can_publish'] is False
