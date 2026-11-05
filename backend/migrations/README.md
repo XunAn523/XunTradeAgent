@@ -7,10 +7,18 @@ cd backend
 python -m scripts.migrate
 ```
 
-MVP 的 PostgreSQL 仅保存参考数据与用户侧历史数据，不保存 K 线事实。实时 K 线仍由 Provider 按需获取并使用 Redis TTL 缓存。
+PostgreSQL 保存参考数据、用户状态、任务、因子与策略版本、报告索引、订单及审计。行情事实与研究快照按配置使用事实库和产物存储；后续 Agent 迁移也支持保存完整规范输入快照，不能继续按早期“只存摘要”的描述推断当前存储范围。
 
 `0003_local_watchlist.sql` 新增本地 MVP 自选表 `local_watchlist_items`。表以 `owner_id + instrument_id` 为主键；当前未接入认证时固定使用 `local`，后续接入用户或账户身份时无需改变收藏接口的数据模型。
 
 `0004_local_watchlist_groups.sql` 新增用户可命名的自选板块，并将 `group_id` 作为自选记录的可空外键。删除板块会将其中标的恢复为未分类，不会删除收藏记录。
 
 `0005_agent_research_mvp.sql` 新增工作区、Agent 研究回合、消息、工具调用、两阶段决策、非可执行交易信号与 SSE 重放事件。迁移只保存快照 hash、来源、质量和结论摘要，不保存 OHLCV/K 线数组。
+
+`0006_agent_analysis_artifacts.sql` 在早期摘要基础上扩展 Agent 输入与分析产物；`0010_persistence_core.sql` 引入共享持久化与产物、Outbox 等基础；`0012_factor_strategy_backtest.sql` 定义特征及算子注册表、搜索配置、因子任务、定义、修订、验证报告、发布和回测模型。之后的迁移继续扩展账户、交易和策略能力，实际状态以迁移文件及数据库记录为准。
+
+## 因子挖掘扩展
+
+完整功能复用 `0012` 的因子模型，按[功能设计](../../docs/architecture/factor-mining.md)增量补充请求摘要、运行尝试、租约归属、评价协议、候选尝试和留出访问记录。迁移编号从实施时最新版本继续，不回写已执行文件。
+
+历史自动标记 `VALIDATED/PASSED` 的候选按原验证来源兼容读取，不能批量升级为新协议通过。新增版本身份、报告和发布约束前，检查现有因子、策略引用与产物，采用新增字段、兼容读取和补验证的迁移顺序。

@@ -1,6 +1,6 @@
 # XunTradeAgent Backend
 
-当前实现是数据中台 M0–M1：A 股 `eastmoney_public` Provider、严格格式转换、Catalog、Redis TTL 缓存、4 小时派生和 FastAPI 市场接口。
+当前后端包含数据中台、两阶段 Agent、因子研究、策略编写、回测与 Paper 交易实现。数据中台提供多来源行情、格式转换、Catalog、缓存、派生周期和可选持久化适配；完整因子挖掘的范围与实施状态见下文。
 
 EastMoney 的公开行情 CDN 可能对个别编号节点（如 `82.push2`）直接断连。Provider 使用经验证的 `push2delay` 镜像优先、固定备用镜像回退、低并发与一次退避重试；不会修改系统 DNS、关闭防火墙或规避访问控制。
 
@@ -63,7 +63,7 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 
 执行 `python -m scripts.migrate` 后，`CATALOG_BACKEND=postgres` 会默认启用 `WATCHLIST_BACKEND=postgres`，将自选写入 PostgreSQL。无 PostgreSQL 的本地启动仍使用进程内存回退，方便前端开发但重启后不保留收藏。
 
-东财数据仅用于展示；它不会写入 K 线数据库，也不能用于回测、Agent 信号或 Paper 交易。
+东财 Provider 的质量标签为 `DISPLAY_ONLY`，Agent 另有 `LIVE_OBSERVATION` 观察模式；数据用途判断目前分布在多个配置入口，待统一。正式因子研究和 Paper 必须按明确来源用途及验证协议检查，不能仅凭能够获取行情就认定可执行。详见[数据用途优化方案](../docs/development/optimization/03-documentation-and-data-policy.md)。
 
 ## Agent 两阶段分析与审计
 
@@ -96,3 +96,20 @@ $env:AGENT_LLM_ACTIVE_PROVIDER='pa_deepseek_flash'
 运行创建接口可传 `model_provider_id` 覆盖默认模型；省略时使用 `AGENT_LLM_ACTIVE_PROVIDER`。`GET /v1/capabilities` 仅返回可用模型的非敏感元数据和密钥是否已配置。新协议适配器可通过 `ModelProviderEngineFactory.register_adapter()` 注册，不影响 Agent 的两阶段、校验和审计契约。
 
 LLM 路径严格执行“市场诊断 → 策略文件路由与历史经验 → 交易决策”。所有输入均为数据中台的规范化闭合 K 线；Stage 2 的 JSON 会校验来源权限、K 线引用、止损字段（字段必须存在且可为 `null`）、可选止盈、方向价格关系与首个止盈的风险收益比。`POST /v1/workspaces/{workspace_id}/incremental-runs` 是数据中台在产生新闭合 K 线后调用的增量入口；未传 `parent_run_id` 时会自动绑定同数据源、同标的、同周期的最近完成运行。
+
+## 因子挖掘与研究发布
+
+当前 `factor_hub` 有三个固定公式的确定性基线，以及可选 AlphaMaster 独立工作进程。持久化路径冻结规范数据快照，保存候选、因子修订和研究发布；进度、取消和历史查询已有 API。完整的预检、参数搜索、独立评价、去重及恢复仍按[功能设计](../docs/architecture/factor-mining.md)实施。
+
+现有入口：
+
+- `GET /v1/factor-capabilities`、`GET /v1/factor-engines`。
+- `POST /v1/factor-runs`、`GET /v1/factor-runs`、`GET /v1/factor-runs/active`。
+- `GET /v1/factor-runs/{run_id}`、`POST /v1/factor-runs/{run_id}/cancel`。
+- `GET /v1/factors`、`POST /v1/factors/{factor_id}/publish`、`DELETE /v1/factors/{factor_id}`。
+
+当前创建请求使用来源、单一标的、周期、40 至 10000 根数据、引擎及训练预算。内存模式执行确定性基线；AlphaMaster 要求可选依赖、外部引擎目录、PostgreSQL 持久化快照及独立工作进程。引擎返回 `READY` 目前主要表示运行依赖就绪，不等同于正式评价协议验收。
+
+当前候选状态和报告有自动标记验证通过的路径，新版必须由独立评价服务决定。已存在的旧记录保留兼容读取，不据此自动授予新标准发布资格。新增配置、预检、报告和指定修订发布的协议见设计文档，尚不能按现有 API 调用。
+
+实施见[第五步方案](../docs/development/optimization/05-factor-runtime-consistency.md)，验证见[因子挖掘验收清单](../docs/development/factor-mining-acceptance.md)。

@@ -1,6 +1,6 @@
 # XunTradeAgent Frontend
 
-此前端工作区提供 XunTradeAgent 的产品界面。除市场行情页外，其余页面仍为纯前端演示；它们不会调用 Agent、MCP、SSE、WebSocket 或交易服务。
+此前端工作区提供 XunTradeAgent 的行情、自选、Agent 研究、因子、策略、回测和 Paper 界面，各主要页面已有相应后端 API 调用。功能是否可用取决于后端配置、数据和引擎能力；自定义策略执行及完整因子挖掘仍在后续实施范围。
 
 `/market` 已接入只读数据中台 API：页面先读取已启用的 Provider，再搜索后端 Catalog 中已审核的标的，最后按 Provider 支持的规范周期读取 K 线。它不会向浏览器暴露或拼接 Provider 私有参数，也不会使用 `REFRESH` 绕过后端缓存策略。
 
@@ -34,14 +34,23 @@ VITE_API_BASE_URL=http://127.0.0.1:8000
 
 - `/workspace`：产品总览与功能导航
 - `/market`：真实 Provider、Catalog 标的与规范 K 线；当前 MVP 可搜索 `600519`、`000001`
-- `/watchlist`：跨市场自选资产演示
-- `/research`：Agent 研究过程演示
-- `/strategies`：自动化策略登记与 TradeSignal 演示
-- `/factors`：因子与回测报告演示
-- `/terminal`：MT5 风格的 Paper 交易终端演示
-- `/paper`：Paper 订单审计阅读器演示
+- `/watchlist`：自选、分组与关联行情。
+- `/research`：两阶段 Agent 分析与运行事件。
+- `/strategies`：用户策略草稿、校验、修订发布及路由绑定。
+- `/factors`：基础因子搜索、可选 AlphaMaster 进度及候选管理。
+- `/backtests`：因子或策略回放与结果。
+- `/terminal`：Paper 下单与订单读取界面。
+- `/paper`：Paper 订单记录。
 
-当前东财 Provider 的质量等级为 `DISPLAY_ONLY`：只可用于市场页面展示，不能作为回测、Agent 决策或交易输入。
+当前东财 Provider 的质量等级为 `DISPLAY_ONLY`，Agent 另有观察分析模式。来源用途及研究、Paper 的允许范围由服务端检查，统一规则仍见[第三步方案](../docs/development/optimization/03-documentation-and-data-policy.md)。
+
+## 因子挖掘工作台
+
+继续扩展现有 `/factors` 页面，形成任务配置、历史、候选评价和因子库。目标新增数据预检、时间分段、模板与预算选择、独立报告、去重关系及指定修订发布。训练、选择验证、最终留出和组合回测分别展示，不用进度 100% 表示因子有效。
+
+首版以单标的时序因子为验收范围；截面因子和多因子组合列为扩展阶段。接口中的缺失指标应显示不可计算原因，不能格式化为 0。任务刷新恢复、取消、分页和轮询遵循服务端合同。
+
+详细范围见[因子挖掘功能设计](../docs/architecture/factor-mining.md)，实施见[FM01 至 FM10](../docs/development/optimization/05-factor-runtime-consistency.md)，交互验收见[专项清单](../docs/development/factor-mining-acceptance.md)。
 
 ## 授权复用
 
