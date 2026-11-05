@@ -620,10 +620,10 @@ Agent 用例保留阶段一诊断、阶段二决策和审计的现有边界。�
 | 01 策略保存与跨域 | 通过 | 验收记录所在提交 | [S01 验收](acceptance/01-strategy-save-and-cors.md) | 无 |
 | 02 环境与 CI | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) | 可选事件、AlphaMaster 尚未验收 |
 | 03 数据用途与快照 | 通过 | `17d9788`、`cfbcd6a` | [S03 验收](acceptance/03-data-policy-and-snapshots.md) | 正式因子评价仍由 05 验收 |
-| 04 自定义策略执行 | 本机通过 | 基础求值及固定因子引用批次 | [S04 验收](acceptance/04-user-strategy-runtime.md) | 固定修订、因子重算、引用保护及真实浏览器通过；本批 CI 待补录 |
+| 04 自定义策略执行 | 通过 | `380cd85`、`5838db0` | [S04 验收](acceptance/04-user-strategy-runtime.md) | 固定修订、因子重算、引用保护及真实浏览器/CI 通过 |
 | 05 因子挖掘与执行一致性 | 实施中 | 分批实施 | [S05 验收](acceptance/05-factor-mining.md) | 任务、独立评价、指定修订发布及重算已接通；策略/回测与工作台待完成 |
 | 06 回测成交与指标 | 实施中 | 本批共享组件 | [S06 验收](acceptance/06-backtest-correctness.md) | API、因子及 Paper 联合接入待完成 |
-| 07 Paper 与恢复 | 待实施 | — | — | — |
+| 07 Paper 与恢复 | 实施中 | 本批 Outbox 恢复 | [S07 验收](acceptance/07-paper-loop-and-recovery.md) | 归属租约、重试和死信 PG 组件通过；消费者及完整链路待完成 |
 | 08 结构与前端优化 | 待实施 | — | — | — |
 | F2 截面因子扩展 | 未启用 | — | — | 历史股票池与 PIT 面板前置 |
 | F3 组合与增量评价 | 未启用 | — | — | 单因子闭环前置 |

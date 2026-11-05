@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 
 from platforms.shared.kernel.events import EventEnvelope
+from platforms.shared.kernel.ids import new_uuid7
 
 
 LOCAL_TENANT_ID = "00000000-0000-0000-0000-000000000001"
@@ -23,6 +24,10 @@ class LeasedOutboxEvent:
     payload: dict[str, Any]
     occurred_at: datetime
     tenant_id: str
+    lease_token: str
+    lease_owner: str
+    lease_until: datetime
+    attempt: int
 
 
 class PostgresOutboxRepository:
@@ -64,34 +69,54 @@ class PostgresOutboxRepository:
             json.dumps(dict(event.payload)),
         )
 
-    async def lease_batch(self, *, limit: int = 100, lease_seconds: int = 30) -> list[LeasedOutboxEvent]:
+    async def lease_batch(self, *, worker_id: str,limit: int = 100,lease_seconds: int = 30,max_retries: int=10) -> list[LeasedOutboxEvent]:
+        self._limits(lease_seconds,max_retries)
+        if not worker_id or len(worker_id)>120 or type(limit) is not int or not 1<=limit<=1000:
+            raise ValueError("invalid outbox worker identity or batch bound")
         pool = await self._get_pool()
-        lease_until = datetime.now(timezone.utc) + timedelta(seconds=max(1, lease_seconds))
+        token=new_uuid7()
         async with pool.acquire() as connection:
             async with connection.transaction():
+                expired=await connection.fetch("""with expired as (
+                    select event_id from core.outbox_events where tenant_id=$1::uuid and publish_status='LEASED'
+                      and (lease_until is null or lease_until<=clock_timestamp()) order by lease_until nulls first for update skip locked limit $2)
+                    update core.outbox_events e set retry_count=retry_count+1,
+                        publish_status=case when retry_count+1 >= $3 then 'DEAD' else 'FAILED' end,
+                        lease_token=null,lease_owner=null,lease_until=null,next_attempt_at=now(),last_failure_class='LEASE_EXPIRED'
+                    from expired where e.event_id=expired.event_id returning e.event_id""",self._tenant_id,limit,max_retries)
+                ids=[row["event_id"] for row in expired]
+                if ids:
+                    await connection.execute("""update core.outbox_delivery_attempts a set state='EXPIRED',completed_at=now(),failure_class='LEASE_EXPIRED'
+                        from core.outbox_events e where a.event_id=e.event_id and a.attempt=e.lease_count
+                        and a.state='LEASED' and e.event_id=any($1::uuid[])""",ids)
+                    await self._dead_letters(connection,ids)
                 rows = await connection.fetch(
                     """
                     with candidates as (
                         select event_id
                           from core.outbox_events
-                         where publish_status in ('PENDING', 'FAILED')
-                           and next_attempt_at <= now()
-                           and (lease_until is null or lease_until < now())
-                         order by created_at
+                         where tenant_id=$3::uuid and publish_status in ('PENDING', 'FAILED')
+                           and next_attempt_at <= clock_timestamp()
+                           and (lease_until is null or lease_until <= clock_timestamp())
+                         order by created_at,event_id
                          for update skip locked
                          limit $1
                     )
                     update core.outbox_events event
-                       set publish_status = 'LEASED', lease_until = $2
+                       set publish_status = 'LEASED',lease_until=clock_timestamp()+make_interval(secs=>$2::integer),
+                           lease_token=$4::uuid,lease_owner=$5,lease_count=lease_count+1
                       from candidates
                      where event.event_id = candidates.event_id
                     returning event.event_id, event.event_type, event.schema_version,
                               event.correlation_id, event.causation_id, event.dedup_key, event.payload,
-                              event.created_at, event.tenant_id
+                              event.created_at,event.tenant_id,event.lease_token,event.lease_owner,event.lease_until,event.lease_count
                     """,
-                    max(1, min(limit, 1000)),
-                    lease_until,
+                    limit,lease_seconds,self._tenant_id,token,worker_id,
                 )
+                if rows:
+                    await connection.execute("""insert into core.outbox_delivery_attempts(event_id,attempt,lease_token,lease_owner,state,lease_until)
+                        select event_id,lease_count,lease_token,lease_owner,'LEASED',lease_until from core.outbox_events
+                        where event_id=any($1::uuid[]) and lease_token=$2::uuid""",[row["event_id"] for row in rows],token)
         return [
             LeasedOutboxEvent(
                 event_id=str(row["event_id"]),
@@ -110,29 +135,37 @@ class PostgresOutboxRepository:
                 ),
                 occurred_at=row["created_at"],
                 tenant_id=str(row["tenant_id"]),
+                lease_token=str(row["lease_token"]),lease_owner=row["lease_owner"],lease_until=row["lease_until"],attempt=row["lease_count"],
             )
             for row in rows
         ]
 
-    async def mark_published(self, event_id: str) -> None:
+    async def mark_published(self,event_id: str,lease_token: str) -> bool:
         pool = await self._get_pool()
-        await pool.execute(
-            """
-            update core.outbox_events
-               set publish_status = 'PUBLISHED', published_at = now(), lease_until = null
-             where event_id = $1::uuid and publish_status = 'LEASED'
-            """,
-            event_id,
-        )
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                attempt=await connection.fetchval("""update core.outbox_events set publish_status='PUBLISHED',published_at=now(),
+                    lease_until=null,lease_token=null,lease_owner=null,last_failure_class=null where event_id=$1::uuid
+                    and tenant_id=$3::uuid and publish_status='LEASED' and lease_token=$2::uuid and lease_until>clock_timestamp()
+                    returning lease_count""",event_id,lease_token,self._tenant_id)
+                if attempt is None:
+                    return False
+                await connection.execute("""update core.outbox_delivery_attempts set state='PUBLISHED',completed_at=now()
+                    where event_id=$1::uuid and attempt=$2 and lease_token=$3::uuid and state='LEASED'""",event_id,attempt,lease_token)
+        return True
 
     async def mark_failed(
         self,
         event_id: str,
+        lease_token: str,
         *,
         failure_class: str = "publish_error",
         retry_after_seconds: int = 5,
         max_retries: int = 10,
-    ) -> None:
+    ) -> bool:
+        self._limits(30,max_retries)
+        if type(retry_after_seconds) is not int or not 1<=retry_after_seconds<=300:
+            raise ValueError("invalid outbox retry delay")
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -141,34 +174,56 @@ class PostgresOutboxRepository:
                     update core.outbox_events
                        set publish_status = case when retry_count + 1 >= $3 then 'DEAD' else 'FAILED' end,
                            retry_count = retry_count + 1,
-                           next_attempt_at = now() + make_interval(secs => $2::integer), lease_until = null
-                     where event_id = $1::uuid and publish_status = 'LEASED'
-                 returning event_id, tenant_id, event_type, aggregate_type, aggregate_id, retry_count, payload,
-                           publish_status
+                           next_attempt_at = now() + make_interval(secs => least(300,$2::integer*power(2,least(retry_count,6)))),
+                           lease_until=null,lease_token=null,lease_owner=null,last_failure_class=$6
+                     where event_id=$1::uuid and tenant_id=$5::uuid and publish_status='LEASED'
+                       and lease_token=$4::uuid and lease_until>clock_timestamp()
+                 returning event_id,publish_status,lease_count
                     """,
                     event_id,
-                    max(1, retry_after_seconds),
-                    max(1, max_retries),
+                    retry_after_seconds,max_retries,lease_token,self._tenant_id,failure_class[:120],
                 )
-                if row is not None and row["publish_status"] == "DEAD":
-                    from platforms.shared.kernel.ids import new_uuid7
+                if row is None:
+                    return False
+                await connection.execute("""update core.outbox_delivery_attempts set state=$4,completed_at=now(),failure_class=$5
+                    where event_id=$1::uuid and attempt=$2 and lease_token=$3::uuid and state='LEASED'""",
+                    event_id,row["lease_count"],lease_token,row["publish_status"],failure_class[:120])
+                await self._dead_letters(connection,[row["event_id"]])
+        return True
 
-                    await connection.execute(
-                        """
-                        insert into core.outbox_dead_letters (
-                            dead_letter_id, tenant_id, event_id, event_type, aggregate_type, aggregate_id,
-                            failure_class, retry_count, payload
-                        ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9::jsonb)
-                        on conflict (event_id) do nothing
-                        """,
-                        new_uuid7(), row["tenant_id"], row["event_id"], row["event_type"],
-                        row["aggregate_type"], row["aggregate_id"], failure_class[:120], row["retry_count"],
-                        json.dumps(
-                            dict(row["payload"])
-                            if isinstance(row["payload"], dict)
-                            else json.loads(row["payload"])
-                        ),
-                    )
+    async def renew_batch(self,events:list[LeasedOutboxEvent],*,lease_seconds=30) -> set[str]:
+        self._limits(lease_seconds,10)
+        if not events:
+            return set()
+        pool=await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                rows=await connection.fetch("""update core.outbox_events e set lease_until=clock_timestamp()+make_interval(secs=>$3::integer)
+                    from unnest($1::uuid[],$2::uuid[]) as owned(event_id,token)
+                    where e.event_id=owned.event_id and e.lease_token=owned.token and e.tenant_id=$4::uuid
+                      and e.publish_status='LEASED' and e.lease_until>clock_timestamp()
+                    returning e.event_id,e.lease_count,e.lease_token,e.lease_until""",
+                    [event.event_id for event in events],[event.lease_token for event in events],lease_seconds,self._tenant_id)
+                if rows:
+                    await connection.execute("""update core.outbox_delivery_attempts a set lease_until=e.lease_until
+                        from core.outbox_events e where a.event_id=e.event_id and a.attempt=e.lease_count
+                          and a.lease_token=e.lease_token and a.state='LEASED' and e.event_id=any($1::uuid[])""",
+                        [row["event_id"] for row in rows])
+        return {str(row["event_id"]) for row in rows}
+
+    @staticmethod
+    def _limits(lease_seconds,max_retries):
+        if type(lease_seconds) is not int or not 1<=lease_seconds<=300 or type(max_retries) is not int or not 1<=max_retries<=100:
+            raise ValueError("invalid outbox lease or retry bound")
+
+    @staticmethod
+    async def _dead_letters(connection,ids):
+        await connection.execute("""insert into core.outbox_dead_letters(dead_letter_id,tenant_id,event_id,event_type,
+            aggregate_type,aggregate_id,failure_class,retry_count,payload)
+            select gen_random_uuid(),tenant_id,event_id,event_type,aggregate_type,aggregate_id,
+                last_failure_class,retry_count,payload from core.outbox_events
+            where event_id=any($1::uuid[]) and publish_status='DEAD'
+            on conflict (event_id) do update set failure_class=excluded.failure_class,retry_count=excluded.retry_count,replayed_at=null""",ids)
 
     async def close(self) -> None:
         if self._pool is not None:
