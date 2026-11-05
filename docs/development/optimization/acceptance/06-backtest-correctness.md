@@ -16,4 +16,6 @@
 
 未完成：S06.3 的实际回测入口与持久化报告；S06.4 与 Paper 的共同入口及事务验证；S06.6 成本后因子评价和固定映射；S06.7 页面与完整报告。主步骤保持实施中，不声明现有旧回测已经切换为新模型。
 
+共享组件实施提交 `4ebfe54` 的 [Actions 42071981244](https://github.com/XunAn523/XunTradeAgent/actions/runs/42071981244) 五个任务全部成功。随后与因子评价组件联调，派生敞口保留 12 位小数、成交输入允许 18 位小数，固定计算精度为 128 位；配置字段继续限制小数位，避免无限精度输入。固定样例和完整回归复验通过。
+
 合同及复验入口见[共享成交和回放](../../execution-and-backtest.md)、`backend/tests/contract/test_execution_ledger.py` 和 `test_versioned_backtest.py`。固定价格与费率为手算测试输入，不是真实收益结果。

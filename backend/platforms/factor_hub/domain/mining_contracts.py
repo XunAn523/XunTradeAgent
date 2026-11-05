@@ -88,6 +88,8 @@ class ValidationProtocol(Contract):
     minimum_holdout_ic: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)
     minimum_net_return: float = Field(default=0, ge=-1, le=10, allow_inf_nan=False)
     maximum_turnover: float = Field(default=100, gt=0, le=10000, allow_inf_nan=False)
+    minimum_cost_trades: int = Field(default=1, ge=1, le=100000, strict=True)
+    minimum_positive_validation_folds: int = Field(default=2, ge=0, le=2, strict=True)
     duplicate_abs_correlation: float = Field(default=0.98, gt=0, le=1, allow_inf_nan=False)
     minimum_duplicate_pairs: int = Field(default=20, ge=4, strict=True)
     mapping: Literal["train-zscore-tanh-v1"] = "train-zscore-tanh-v1"

@@ -15,3 +15,11 @@
 本批模板组件实施提交 `d3d2380` 的 [Actions 42068881130](https://github.com/XunAn523/XunTradeAgent/actions/runs/42068881130) 五个任务全部成功，包含新合同/求值、快照兼容、浏览器及真实 ClickHouse。持久化任务与独立评价仍待下一批，不按该 CI 结果自动标为完成。
 
 合同和复验入口见[F1 合同](../../factor-mining-contract.md)、`backend/tests/contract/test_factor_template_contracts.py`、`test_snapshot_history_scope.py`、`test_research_input_preflight.py`、`backend/tests/integration/test_snapshot_provenance.py`。所有 PG 测试使用隔离数据库，原研究库未变更。
+
+## 独立评价纯组件
+
+新增训练段拟合、时序 Pearson/Spearman、共同有效掩码去重、选择验证分折及成本门槛、冻结后的最终留出评价。方向、均值、标准差与目标映射均由训练段冻结；选择函数拒绝最终留出数据或标签。最终评价校验冻结摘要、协议、成本配置、选择数据与日历，不能借最终结果改方向或换门槛。前置失败时不评分最终留出。
+
+本批 9 项专项通过，覆盖相关系数手算、常数/样本不足、正负号重复、不同掩码、最终拒绝、成本变化、冻结损坏、非法索引和 18 个常数候选全部被拒。零个可发布候选不把原搜索改成执行失败。完整后端 220 passed、1 skipped、1 deselected，6.55 秒。目标映射固定 12 位小数，并修正了成交输入对派生敞口精度的限制。
+
+该批仍为组件验收。访问记录、冻结的库基准、任务租约、产物与正式发布尚未接通，`formal_mining_enabled` 继续为 false。专项输入含明示的算术标签，只用于检验评价器，不是真实市场结果。

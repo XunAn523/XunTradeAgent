@@ -14,20 +14,20 @@ def number(value) -> Decimal:
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError("execution input is not numeric") from exc
     if (not result.is_finite() or abs(result) > Decimal("1e28")
-            or (result and result.as_tuple().exponent < -10)):
+            or (result and result.as_tuple().exponent < -18)):
         raise ValueError("execution input is non-finite or out of bounds")
     return result
 
 
 def rounded(value: Decimal, step: Decimal, rounding=ROUND_HALF_UP) -> Decimal:
     with localcontext() as context:
-        context.prec = 96
+        context.prec = 128
         return (value / step).to_integral_value(rounding=rounding) * step
 
 
 def _notional(quantity: Decimal, price: Decimal, config: ExecutionConfig) -> Decimal:
     with localcontext() as context:
-        context.prec = 96
+        context.prec = 128
         return rounded(quantity * price * config.contract_multiplier, config.cash_precision)
 
 
@@ -81,7 +81,7 @@ def incremental_fees(side: str, notional: Decimal, config: ExecutionConfig,
     if previous.side and previous.side != side:
         raise ValueError("fee progress cannot be shared across order sides")
     with localcontext() as context:
-        context.prec = 96
+        context.prec = 128
         cumulative = previous.notional + notional
         commission = rounded(max(config.minimum_commission, cumulative * config.commission_rate), config.cash_precision)
         tax = rounded(cumulative * config.sell_tax_rate, config.cash_precision) if side == "SELL" else Decimal(0)
@@ -101,7 +101,7 @@ def apply_fill(account: Account, *, side: str, quantity, price, config: Executio
     if rounded(price, config.price_tick) != price:
         raise ValueError("fill price does not match the price tick")
     with localcontext() as context:
-        context.prec = 96
+        context.prec = 128
         notional = _notional(quantity, price, config)
         fees, updated_progress = incremental_fees(side, notional, config, progress)
         if side == "BUY":
