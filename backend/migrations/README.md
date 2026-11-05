@@ -4,7 +4,7 @@
 
 ```powershell
 cd backend
-python -m scripts.migrate
+uv run --no-sync python -m scripts.migrate
 ```
 
 PostgreSQL 保存参考数据、用户状态、任务、因子与策略版本、报告索引、订单及审计。行情事实与研究快照按配置使用事实库和产物存储；后续 Agent 迁移也支持保存完整规范输入快照，不能继续按早期“只存摘要”的描述推断当前存储范围。
@@ -18,6 +18,8 @@ PostgreSQL 保存参考数据、用户状态、任务、因子与策略版本、
 `0006_agent_analysis_artifacts.sql` 在早期摘要基础上扩展 Agent 输入与分析产物；`0010_persistence_core.sql` 引入共享持久化与产物、Outbox 等基础；`0012_factor_strategy_backtest.sql` 定义特征及算子注册表、搜索配置、因子任务、定义、修订、验证报告、发布和回测模型。之后的迁移继续扩展账户、交易和策略能力，实际状态以迁移文件及数据库记录为准。
 
 ## 因子挖掘扩展
+
+`0025_data_use_and_provenance.sql` 增加用途审核及快照来源证明，保留旧 profile 标志和所有历史引用。未知来源不自动授权，缺少新证明的旧快照继续可读；新增执行需重新冻结输入。详见[用途、兼容迁移和预检](../../docs/development/data-use-and-preflight.md)。
 
 完整功能复用 `0012` 的因子模型，按[功能设计](../../docs/architecture/factor-mining.md)增量补充请求摘要、运行尝试、租约归属、评价协议、候选尝试和留出访问记录。迁移编号从实施时最新版本继续，不回写已执行文件。
 

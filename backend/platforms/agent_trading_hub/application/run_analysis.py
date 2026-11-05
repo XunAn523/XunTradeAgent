@@ -222,6 +222,9 @@ class RunAnalysis:
             raise AgentSourceCapabilityError(
                 f"Source profile '{snapshot.profile.profile}' does not allow '{mode.value}' runs"
             )
+        from platforms.data_hub.domain.data_use import DataUse
+        await self._inputs.authorize(snapshot.profile.provider_id, snapshot.asset_class,
+                                     DataUse.PAPER if mode is RunMode.PAPER else DataUse.OBSERVE)
 
         recent_runs = await self._repository.find_recent_completed(workspace_id, snapshot, limit=5)
         parent = await self._resolve_parent(workspace_id, parent_run_id, recent_runs)

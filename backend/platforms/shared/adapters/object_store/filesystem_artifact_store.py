@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from platforms.shared.kernel.errors import AgentSnapshotHashMismatchError
 from platforms.shared.ports.artifact_store import StoredArtifact
@@ -52,9 +53,10 @@ class FilesystemArtifactStore:
         )
 
     async def open_verified(self, artifact: StoredArtifact) -> bytes:
-        if not artifact.uri.startswith("file:"):
+        parsed = urlparse(artifact.uri)
+        if parsed.scheme != "file" or parsed.netloc not in {"", "localhost"}:
             raise ValueError("filesystem artifact URI is invalid")
-        path = Path(unquote(artifact.uri.removeprefix("file:///")))
+        path = Path(url2pathname(parsed.path))
         content = await asyncio.to_thread(path.read_bytes)
         if hashlib.sha256(content).hexdigest() != artifact.sha256:
             raise AgentSnapshotHashMismatchError("Artifact SHA-256 does not match registered metadata")

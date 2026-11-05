@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.application.data_policy import resolve_profile, profile_proof
+from platforms.data_hub.domain.data_use import DataUse, require_data_use
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.ports.history_reader import CanonicalHistoryReader, HistoryRead
@@ -64,6 +66,13 @@ class DatasetSnapshotService:
         self._guard = asyncio.Lock()
 
     async def create(self, request: SnapshotRequest, *, idempotency_key: str) -> dict[str, Any]:
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                profile = await resolve_profile(connection, request.provider_id, request.instrument_id.split(":", 1)[0])
+        require_data_use(request.provider_id, DataUse.FACTOR, profile=profile)
+        if profile["adjustment_policy"] != "RAW":
+            raise ValueError("snapshot creation currently requires an explicit RAW adjustment profile")
         request_hash = hashlib.sha256(
             json.dumps(
                 {
@@ -77,6 +86,7 @@ class DatasetSnapshotService:
         ).hexdigest()
         previous = await self._find_idempotency(idempotency_key, request_hash)
         if previous is not None:
+            await self.authorize(previous["snapshot_id"], DataUse.FACTOR)
             return previous
         history = await self._load_history(request)
         if len(history.bars) < request.min_bars:
@@ -84,9 +94,25 @@ class DatasetSnapshotService:
                 f"insufficient closed bars for snapshot: required {request.min_bars}, got {len(history.bars)}"
             )
         rows = [bar.to_dict() for bar in history.bars]
-        snapshot_hash = self._snapshot_hash(rows)
+        if ({bar.price_basis for bar in history.bars} != {profile["price_basis"]}
+                or len({bar.price_currency for bar in history.bars}) != 1
+                or len({bar.volume_unit for bar in history.bars}) != 1):
+            raise ValueError("snapshot price basis and units must match a single canonical profile")
+        provenance = self._provenance(request, rows, history, profile)
+        calendar = await pool.fetchrow("""
+            select spec.market_calendar_id, cal.version, cal.timezone, spec.spec_version
+            from market.instrument_trading_specs spec join market.market_calendars cal
+              on cal.calendar_id=spec.market_calendar_id
+              and (spec.market_calendar_version is null or cal.version=spec.market_calendar_version)
+            where spec.instrument_id=$1 and spec.effective_from <= now()
+              and (spec.effective_to is null or spec.effective_to > now())
+            order by spec.effective_from desc, cal.effective_from desc limit 1
+        """, request.instrument_id)
+        provenance["calendar"] = dict(calendar) if calendar else {"version": "UNKNOWN"}
+        snapshot_hash = self._snapshot_hash(rows, provenance)
         existing = await self._find_existing(snapshot_hash)
         if existing is not None:
+            await self.authorize(existing["snapshot_id"], DataUse.FACTOR)
             return existing
 
         snapshot_id = new_uuid7()
@@ -94,6 +120,8 @@ class DatasetSnapshotService:
         last_open_at = datetime.fromisoformat(str(rows[-1]["open_time"]))
         last_close_at = datetime.fromisoformat(str(rows[-1]["close_time"]))
         manifest = self._manifest(request, rows, history, snapshot_hash)
+        manifest["schema_version"] = 2
+        manifest["provenance"] = provenance
         bars_artifact = await self._store_parquet(snapshot_id, rows)
         manifest_artifact = await self._store_json(snapshot_id, "manifest", manifest)
         quality_artifact = await self._store_json(
@@ -104,7 +132,7 @@ class DatasetSnapshotService:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
-                profile_id = await self._ensure_data_profile(connection, request)
+                profile_id = str(profile["data_profile_id"])
                 batch_id = new_uuid7()
                 await connection.execute(
                     """
@@ -120,14 +148,15 @@ class DatasetSnapshotService:
                     """
                     insert into market.dataset_snapshots (
                         snapshot_id, tenant_id, data_profile_id, snapshot_hash, start_at, end_at, bar_count,
-                        high_watermark, parquet_artifact_id, quality_report_artifact_id, state
+                        high_watermark, parquet_artifact_id, quality_report_artifact_id, state, provenance
                     ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5::timestamptz, $6::timestamptz, $7,
-                              $8::jsonb, $9::uuid, $10::uuid, 'READY')
+                              $8::jsonb, $9::uuid, $10::uuid, 'READY', $11::jsonb)
                     on conflict (snapshot_hash) do nothing
                     """,
                     snapshot_id, LOCAL_TENANT_ID, profile_id, snapshot_hash,
                     first_open_at, last_close_at, len(rows),
                     json.dumps(history.high_watermark), bars_artifact.artifact_id, quality_artifact.artifact_id,
+                    json.dumps(provenance),
                 )
                 created_id = await connection.fetchval(
                     "select snapshot_id from market.dataset_snapshots where snapshot_hash = $1", snapshot_hash
@@ -187,9 +216,23 @@ class DatasetSnapshotService:
     async def get(self, snapshot_id: str) -> dict[str, Any] | None:
         pool = await self._get_pool()
         exists = await pool.fetchval(
-            "select 1 from market.dataset_snapshots where snapshot_id = $1::uuid and state = 'READY'", snapshot_id
+            "select 1 from market.dataset_snapshots where snapshot_id = $1::uuid", snapshot_id
         )
         return await self._descriptor(snapshot_id) if exists else None
+
+    async def authorize(self, snapshot_id: str, use: DataUse) -> dict[str, Any]:
+        descriptor = await self._descriptor(snapshot_id)
+        if descriptor["state"] != "READY":
+            raise ValueError("snapshot is not READY for new execution")
+        proof = descriptor.get("provenance") or {}
+        provider_id = proof.get("provider_id", "unknown")
+        require_data_use(provider_id, use, frozen=proof.get("data_use", {}))
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                profile = await resolve_profile(connection, provider_id, proof.get("asset_class", "UNKNOWN"))
+        require_data_use(provider_id, use, profile=profile, frozen=proof.get("data_use", {}))
+        return descriptor
 
     async def retire(self, snapshot_id: str, *, reason: str) -> dict[str, Any]:
         """Retire an immutable snapshot from new research without deleting facts.
@@ -215,18 +258,6 @@ class DatasetSnapshotService:
                     return await self._descriptor(snapshot_id)
                 if row["state"] != "READY":
                     raise ValueError(f"snapshot in state {row['state']} cannot be retired")
-                used = await connection.fetchval(
-                    """
-                    select exists (
-                        select 1 from factor.factor_runs where dataset_snapshot_id = $1::uuid
-                        union all
-                        select 1 from backtest.backtest_runs where dataset_snapshot_id = $1::uuid
-                    )
-                    """,
-                    snapshot_id,
-                )
-                if used:
-                    raise ValueError("snapshot is referenced by a research run and cannot be retired")
                 await connection.execute(
                     "update market.dataset_snapshots set state = 'RETIRED' where snapshot_id = $1::uuid",
                     snapshot_id,
@@ -301,37 +332,6 @@ class DatasetSnapshotService:
                 raise ValueError("historical bars violate ordering or requested bounds")
             previous = bar.open_time
 
-    async def _ensure_data_profile(self, connection: Any, request: SnapshotRequest) -> str:
-        asset_class = request.instrument_id.split(":", 1)[0]
-        await connection.execute(
-            """
-            insert into market.provider_definitions (provider_id, source_kind, quality_tier)
-            values ($1, 'PUBLIC', 'DISPLAY_ONLY') on conflict (provider_id) do nothing
-            """,
-            request.provider_id,
-        )
-        value = await connection.fetchval(
-            """
-            select data_profile_id from market.data_profiles
-             where provider_id = $1 and asset_class = $2 and effective_to is null
-             order by effective_from desc limit 1
-            """,
-            request.provider_id, asset_class,
-        )
-        if value is not None:
-            return str(value)
-        profile_id = new_uuid7()
-        await connection.execute(
-            """
-            insert into market.data_profiles (
-                data_profile_id, provider_id, asset_class, profile_version, quality_tier,
-                allow_research, allow_paper, allow_order_intent, effective_from
-            ) values ($1::uuid, $2, $3, 'v1', 'DISPLAY_ONLY', true, false, false, now())
-            """,
-            profile_id, request.provider_id, asset_class,
-        )
-        return profile_id
-
     async def _store_parquet(self, snapshot_id: str, rows: list[dict[str, Any]]) -> StoredArtifact:
         import pyarrow as pa
         import pyarrow.parquet as pq
@@ -384,7 +384,7 @@ class DatasetSnapshotService:
         row = await pool.fetchrow(
             """
             select snapshot_id, snapshot_hash, start_at, end_at, bar_count, high_watermark,
-                   parquet_artifact_id, quality_report_artifact_id, state, created_at
+                   parquet_artifact_id, quality_report_artifact_id, state, created_at, provenance
               from market.dataset_snapshots where snapshot_id = $1::uuid
             """,
             snapshot_id,
@@ -404,11 +404,27 @@ class DatasetSnapshotService:
             "quality_report_artifact_id": str(row["quality_report_artifact_id"])
             if row["quality_report_artifact_id"] else None,
             "state": row["state"], "created_at": row["created_at"].isoformat(),
+            "provenance": (json.loads(row["provenance"]) if isinstance(row["provenance"], str) else row["provenance"]),
         }
 
     @staticmethod
-    def _snapshot_hash(rows: list[dict[str, Any]]) -> str:
-        canonical = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    def _provenance(request: SnapshotRequest, rows: list[dict], history: HistoryRead, profile: dict) -> dict:
+        return {
+            "version": "snapshot-provenance-v2", "provider_id": request.provider_id,
+            "asset_class": request.instrument_id.split(":", 1)[0],
+            "data_use": profile_proof(profile), "timestamp_timezone": "UTC",
+            "adjustment": profile["adjustment_policy"],
+            "price_currency": sorted({str(row["price_currency"]) for row in rows}),
+            "price_basis": sorted({str(row["price_basis"]) for row in rows}),
+            "volume_unit": sorted({str(row["volume_unit"]) for row in rows}),
+            "source_versions": [json.loads(value) for value in sorted({json.dumps(row["source"], sort_keys=True) for row in rows})],
+            "revisions": history.high_watermark, "quality": history.quality_summary,
+            "bars_sha256": hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        }
+
+    @staticmethod
+    def _snapshot_hash(rows: list[dict[str, Any]], provenance: dict | None = None) -> str:
+        canonical = json.dumps({"bars": rows, "provenance": provenance}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     @staticmethod

@@ -26,6 +26,24 @@ class FactorRunRequest(BaseModel):
     train_steps: int = Field(default=24, ge=24, le=500)
 
 
+class FactorPreflightRequest(BaseModel):
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    warmup: int = Field(default=20, ge=1, le=5000)
+    horizon: int = Field(default=1, ge=1, le=1000)
+    gap: int = Field(default=0, ge=0, le=1000)
+
+
+@router.post("/factor-data-preflight")
+async def factor_data_preflight(payload: FactorPreflightRequest, services: MvpServices = Depends(get_mvp_services)) -> dict:
+    handler = getattr(services.research, "preflight_data", None)
+    if handler is None:
+        raise HTTPException(status_code=409, detail="Data preflight requires persisted snapshots")
+    try:
+        return await handler(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 class StrategyRequest(BaseModel):
     factor_id: str = Field(min_length=1, max_length=80)
     name: str = Field(default="", max_length=120)

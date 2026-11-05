@@ -15,6 +15,8 @@ from platforms.agent_trading_hub.domain.models import (
     RunMode,
 )
 from platforms.data_hub.application.query_bars import MarketQueryService
+from platforms.data_hub.application.data_policy import authorize_source
+from platforms.data_hub.domain.data_use import DataUse
 from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
 from platforms.data_hub.domain.market_query import Adjustment, BarQuery, CachePolicy
 from platforms.data_hub.domain.quality import QualityStatus
@@ -74,8 +76,9 @@ class AnalysisInputGateway:
         ),
     }
 
-    def __init__(self, market_query: MarketQueryService) -> None:
+    def __init__(self, market_query: MarketQueryService, *, database_url: str = "") -> None:
         self._market_query = market_query
+        self._database_url = database_url
         self._snapshots: dict[str, AnalysisSnapshot] = {}
 
     def profiles(self) -> tuple[AnalysisSourceProfile, ...]:
@@ -89,7 +92,11 @@ class AnalysisInputGateway:
             )
         return profile
 
+    async def authorize(self, provider_id: str, asset_class: str, use: DataUse) -> None:
+        await authorize_source(self._database_url, provider_id, asset_class, use)
+
     async def resolve(self, request: AnalysisInputRequest) -> AnalysisSnapshot:
+        await self.authorize(request.provider_id, request.instrument_id.split(":", 1)[0], DataUse.OBSERVE)
         profile = self.get_profile(request.provider_id)
         if request.provider_id == "eastmoney_public":
             snapshot = await self._resolve_eastmoney(profile, request)

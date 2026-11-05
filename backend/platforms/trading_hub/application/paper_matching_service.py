@@ -14,6 +14,8 @@ from decimal import Decimal
 from typing import Any
 
 from platforms.data_hub.domain.canonical_market_bar import CanonicalMarketBar
+from platforms.data_hub.application.data_policy import resolve_profile
+from platforms.data_hub.domain.data_use import DataUse, require_data_use
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
 from platforms.shared.kernel.events import EventEnvelope
 from platforms.shared.kernel.ids import new_uuid7
@@ -41,6 +43,8 @@ class PostgresPaperMatchingService:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
+                profile = await resolve_profile(connection, bar.source.provider_id, bar.instrument_id.split(":", 1)[0])
+                require_data_use(bar.source.provider_id, DataUse.PAPER, profile=profile)
                 matched = await self._match_protective_rules(connection, bar)
                 candidates = await connection.fetch(
                     """

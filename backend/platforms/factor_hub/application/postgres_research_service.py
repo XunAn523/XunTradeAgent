@@ -24,6 +24,7 @@ from typing import Any
 from platforms.data_hub.application.market_data_collector import MarketDataCollector
 from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.application.snapshot_service import DatasetSnapshotService, SnapshotRequest
+from platforms.data_hub.domain.data_use import DataUse
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.factor_hub.application.mvp_research_service import (
     MvpResearchService,
@@ -140,6 +141,27 @@ class PostgresResearchService:
             engine_id=engine_id,
         )
         return await self._persist_factor_run(result, idempotency_key=key)
+
+    async def preflight_data(self, snapshot_id: str, *, warmup: int = 20, horizon: int = 1, gap: int = 0) -> dict:
+        from platforms.factor_hub.domain.research_input import InputProtocol, preflight
+        snapshot = await self._snapshots.authorize(snapshot_id, DataUse.FACTOR)
+        bars = await self._read_parquet_rows(snapshot["parquet_artifact_id"])
+        calendar = snapshot["provenance"].get("calendar", {})
+        pool = await self._get_pool()
+        sessions = await pool.fetch("""
+            select min(open_at) as open_at from market.market_calendar_sessions
+            where calendar_id=$1 and calendar_version=$2 and is_trading_day=true
+              and trading_date >= $3::timestamptz::date - 1 and trading_date <= $4::timestamptz::date + 1
+            group by trading_date order by open_at
+        """, calendar.get("market_calendar_id", "UNKNOWN"), calendar.get("version", "UNKNOWN"),
+            datetime.fromisoformat(bars[0]["open_time"]), datetime.fromisoformat(bars[-1]["open_time"]))
+        expected = [row["open_at"].isoformat() for row in sessions if row["open_at"] is not None
+                    and datetime.fromisoformat(bars[0]["open_time"]) <= row["open_at"] <= datetime.fromisoformat(bars[-1]["open_time"])]
+        report = preflight(bars, expected, InputProtocol(warmup=warmup, horizon=horizon, gap=gap))
+        if any(row["timeframe"] != "1d" for row in bars):
+            report["formal_ready"] = False
+            report["reasons"].append("F1_DAILY_CALENDAR_REQUIRED")
+        return {"snapshot_id": snapshot_id, "snapshot_hash": snapshot["snapshot_hash"], **report}
 
     async def _queue_alpha_master_run(
         self,
@@ -540,6 +562,9 @@ class PostgresResearchService:
 
     async def publish_factor(self, factor_id: str) -> dict[str, Any] | None:
         pool = await self._get_pool()
+        snapshot_id = await pool.fetchval("select dataset_snapshot_id from factor.factor_revisions where factor_id=$1::uuid order by revision desc limit 1", factor_id)
+        if snapshot_id is not None:
+            await self._snapshots.authorize(str(snapshot_id), DataUse.FACTOR)
         factor_revision: int | None = None
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -1042,6 +1067,7 @@ class PostgresResearchService:
         factor = await self._read_json_artifact("factor", factor_id, "result") if factor_id else None
         if factor is None:
             raise ValueError("未找到可回测的因子或策略版本")
+        await self._snapshots.authorize(factor["snapshot_id"], DataUse.BACKTEST)
         strategy_positions = positions_for_strategy(
             list(factor["positions"]), strategy["entry_rules"], strategy["exit_rules"], strategy["risk_rules"],
         ) if strategy else None
@@ -1353,38 +1379,8 @@ class PostgresResearchService:
         )
         if row is None:
             raise ValueError("factor revision does not have a READY market snapshot")
+        await self._snapshots.authorize(str(row["snapshot_id"]), DataUse.FACTOR)
         return {key: str(row[key]) if key in {"snapshot_id", "data_profile_id"} else row[key] for key in row.keys()}
-
-    async def _ensure_data_profile(self, connection: Any, provider_id: str, asset_class: str) -> str:
-        await connection.execute(
-            """
-            insert into market.provider_definitions (provider_id, source_kind, quality_tier)
-            values ($1, 'PUBLIC', 'DISPLAY_ONLY')
-            on conflict (provider_id) do nothing
-            """,
-            provider_id,
-        )
-        profile_id = await connection.fetchval(
-            """
-            select data_profile_id from market.data_profiles
-             where provider_id = $1 and asset_class = $2 and effective_to is null
-             order by effective_from desc limit 1
-            """,
-            provider_id, asset_class,
-        )
-        if profile_id is not None:
-            return str(profile_id)
-        profile_id = new_uuid7()
-        await connection.execute(
-            """
-            insert into market.data_profiles (
-                data_profile_id, provider_id, asset_class, profile_version, quality_tier,
-                allow_research, allow_paper, allow_order_intent, effective_from
-            ) values ($1::uuid, $2, $3, 'v1', 'DISPLAY_ONLY', true, false, false, now())
-            """,
-            profile_id, provider_id, asset_class,
-        )
-        return profile_id
 
     async def _ensure_search_profile(self, connection: Any, engine_id: str = "deterministic_baseline_v1") -> str:
         if engine_id == "alpha_master_rl_v1":

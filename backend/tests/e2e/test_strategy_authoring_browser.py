@@ -157,6 +157,11 @@ def test_browser_strategy_save_survives_api_restart() -> None:
                         playwright.expect(editor).to_have_value(source)
                         page.screenshot(path=str(runtime / (urlparse(origin).hostname + ".png")), full_page=True)
                         observations.append({"origin": origin, "save_twice": True, "invalid_draft": True, "network_failure_retains_edit": True, "published_revision": 1, "api_restart_persistence": True})
+                        page.goto(origin + "/factors")
+                        playwright.expect(page.get_by_text("来源允许研究计算与回测；Paper 和订单权限单独校验。正式评价还需通过快照、日历与分段预检。", exact=True)).to_be_visible()
+                        page.goto(origin + "/terminal")
+                        playwright.expect(page.get_by_role("button", name="BUY", exact=True)).to_be_disabled()
+                        playwright.expect(page.get_by_role("button", name="SELL", exact=True)).to_be_disabled()
                         page.close()
                 finally:
                     browser.close()

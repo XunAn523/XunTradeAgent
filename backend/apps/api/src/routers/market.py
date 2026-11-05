@@ -11,6 +11,7 @@ from platforms.data_hub.application.market_data_collector import CollectionPrior
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.market_query import MAX_BAR_QUERY_LIMIT, Adjustment, BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.domain.data_use import source_policy
 from platforms.shared.kernel.errors import CacheMissError
 
 
@@ -25,6 +26,7 @@ async def providers(services: MarketGatewayServices = Depends(get_market_service
         result.append(
             {
                 "provider_id": capability.provider_id,
+                "data_use": source_policy(capability.provider_id).to_dict(),
                 "status": capability.status.value,
                 "source_kind": capability.source_kind.value,
                 "quality_tier": capability.quality_tier.value,

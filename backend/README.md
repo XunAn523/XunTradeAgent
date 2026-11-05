@@ -6,6 +6,8 @@ EastMoney 的公开行情 CDN 可能对个别编号节点（如 `82.push2`）直
 
 ## 本地运行
 
+数据用途和快照预检见[服务端合同](../docs/development/data-use-and-preflight.md)。公共行情可用于观察和冻结后的研究，Paper/订单权限独立校验；旧无来源证明的快照保留读取，新执行重新冻结。新接口 `POST /v1/factor-data-preflight` 返回 F1 分段与拒绝原因，不以运行下限替代正式评价门槛。
+
 版本、配置隔离、可选依赖与 CI 入口见[开发环境说明](../docs/development/runtime.md)。
 
 ```powershell

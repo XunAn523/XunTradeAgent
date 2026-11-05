@@ -56,7 +56,7 @@ def build_agent_services(
         repository = InMemoryAgentRunRepository()
     else:
         raise ValueError("AGENT_RUN_BACKEND must be 'memory' or 'postgres'")
-    inputs = AnalysisInputGateway(market_services.query_bars)
+    inputs = AnalysisInputGateway(market_services.query_bars, database_url=settings.database_url if settings.run_backend == "postgres" else "")
     engine: TwoStageAnalysisEngine
     model_providers: NamedAnalysisEngineResolver | None = None
     active_model_provider_id = "deterministic"

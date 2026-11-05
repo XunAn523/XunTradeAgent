@@ -134,7 +134,8 @@ export default function FactorMiningPage() {
     ?? (isDeterministicRun ? run?.events.at(-1)?.message ?? '基线搜索已完成。' : '模型尚未启动。');
   const visibleRunState = isInputBlocked ? 'INPUT_BLOCKED' : inputFailure ? 'REQUEST_FAILED' : preparation ? 'PREPARING' : run?.state ?? 'IDLE';
   const controlsLocked = busy || isTraining;
-  const canStart = Boolean(instrument && selectedEngine?.status === 'READY' && !busy && !isTraining);
+  const researchAllowed = provider?.data_use?.allowed_uses.includes('FACTOR') ?? false;
+  const canStart = Boolean(researchAllowed && instrument && selectedEngine?.status === 'READY' && !busy && !isTraining);
 
   const refresh = async () => {
     // Engine selection must stay available even when a historical factor
@@ -329,6 +330,7 @@ export default function FactorMiningPage() {
         </div>
       </div>
       {instrument && <div className="factor-console__selected-instrument">当前标的：<strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name} · {instrument.venue_id}</span></div>}
+      {provider && <p className="factor-mining-notice">{researchAllowed ? '来源允许研究计算与回测；Paper 和订单权限单独校验。正式评价还需通过快照、日历与分段预检。' : '当前来源未获研究计算授权，不能启动搜索。'}</p>}
       {!instrument && run && <div className="factor-console__selected-instrument">已恢复训练任务：<strong>{run.instrument_id}</strong><span>{run.provider_id} · {run.timeframe}</span></div>}
       {selectedEngine && <div className={`factor-console__engine-note${selectedEngine.status === 'READY' ? '' : ' is-warning'}`}><span>{selectedEngine.message}</span><small>{selectedEngine.requirements.join(' · ')}</small></div>}
     </section>

@@ -19,6 +19,7 @@ export type MarketProvider = {
   status: 'ENABLED' | 'RESERVED' | 'DISABLED';
   source_kind: string;
   quality_tier: string;
+  data_use?: { policy_version: string; allowed_uses: string[] };
   asset_classes: AssetClass[];
   native_timeframes: CanonicalTimeframe[];
   derived_timeframes: CanonicalTimeframe[];

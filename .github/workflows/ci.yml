@@ -82,11 +82,13 @@ jobs:
       - run: npm install --global pnpm@10.33.0
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
-      - run: uv sync --locked --extra dev --extra browser
+      - run: uv sync --locked --extra dev --extra browser --extra storage
         working-directory: backend
       - run: uv run --no-sync python -m playwright install --with-deps chromium
         working-directory: backend
       - run: uv run --no-sync python -m scripts.migrate
+        working-directory: backend
+      - run: uv run --no-sync python -m pytest -q tests/integration/test_snapshot_provenance.py
         working-directory: backend
       - run: uv run --no-sync python -m pytest -q tests/e2e/test_strategy_authoring_browser.py
         working-directory: backend

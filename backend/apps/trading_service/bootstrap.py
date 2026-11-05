@@ -40,7 +40,7 @@ def build_trading_services() -> TradingServices:
     else:
         raise ValueError("TRADING_STATE_BACKEND must be 'memory' or 'postgres'")
     brokers = BrokerAdapterFactory([broker])
-    orders = TradingOrderService(brokers)
+    orders = TradingOrderService(brokers, database_url=database_url if backend == "postgres" else "")
     connections: TradingConnectionService
     if backend == "postgres":
         connections = PostgresTradingConnectionService(orders, database_url)

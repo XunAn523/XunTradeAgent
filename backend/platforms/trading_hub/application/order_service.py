@@ -14,6 +14,8 @@ from platforms.trading_hub.domain.models import (
     OrderType,
 )
 from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
+from platforms.data_hub.application.data_policy import authorize_source
+from platforms.data_hub.domain.data_use import DataUse
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,8 +25,9 @@ class SubmitOrder:
 
 
 class TradingOrderService:
-    def __init__(self, brokers: BrokerAdapterFactory) -> None:
+    def __init__(self, brokers: BrokerAdapterFactory, *, database_url: str = "") -> None:
         self._brokers = brokers
+        self._database_url = database_url
 
     def list_capabilities(self) -> list[dict[str, object]]:
         return [capability.to_dict() for capability in self._brokers.capabilities()]
@@ -57,6 +60,8 @@ class TradingOrderService:
         if capability.status is not BrokerStatus.ENABLED:
             raise TradingBrokerNotAvailableError(f"Broker '{command.broker_id}' is not enabled")
         self._validate(command.intent, capability)
+        await authorize_source(self._database_url, command.intent.quote.provider_id,
+                               command.intent.asset_class.value, DataUse.ORDER_INTENT)
         order = await adapter.submit(command.intent)
         return order.to_dict()
 

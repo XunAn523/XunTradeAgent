@@ -19,6 +19,7 @@ from platforms.data_hub.application.market_data_collector import MarketDataColle
 from platforms.data_hub.application.query_bars import MarketQueryService
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.domain.data_use import DataUse, require_data_use
 from platforms.factor_hub.adapters.alpha_master_runtime import profile as alpha_master_profile
 from platforms.factor_hub.application.strategy_runtime import (
     default_entry_rules,
@@ -321,6 +322,7 @@ class MvpResearchService:
         train_steps: int = 24,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        require_data_use(provider_id, DataUse.FACTOR)
         if engine_id != "deterministic_baseline_v1":
             runtime = alpha_master_profile()
             raise ResearchEngineUnavailableError(
@@ -561,6 +563,7 @@ class MvpResearchService:
             snapshot = self._snapshots.get(factor["snapshot_id"])
             if snapshot is None:
                 raise ValueError("backtest input snapshot is unavailable")
+            require_data_use(snapshot.provider_id, DataUse.BACKTEST)
             replay = replay_ohlc_backtest(
                 bars=snapshot.bars,
                 positions=positions_for_strategy(
