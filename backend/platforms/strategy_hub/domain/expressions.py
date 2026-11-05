@@ -5,7 +5,7 @@ import ast
 import math
 
 
-IR_VERSION = "strategy-expression-v1"
+IR_VERSION = "strategy-expression-v2"
 MAX_NODES = 128
 MAX_DEPTH = 16
 MAX_WINDOW = 1000
@@ -55,7 +55,14 @@ def compile_expression(value: str | bool | int | float, *, expected: str) -> dic
                     or item.func.value.id != "ctx" or item.keywords):
                 raise ValueError("only approved ctx methods without keywords are supported")
             name = item.func.attr
-            if name in _INDICATORS:
+            if name=="factor":
+                from platforms.strategy_hub.domain.factor_references import ALIAS
+                if (not 1<=len(item.args)<=2 or not isinstance(item.args[0],ast.Constant)
+                        or not isinstance(item.args[0].value,str) or not ALIAS.fullmatch(item.args[0].value)):
+                    raise ValueError("factor requires a declared literal alias and optional bar offset")
+                if len(item.args)==2 and (not isinstance(item.args[1],ast.Constant) or type(item.args[1].value) is not int or not 0<=item.args[1].value<=MAX_WINDOW):
+                    raise ValueError("factor offset must be a literal integer in [0,1000]")
+            elif name in _INDICATORS:
                 if len(item.args) != 1 or not isinstance(item.args[0], ast.Constant) or type(item.args[0].value) is not int or not 1 <= item.args[0].value <= MAX_WINDOW:
                     raise ValueError("indicator period must be a literal integer in [1,1000]")
             elif name in _FIELDS:

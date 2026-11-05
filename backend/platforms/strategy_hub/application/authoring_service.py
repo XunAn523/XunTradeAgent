@@ -11,6 +11,7 @@ from typing import Any
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.strategy_hub.domain.python_dsl import COMPILER_VERSION, validate_python_strategy
+from platforms.strategy_hub.domain.factor_references import factor_references
 
 
 _LOCAL_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000002"
@@ -18,6 +19,11 @@ _LOCAL_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000002"
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _revision_hash(strategy_id,revision,validation_hash,references):
+    binding=hashlib.sha256(json.dumps(references,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+    return hashlib.sha256(f"{strategy_id}:{revision}:{validation_hash}:{binding}".encode()).hexdigest()
 
 
 def _json_object(value: Any) -> dict[str, Any] | None:
@@ -111,10 +117,10 @@ class MemoryUserStrategyAuthoringService:
                 raise ValueError("rewrite the legacy draft as Python before publication")
             if draft["validation_state"] != "VALIDATED" or not draft["canonical_definition"] or not draft["validation_hash"]:
                 raise ValueError("draft must pass validation before publication")
+            if factor_references(draft["canonical_definition"]):
+                raise ValueError("factor references require the persistent research library")
             revision = len(strategy["revisions"]) + 1
-            revision_hash = hashlib.sha256(
-                f"{strategy_id}:{revision}:{draft['validation_hash']}".encode("utf-8")
-            ).hexdigest()
+            revision_hash = _revision_hash(strategy_id,revision,draft["validation_hash"],{})
             record = {
                 "strategy_id": strategy_id,
                 "revision": revision,
@@ -198,8 +204,9 @@ class MemoryUserStrategyAuthoringService:
 class PostgresUserStrategyAuthoringService:
     """PostgreSQL authority for Python drafts and immutable published revisions."""
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, *, factor_library=None) -> None:
         self._database_url = database_url
+        self._factor_library=factor_library
         self._pool: Any | None = None
         self._guard = asyncio.Lock()
 
@@ -333,16 +340,18 @@ class PostgresUserStrategyAuthoringService:
             raise ValueError("strategy was not found")
         result = validate_python_strategy(value["draft"]["source_text"])
         pool = await self._get_pool()
-        await pool.execute(
+        outcome=await pool.execute(
             """
             update strategy.user_strategy_drafts
                set canonical_definition = $1::jsonb, validation_state = $2, validation_errors = $3::jsonb,
                    validation_hash = $4, updated_at = now()
-             where strategy_id = $5::uuid
+             where strategy_id = $5::uuid and source_text=$6
             """,
             json.dumps(result.canonical_definition) if result.canonical_definition else None,
-            "VALIDATED" if result.valid else "INVALID", json.dumps(list(result.errors)), result.validation_hash, strategy_id,
+            "VALIDATED" if result.valid else "INVALID", json.dumps(list(result.errors)), result.validation_hash, strategy_id,value["draft"]["source_text"],
         )
+        if outcome=="UPDATE 0":
+            raise ValueError("strategy draft changed during validation; validate the current source")
         await pool.execute("update strategy.strategies set updated_at = now() where strategy_id = $1::uuid", strategy_id)
         return (await self.get(strategy_id)) or {}
 
@@ -355,14 +364,49 @@ class PostgresUserStrategyAuthoringService:
             raise ValueError("rewrite the legacy draft as Python before publication")
         if draft["validation_state"] != "VALIDATED" or not draft["canonical_definition"] or not draft["validation_hash"]:
             raise ValueError("draft must pass validation before publication")
+        compiled=validate_python_strategy(draft["source_text"])
+        if not compiled.valid or compiled.validation_hash!=draft["validation_hash"]:
+            raise ValueError("draft must be revalidated with the current compiler before publication")
+        definition=json.loads(json.dumps(compiled.canonical_definition))
+        references=factor_references(definition)
+        frozen={}
+        publication_ids={}
+        if references and self._factor_library is None:
+            raise ValueError("factor references require the persistent research library")
+        for alias,reference in sorted(references.items()):
+            factor,proof=await self._factor_library.load_reference(reference["factor_id"],reference["revision"])
+            snapshot=await self._factor_library.snapshots.get(str(factor["dataset_snapshot_id"]))
+            scope=definition["scope"]
+            if (scope["timeframe"]!="1d" or scope["data_profile_id"]!=snapshot["provenance"]["data_use"]["data_profile_id"]
+                    or scope["instrument_ids"]!=[snapshot["members"][0]["instrument_id"]]
+                    or scope["asset_class"]!=snapshot["provenance"]["asset_class"]):
+                raise ValueError("factor reference must match the strategy instrument, daily timeframe and data profile")
+            frozen[alias]=proof
+            publication_ids[alias]=str(factor["publication_id"])
+        if frozen:
+            definition["runtime_contract"]["factor_references"]=frozen
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
+                current=await connection.fetchrow("""select d.validation_hash,d.validation_state,d.source_text from strategy.strategies s
+                    join strategy.user_strategy_drafts d using(strategy_id)
+                    where s.strategy_id=$1::uuid and s.tenant_id=$2::uuid for update of s,d""",strategy_id,LOCAL_TENANT_ID)
+                if (current is None or current["validation_state"]!="VALIDATED" or current["validation_hash"]!=draft["validation_hash"]
+                        or current["source_text"]!=draft["source_text"]):
+                    raise ValueError("strategy draft changed during publication; validate and publish the current draft")
+                for alias,proof in sorted(frozen.items(),key=lambda item:(item[1]["factor_id"],item[1]["revision"],item[0])):
+                    valid=await connection.fetchval("""select pub.publication_id from factor.factor_revisions fr
+                        join factor.factor_publications pub on pub.factor_id=fr.factor_id and pub.factor_revision=fr.revision
+                        where fr.factor_id=$1::uuid and fr.revision=$2 and fr.state='PUBLISHED' and pub.channel='RESEARCH'
+                          and pub.state='PUBLISHED' and pub.validation_id=$3::uuid for share of fr,pub""",
+                        proof["factor_id"],proof["revision"],proof["validation_report_id"])
+                    if str(valid)!=publication_ids[alias]:
+                        raise ValueError("factor reference was revoked or changed during strategy publication")
                 revision = int(await connection.fetchval(
                     "select coalesce(max(revision), 0) + 1 from strategy.user_strategy_revisions where strategy_id = $1::uuid",
                     strategy_id,
                 ))
-                revision_hash = hashlib.sha256(f"{strategy_id}:{revision}:{draft['validation_hash']}".encode("utf-8")).hexdigest()
+                revision_hash = _revision_hash(strategy_id,revision,draft["validation_hash"],frozen)
                 await connection.execute(
                     """
                     insert into strategy.user_strategy_revisions (
@@ -370,12 +414,17 @@ class PostgresUserStrategyAuthoringService:
                         compiler_id, compiler_version, validation_hash, revision_hash, state
                     ) values (
                         $1::uuid, $2, 'PYTHON', $3, $4::jsonb,
-                        'python_strategy_compiler', 'python_strategy.v2', $5, $6, 'PUBLISHED'
+                        'python_strategy_compiler', $7, $5, $6, 'PUBLISHED'
                     )
                     """,
-                    strategy_id, revision, draft["source_text"], json.dumps(draft["canonical_definition"]),
-                    draft["validation_hash"], revision_hash,
+                    strategy_id, revision, draft["source_text"], json.dumps(definition),
+                    draft["validation_hash"], revision_hash,COMPILER_VERSION,
                 )
+                for alias,proof in frozen.items():
+                    await connection.execute("""insert into strategy.user_strategy_factor_references(strategy_id,strategy_revision,alias,
+                        factor_id,factor_revision,publication_id,validation_id,proof_json)
+                        values ($1::uuid,$2,$3,$4::uuid,$5,$6::uuid,$7::uuid,$8::jsonb)""",strategy_id,revision,alias,
+                        proof["factor_id"],proof["revision"],publication_ids[alias],proof["validation_report_id"],json.dumps(proof))
                 await connection.execute(
                     "update strategy.strategies set current_revision = $1, state = 'ACTIVE', updated_at = now() where strategy_id = $2::uuid",
                     revision, strategy_id,

@@ -2,7 +2,7 @@
 from fastapi import APIRouter,Depends,HTTPException,Header,Query
 from uuid import UUID
 import re
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime,Field
 
 from apps.api.src.dependencies import get_factor_mining_services
 from apps.factor_mining_service.bootstrap import FactorMiningServices
@@ -131,6 +131,18 @@ async def publish_revision(request:PublishRevision,key:str=Header(alias="Idempot
 class EvaluateFactor(Contract):
     snapshot_id:UUID
     as_of:AwareDatetime | None=None
+
+
+class RevokeFactor(Contract):
+    reason:str=Field(min_length=1,max_length=500)
+
+
+@router.post("/factors/{factor_id}/revisions/{revision}/revoke")
+async def revoke_factor(factor_id:UUID,revision:int,request:RevokeFactor,
+    key:str=Header(alias="Idempotency-Key",min_length=8,max_length=160),services:FactorMiningServices=Depends(get_factor_mining_services)):
+    if revision<1:
+        raise HTTPException(status_code=422,detail="revision must be positive")
+    return {"factor":await library(services).revoke(str(factor_id),revision,reason=request.reason,key=key)}
 
 
 @router.get("/runs/{run_id}/trials")

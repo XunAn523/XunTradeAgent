@@ -1,10 +1,10 @@
 # 用户策略研究求值合同
 
-第四步按两批交付。当前实现基础 DSL 的单次研究求值与持久化；指定因子修订的引用与重算在第五步联合验收，主步骤暂不标为全部通过。
+第四步已完成基础 DSL 的单次研究求值、持久化、指定因子修订引用及浏览器验收。自动 Paper 路由由第七步另行验收。
 
 ## 版本及输入
 
-源语言仍为 `schema_version="python_strategy.v1"`，新静态编译器为 `python_strategy.v2`，标准表达式为 `strategy-expression-v1`，求值器为 `user-strategy-evaluator-v1`，规则语义为 `exit-first-target-exposure-v1`。旧 v1 发布修订保持原文和哈希，可在运行时按明确记录的求值器解释；不支持的旧表达式返回失败，不改写历史修订。
+源语言仍为 `schema_version="python_strategy.v1"`，新静态编译器为 `python_strategy.v3`，标准表达式为 `strategy-expression-v2`，求值器为 `user-strategy-evaluator-v2`，规则语义保持 `exit-first-target-exposure-v1`。新增固定因子上下文。旧 v1/v2 发布修订保持原文和哈希，基础规则按明确兼容路径解释；不支持的旧表达式返回失败，不改写历史修订。旧校验草稿发布前须用当前编译器重新校验。
 
 只接受已发布修订和当前获授权、带来源证明的固定快照。策略 scope 的标的、资产、周期和 `data_profile_id` 必须与快照一致。决策时间过滤掉尚未闭合的行情；持仓数量、现金、上下文版本及待成交订单来自显式输入。持仓上下文不能来自决策时点之后。第一版遇到待成交订单返回 `PENDING_ORDERS_REQUIRE_RECONCILIATION`，不猜测成交结果。
 
@@ -24,6 +24,7 @@
 | `ctx.rsi(n)` | n 个收益变化的平均上涨/下跌初始化，再按 Wilder 递推；全平为 50、无下跌为 100，至少 n+1 根 |
 | `ctx.crosses_above(a,b)` | 前一根 a≤b 且本根 a>b；需要两个时点都可计算 |
 | `ctx.crosses_below(a,b)` | 前一根 a≥b 且本根 a<b；不能用当前单次大小比较代替交叉 |
+| `ctx.factor("alias")`、`ctx.factor("alias", offset)` | 从已声明的固定修订读取原始因子值；偏移为 0 至 1000 的字面量整数，使用位置参数 |
 
 规则结果必须是布尔值，保护价格必须是数值或 null。四条规则共同完成预热后才产生有效决策。`LIMIT` 要求明确的 `limit_price` 表达式。止损、止盈价格必须为正，并与目标方向和决策价相符。无敞口时保护字段为空；`stop_loss_price` 始终存在。
 
@@ -37,6 +38,26 @@
 
 预热不足、数值不可计算、保护价格错误、超出预算分别带稳定原因返回 `UNAVAILABLE`。不支持的已发布旧表达式记为 `FAILED/COMPILE_REJECTED`，不能显示为成功。
 
+## 固定因子引用
+
+在 Strategy 的 `inputs` 中声明最多八个别名，替换示例中的 ID 为已研究发布的 F1 因子 ID：
+
+```python
+inputs={"factors": {"momentum": {"factor_id": "<已发布因子 UUID>", "revision": 1}}},
+rules=Rules(
+    entry_long=lambda ctx: ctx.factor("momentum") > 0,
+    exit_long=lambda ctx: ctx.factor("momentum", 1) > ctx.factor("momentum"),
+    entry_short=False,
+    exit_short=False,
+),
+```
+
+别名须以字母开头，由至多 40 个字母、数字和下划线组成；引用只接受明确的 UUID 和正整数 revision，不接受 latest、动态版本、未知字段、未来偏移或未声明别名。静态校验验证声明及表达式，发布时再次校验因子已通过正式独立报告、当前研究用途、求值器及快照作用域。标的、日频和 profile 须与策略一致。内存兼容服务不发布这类引用。
+
+发布版本冻结因子、修订、公式/注册表、求值器、独立报告和输入证明，修订哈希绑定该证明。`0028` 同事务登记引用；在锁内再次检查发布状态，撤销与绑定不能竞态绕过。已被策略引用的修订（包括归档策略的历史引用）不能撤销，保留证据并发布新修订替换。
+
+运行时按原执行器重算截至 as_of 的值并核对冻结证明；原始值、策略目标敞口和订单数量分别表达。缺值或预热不足返回 `FACTOR_VALUE_UNAVAILABLE`，因子计算消耗策略操作预算；结果保存 `factor_references` 及 `factor_context`。策略页显示别名、原始值、明确修订及引用证明。修改未来行情或当前草稿不改变已发布版本的历史决策。来源权限收紧会阻止新求值，历史运行记录继续读取。
+
 ## API 与界面
 
 - `POST /v1/user-strategies/{id}/revisions/{revision}/evaluate`：必传 `Idempotency-Key`，请求含 `snapshot_id`、可空 `as_of`、`position`（version、quantity、cash，可选 context_id、as_of 和 pending_orders）。
@@ -46,6 +67,6 @@
 
 策略页选择具体修订、快照、时间和模拟持仓，显示状态、目标及不能计算的原因，并可通过运行 ID 读取历史。切换策略时取消原页面请求。表单不会替用户挑选行情或授权 profile；可从快照 API 返回的 provenance 获取匹配的 profile ID 后编写策略。
 
-持久化求值需要 PostgreSQL、storage 依赖组与最新迁移 `0026`。`USER_STRATEGY_EVALUATION_ENABLED` 默认为 1，置 0 可停止新求值，历史结果继续读取。独立测试与浏览器安装使用 `uv sync --locked --extra dev --extra storage --extra browser`。
+持久化求值需要 PostgreSQL、storage 依赖组与最新迁移 `0028`。`USER_STRATEGY_EVALUATION_ENABLED` 默认为 1，置 0 可停止新求值，历史结果继续读取。独立测试与浏览器安装使用 `uv sync --locked --extra dev --extra storage --extra browser`。
 
 验收与剩余工作见[第四步记录](optimization/acceptance/04-user-strategy-runtime.md)。

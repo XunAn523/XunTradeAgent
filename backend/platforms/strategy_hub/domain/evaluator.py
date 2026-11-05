@@ -11,7 +11,7 @@ from typing import Any
 from platforms.strategy_hub.domain.expressions import IR_VERSION, compile_expression
 
 
-EVALUATOR_VERSION = "user-strategy-evaluator-v1"
+EVALUATOR_VERSION = "user-strategy-evaluator-v2"
 SEMANTICS_VERSION = "exit-first-target-exposure-v1"
 
 
@@ -38,6 +38,7 @@ class ReadOnlyContext:
     budget: int = 500_000
     operations: int = 0
     _cache: dict = field(default_factory=dict)
+    factor_values: dict = field(default_factory=dict)
 
     def spend(self, count=1):
         self.operations += count
@@ -50,6 +51,13 @@ class ReadOnlyContext:
             raise EvaluationUnavailable("WARMUP_REQUIRED", "previous closed bar is unavailable")
         if name == "position":
             return finite(self.quantity)
+        if name=="factor":
+            alias=args[0]
+            offset=args[1] if len(args)>1 else 0
+            values=self.factor_values.get(alias)
+            if values is None or index<offset or index-offset>=len(values) or values[index-offset] is None:
+                raise EvaluationUnavailable("FACTOR_VALUE_UNAVAILABLE","published factor value or required history is unavailable")
+            return finite(values[index-offset])
         if name in {"open", "high", "low", "close", "volume"}:
             offset = args[0] if args else 0
             if index < offset:
@@ -144,7 +152,8 @@ def interpret(expression: dict, context: ReadOnlyContext, index: int) -> float |
     raise ValueError("unsupported IR operation")
 
 
-def evaluate_definition(definition: dict, bars: tuple[dict, ...], *, quantity: float, cash: float, budget: int = 500_000) -> dict:
+def evaluate_definition(definition: dict, bars: tuple[dict, ...], *, quantity: float, cash: float, budget: int = 500_000,
+                        factor_values:dict | None=None) -> dict:
     if not bars or len(bars) > 50_000:
         raise ValueError("evaluation requires 1 to 50000 closed bars")
     quantity, cash = finite(quantity), finite(cash)
@@ -155,13 +164,14 @@ def evaluate_definition(definition: dict, bars: tuple[dict, ...], *, quantity: f
     if definition["order_template"].get("order_type") == "LIMIT" and protection["limit_price"] is None:
         raise ValueError("LIMIT evaluation requires an explicit limit_price expression")
     ir = {"version": IR_VERSION, "rules": compiled, "protection": protection}
-    context = ReadOnlyContext(bars, finite(quantity), budget)
+    context = ReadOnlyContext(bars, finite(quantity), budget,factor_values=factor_values or {})
     index = len(bars) - 1
     base = {"evaluator_version": EVALUATOR_VERSION, "semantics_version": SEMANTICS_VERSION,
             "expression_ir_hash": hashlib.sha256(json.dumps(ir, sort_keys=True).encode()).hexdigest(),
             "stop_loss_price": None, "take_profit_price": None, "limit_price": None, "target_exposure": None,
             "order_quantity": None, "channel": "RESEARCH"}
     try:
+        context.spend(sum(len(values)*8 for values in context.factor_values.values()))
         rules = {name: bool(interpret(node, context, index)) for name, node in compiled.items()}
         close = context.value("close", [], index)
         if close <= 0:

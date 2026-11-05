@@ -45,10 +45,13 @@
 | `GET /factors/{id}/revisions/{revision}` | 指定修订、报告、不可变证明及服务端可发布检查 |
 | `POST /publications` | 接收 PublishRevision 和 Idempotency-Key，只发布指定修订/报告 |
 | `POST /factors/{id}/revisions/{revision}/evaluate` | 对指定快照及可选 as_of 重算已研究发布公式，不重训；返回原始值、有效掩码和冻结映射 |
+| `POST /factors/{id}/revisions/{revision}/revoke` | 必传幂等键和 reason；只撤销未被策略引用的明确修订，保留报告及审计 |
 | `GET /runs/{id}/trials?offset=0&limit=20` | 尝试摘要分页，包含训练/选择验证摘要、重复关系、淘汰及登记结果 |
 | `GET /runs/{id}/trials/{sequence}` | 按需候选详情；显式 `include_series=true` 才返回搜索值序列 |
 
 发布检查必须通过正式独立协议、当前研究用途、原求值器与注册表、完整运行、选择冻结、报告和数值产物校验。TECHNICAL_TEST、LEGACY、失败报告、缺失/损坏证据或未知版本不能由新入口正式发布。重算匹配原标的、日频、来源 profile、复权、价格及数量单位，最多 10000 根 AVAILABLE 闭合行情；as_of 之后的行不交给求值器。原始因子值与冻结映射分别返回，不把因子值当作订单数量。
+
+DSL 引用见[用户策略合同](user-strategy-runtime.md)，需执行 `0028`。发布策略时冻结指定因子的报告与求值器证明并同事务登记引用；已被策略引用（含归档策略）的修订不可撤销。旧只带因子 ID 的删除入口不能撤销新 F1 修订。暂停新挖掘时仍允许撤销未被引用的修订和读取历史，新增求值按各运行服务开关控制。
 
 ## 独立评价组件
 

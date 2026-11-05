@@ -185,3 +185,166 @@ async def test_library_api_summary_lazy_details_publication_and_restart(fresh_da
             assert (await client.get(factor_url)).json()["factor"]["publication_state"]=="PUBLISHED"
             replayed=await client.post(factor_url+"/evaluate",json={"snapshot_id":f1_fixture.snapshot["snapshot_id"]})
             assert replayed.json()==evaluated.json()
+
+
+@pytest.mark.integration
+async def test_user_dsl_freezes_published_factor_and_protects_referenced_revision(fresh_database_url,f1_fixture,mined):
+    import asyncpg
+    from apps.api.tests.test_user_strategy_authoring_api import _source
+    from platforms.strategy_hub.application.authoring_service import PostgresUserStrategyAuthoringService
+    from platforms.strategy_hub.application.runtime_service import UserStrategyRuntimeService
+    library,worker,config,run,request=mined
+    authoring=PostgresUserStrategyAuthoringService(fresh_database_url,factor_library=library)
+    runtime=UserStrategyRuntimeService(database_url=fresh_database_url,authoring=authoring,snapshots=f1_fixture.snapshots,factor_library=library)
+    connection=await asyncpg.connect(fresh_database_url)
+    profile=f1_fixture.snapshot["provenance"]["data_use"]["data_profile_id"]
+    text=_source().replace("EQUITY:SSE:600519","EQUITY:CN.SSE:600519").replace("development-profile",profile)
+    text=text.replace('inputs={"ema_fast": 6, "ema_slow": 20}',"inputs="+repr({"factors":{"alpha":{"factor_id":str(request.factor_id),"revision":request.revision}}}))
+    text=text.replace("ctx.close > ctx.ema(20)","ctx.factor('alpha') > -1").replace("ctx.close < ctx.ema(20)","ctx.factor('alpha') < -1")
+    try:
+        strategy_id=(await authoring.create("F1 factor reference"))["strategy_id"]
+        await authoring.save_draft(strategy_id,text)
+        assert (await authoring.validate(strategy_id))["draft"]["validation_state"]=="VALIDATED"
+        with pytest.raises(MiningConflict,match="explicitly published"):
+            await authoring.publish(strategy_id)
+        await library.publish(request,"factor-before-strategy-binding")
+        published=await authoring.publish(strategy_id)
+        frozen=published["revisions"][0]["canonical_definition"]["runtime_contract"]["factor_references"]["alpha"]
+        assert frozen["factor_id"]==str(request.factor_id) and frozen["revision"]==request.revision
+        assert await connection.fetchval("select count(*) from strategy.user_strategy_factor_references where strategy_id=$1::uuid",strategy_id)==1
+        inputs={"snapshot_id":f1_fixture.snapshot["snapshot_id"],"as_of":f1_fixture.bars[100].close_time,
+            "position":{"context_id":"research","version":"v1","quantity":0,"cash":100000}}
+        first=await runtime.evaluate(strategy_id,1,**inputs,idempotency_key="fixed-factor-runtime")
+        raw=await library.evaluate(str(request.factor_id),request.revision,snapshot_id=inputs["snapshot_id"],as_of=inputs["as_of"])
+        assert first["result"]["state"]=="SUCCEEDED" and first["result"]["target_exposure"]==0.2
+        assert first["result"]["factor_context"]["alpha"]==raw["values"][-1] and first["result"]["order_quantity"] is None
+        assert first["input"]["factor_references"]["alpha"]==frozen
+        from decimal import Decimal
+        from types import SimpleNamespace
+        changed=tuple(replace(bar,open=bar.open+Decimal('0.5'),high=bar.high+Decimal('0.5'),low=bar.low+Decimal('0.5'),close=bar.close+Decimal('0.5'))
+            if index>100 else bar for index,bar in enumerate(f1_fixture.bars))
+        f1_fixture.snapshots._query_bars.execute.return_value=SimpleNamespace(bars=changed)
+        from platforms.data_hub.application.snapshot_service import SnapshotRequest
+        from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+        future=await f1_fixture.snapshots.create(SnapshotRequest('parquet_replay',changed[0].instrument_id,CanonicalTimeframe.D1,min_bars=300,max_bars=300),
+            idempotency_key='factor-context-changed-future')
+        causal=await runtime.evaluate(strategy_id,1,**{**inputs,'snapshot_id':future['snapshot_id']},idempotency_key='factor-context-causal')
+        assert all(causal['result'][field]==first['result'][field] for field in ('factor_context','rules','action','target_exposure'))
+        warmup=await runtime.evaluate(strategy_id,1,**{**inputs,"as_of":f1_fixture.bars[0].close_time},idempotency_key="factor-warmup-context")
+        assert warmup["result"]["reason"]=="FACTOR_VALUE_UNAVAILABLE"
+        await authoring.save_draft(strategy_id,"invalid replacement draft")
+        assert await runtime.evaluate(strategy_id,1,**inputs,idempotency_key="fixed-factor-runtime")==first
+        with pytest.raises(MiningConflict,match="referenced by a strategy"):
+            await library.revoke(str(request.factor_id),request.revision,reason="test reference protection",key="cannot-revoke-reference")
+        from platforms.factor_hub.application.postgres_research_service import PostgresResearchService
+        legacy=PostgresResearchService(None,None,database_url=fresh_database_url,artifact_store=f1_fixture.store,snapshots=f1_fixture.snapshots)
+        try:
+            with pytest.raises(MiningConflict,match="explicit revision"):
+                await legacy.delete_factor(str(request.factor_id))
+        finally:
+            await legacy.close()
+        await authoring.set_state(strategy_id,"ARCHIVED")
+        with pytest.raises(MiningConflict,match="referenced by a strategy"):
+            await library.revoke(str(request.factor_id),request.revision,reason="preserve archived history",key="cannot-revoke-archived")
+        assert await connection.fetchval("select count(*) from trading.orders")==0
+        await runtime.close()
+        runtime=UserStrategyRuntimeService(database_url=fresh_database_url,authoring=authoring,snapshots=f1_fixture.snapshots,factor_library=library)
+        assert await runtime.get(first["run_id"])==first
+    finally:
+        await connection.close()
+        await runtime.close()
+        await authoring.close()
+
+
+@pytest.mark.integration
+async def test_unreferenced_revision_revocation_is_idempotent_and_preserves_evidence(fresh_database_url,mined):
+    library,worker,config,run,request=mined
+    await library.publish(request,"publish-unreferenced")
+    first=await library.revoke(str(request.factor_id),request.revision,reason="retire research revision",key="revoke-unreferenced")
+    assert await library.revoke(str(request.factor_id),request.revision,reason="retire research revision",key="revoke-unreferenced")==first
+    with pytest.raises(MiningConflict,match="another factor revocation"):
+        await library.revoke(str(request.factor_id),request.revision,reason="changed",key="revoke-unreferenced")
+    detail=await library.inspect(str(request.factor_id),request.revision)
+    assert detail["state"]=="REVOKED" and detail["report_metrics"] and not detail["can_publish"]
+    with pytest.raises(MiningConflict,match="explicitly published"):
+        await library.load_reference(str(request.factor_id),request.revision)
+    with pytest.raises(MiningConflict):
+        await library.publish(request,"cannot-republish-revoked")
+    pool=await library.repository.pool()
+    assert await pool.fetchval("select count(*) from core.outbox_events where event_type='factor.revision.revoked.v1'")==1
+
+
+@pytest.mark.integration
+async def test_revocation_between_reference_resolution_and_binding_cannot_publish_strategy(fresh_database_url,f1_fixture,mined,monkeypatch):
+    from apps.api.tests.test_user_strategy_authoring_api import _source
+    from platforms.strategy_hub.application.authoring_service import PostgresUserStrategyAuthoringService
+    library,worker,config,run,request=mined
+    await library.publish(request,"publish-racing-reference")
+    authoring=PostgresUserStrategyAuthoringService(fresh_database_url,factor_library=library)
+    text=_source().replace('EQUITY:SSE:600519','EQUITY:CN.SSE:600519').replace('development-profile',f1_fixture.snapshot['provenance']['data_use']['data_profile_id'])
+    text=text.replace('inputs={"ema_fast": 6, "ema_slow": 20}',"inputs="+repr({'factors':{'alpha':{'factor_id':str(request.factor_id),'revision':request.revision}}}))
+    resolve=library.load_reference
+    async def resolve_then_revoke(*args):
+        value=await resolve(*args)
+        await library.revoke(str(request.factor_id),request.revision,reason="race before binding",key="revoke-before-binding")
+        return value
+    try:
+        strategy_id=(await authoring.create('Concurrent factor revocation'))['strategy_id']
+        await authoring.save_draft(strategy_id,text)
+        await authoring.validate(strategy_id)
+        monkeypatch.setattr(library,'load_reference',resolve_then_revoke)
+        with pytest.raises(ValueError,match='revoked or changed'):
+            await authoring.publish(strategy_id)
+        assert (await authoring.get(strategy_id))['revisions']==[]
+        pool=await library.repository.pool()
+        assert await pool.fetchval('select count(*) from strategy.user_strategy_factor_references')==0
+    finally:
+        await authoring.close()
+
+
+@pytest.mark.browser
+@pytest.mark.integration
+async def test_browser_displays_fixed_factor_values_and_history_after_api_restart(fresh_database_url,f1_fixture,mined):
+    import os
+    import httpx
+    from playwright.async_api import async_playwright,expect
+    from tests.browser_runtime import browser_app
+    from apps.api.tests.test_user_strategy_authoring_api import _source
+    _,_,_,run,request=mined
+    artifacts=Path(__file__).resolve().parents[2]/"var/validation/s04"
+    async with browser_app(fresh_database_url,f1_fixture.root,artifacts) as app:
+        async with httpx.AsyncClient(base_url=app.api_url,trust_env=False) as client:
+            response=await client.post("/v1/factor-mining/publications",json=request.model_dump(mode="json"),headers={"Idempotency-Key":"browser-factor-publication"})
+            assert response.status_code==200,response.text
+            name="Fixed factor browser "+uuid4().hex[:8]
+            strategy_id=(await client.post('/v1/user-strategies',json={'name':name})).json()['strategy']['strategy_id']
+            text=_source().replace('EQUITY:SSE:600519','EQUITY:CN.SSE:600519').replace('development-profile',f1_fixture.snapshot['provenance']['data_use']['data_profile_id'])
+            text=text.replace('inputs={"ema_fast": 6, "ema_slow": 20}',"inputs="+repr({'factors':{'alpha':{'factor_id':str(request.factor_id),'revision':request.revision}}}))
+            text=text.replace('ctx.close > ctx.ema(20)',"ctx.factor('alpha') > -1").replace('ctx.close < ctx.ema(20)',"ctx.factor('alpha') < -1")
+            assert (await client.put(f'/v1/user-strategies/{strategy_id}/draft',json={'source_text':text})).status_code==200
+            assert (await client.post(f'/v1/user-strategies/{strategy_id}/validate')).json()['validation']['valid']
+            assert (await client.post(f'/v1/user-strategies/{strategy_id}/publish')).status_code==200
+        async with async_playwright() as playwright:
+            browser=await playwright.chromium.launch(channel=os.getenv('XUNTRADE_BROWSER_CHANNEL','msedge'),headless=True)
+            try:
+                page=await browser.new_page(viewport={'width':1440,'height':1100})
+                await page.goto(app.web_url+'/strategies')
+                await page.get_by_role('button').filter(has=page.get_by_text(name,exact=True)).click()
+                await page.get_by_role('textbox',name='评估快照 ID',exact=True).fill(f1_fixture.snapshot['snapshot_id'])
+                await page.get_by_role('button',name='运行研究评估',exact=True).click()
+                await expect(page.get_by_text('目标敞口：20.00%',exact=False)).to_be_visible()
+                context=page.get_by_label('固定因子上下文',exact=True)
+                await expect(context.get_by_text('alpha：',exact=False)).to_be_visible()
+                await context.get_by_text('因子引用',exact=True).click()
+                await expect(context.get_by_text(str(request.factor_id),exact=True)).to_be_visible()
+                run_id=await page.get_by_role('textbox',name='历史评估运行 ID',exact=True).input_value()
+                await app.restart_api()
+                await page.reload()
+                await page.get_by_role('button').filter(has=page.get_by_text(name,exact=True)).click()
+                await page.get_by_role('textbox',name='历史评估运行 ID',exact=True).fill(run_id)
+                await page.get_by_role('button',name='读取运行记录',exact=True).click()
+                await expect(page.get_by_label('固定因子上下文',exact=True)).to_be_visible()
+                await expect(page.get_by_text('目标敞口：20.00%',exact=False)).to_be_visible()
+                await page.screenshot(path=str(artifacts/'factor-reference.png'),full_page=True)
+            finally:
+                await browser.close()

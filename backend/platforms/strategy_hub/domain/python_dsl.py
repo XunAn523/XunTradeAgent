@@ -15,8 +15,9 @@ import math
 from dataclasses import dataclass
 from typing import Any
 from platforms.strategy_hub.domain.expressions import compile_expression, IR_VERSION
+from platforms.strategy_hub.domain.factor_references import factor_references,used_factor_aliases
 
-COMPILER_VERSION = "python_strategy.v2"
+COMPILER_VERSION = "python_strategy.v3"
 
 
 _TIMEFRAMES = frozenset({"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1month"})
@@ -28,7 +29,7 @@ _ASSET_CLASSES = frozenset({
     "FX_SPOT", "FX_FORWARD", "CFD", "COMMODITY",
 })
 _CONSTRUCTORS = frozenset({"Strategy", "Scope", "Rules", "Portfolio", "OrderTemplate", "Routing"})
-_RULE_CONTEXT_METHODS = frozenset({"ema", "sma", "atr", "rsi", "close", "open", "high", "low", "volume", "crosses_above", "crosses_below", "position"})
+_RULE_CONTEXT_METHODS = frozenset({"ema", "sma", "atr", "rsi", "close", "open", "high", "low", "volume", "crosses_above", "crosses_below", "position", "factor"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +218,17 @@ def _validate_definition(definition: dict[str, Any], errors: list[dict[str, str]
 
     if not isinstance(definition.get("inputs", {}), dict):
         errors.append(_error("inputs", "must be a literal dictionary"))
+        references={}
+    else:
+        try:
+            references=factor_references(definition)
+        except (ValueError,TypeError,AttributeError) as exc:
+            errors.append(_error("inputs.factors",str(exc)))
+            references={}
+    def check_aliases(expression,expected):
+        compiled=compile_expression(expression,expected=expected)
+        if used_factor_aliases(compiled)-set(references):
+            raise ValueError("ctx.factor must reference an alias declared in inputs.factors")
     rules = definition.get("rules")
     if not isinstance(rules, dict):
         errors.append(_error("rules", "must be Rules(...) or a literal dictionary"))
@@ -227,7 +239,7 @@ def _validate_definition(definition: dict[str, Any], errors: list[dict[str, str]
                 errors.append(_error(f"rules.{field}", "must be false, true, a restricted expression, or a lambda ctx: ..."))
             else:
                 try:
-                    compile_expression(value, expected="bool")
+                    check_aliases(value,"bool")
                 except ValueError as exc:
                     errors.append(_error(f"rules.{field}", str(exc)))
 
@@ -263,7 +275,7 @@ def _validate_definition(definition: dict[str, Any], errors: list[dict[str, str]
                 errors.append(_error(f"order_template.{field}", "must be positive when supplied"))
             if value is not None:
                 try:
-                    compile_expression(value, expected="number")
+                    check_aliases(value,"number")
                 except ValueError as exc:
                     errors.append(_error(f"order_template.{field}", str(exc)))
 

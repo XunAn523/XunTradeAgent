@@ -65,6 +65,12 @@ export default function UserStrategyEvaluationPanel({ strategy }: { strategy: Us
     {error && <p role="alert">{error}</p>}
     {run && <div role="status"><p>评估状态：{run.result.state} · revision {run.input.revision} · {run.input.as_of}</p>
       <p>目标敞口：{run.result.target_exposure === null ? '不可计算' : `${(run.result.target_exposure * 100).toFixed(2)}%`} · {run.result.action ?? run.result.reason}</p>
+      {Object.keys(run.result.factor_references ?? {}).length > 0 && <div aria-label="固定因子上下文">
+        <p>因子原始值</p><dl className="strategy-evaluation__factors">{Object.entries(run.result.factor_references ?? {}).map(([alias, reference]) => <div key={alias}>
+          <dt>{alias}：</dt><dd>{run.result.factor_context?.[alias] == null ? '不可计算' : run.result.factor_context[alias]?.toPrecision(8)} · revision {reference.revision}
+          <details><summary>因子引用</summary><p>{reference.factor_id}</p><p>求值器：{reference.evaluator_version}</p><p>公式摘要：{reference.formula_hash}</p><p>独立报告：{reference.validation_report_id}</p></details>
+        </dd></div>)}</dl>
+      </div>}
       {run.result.message && <p>{run.result.message}</p>}<p>运行 ID：{run.run_id}</p><details><summary>结果证明</summary><p>快照：{run.input.snapshot_id}</p><p>结果摘要：{run.result.result_hash}</p></details>
     </div>}
   </section>;

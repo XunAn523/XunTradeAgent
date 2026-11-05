@@ -622,15 +622,18 @@ class PostgresResearchService:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
-                exists = await connection.fetchval(
+                engine = await connection.fetchval(
                     """
-                    select 1 from factor.factor_definitions
+                    select engine_id from factor.factor_definitions
                      where factor_id = $1::uuid and tenant_id = $2::uuid
                     """,
                     factor_id, LOCAL_TENANT_ID,
                 )
-                if exists is None:
+                if engine is None:
                     return None
+                if engine!="legacy":
+                    from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
+                    raise MiningConflict("F1 revocation requires an explicit revision and reference checks")
                 references = await connection.fetchval(
                     """
                     select count(*)

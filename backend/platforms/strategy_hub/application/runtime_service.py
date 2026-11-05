@@ -11,6 +11,7 @@ from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.strategy_hub.domain.evaluator import evaluate_definition, EVALUATOR_VERSION
 from platforms.strategy_hub.domain.expressions import IR_VERSION
+from platforms.strategy_hub.domain.factor_references import factor_references
 
 
 def digest(value: dict) -> str:
@@ -18,10 +19,11 @@ def digest(value: dict) -> str:
 
 
 class UserStrategyRuntimeService:
-    def __init__(self, *, database_url: str, authoring, snapshots):
+    def __init__(self, *, database_url: str, authoring, snapshots, factor_library=None):
         self._database_url = database_url
         self._authoring = authoring
         self._snapshots = snapshots
+        self._factor_library=factor_library
         self._pool = None
         self._guard = asyncio.Lock()
 
@@ -46,11 +48,11 @@ class UserStrategyRuntimeService:
         published = next((item for item in strategy["revisions"] if item["revision"] == revision), None)
         if published is None or published["state"] != "PUBLISHED":
             raise ValueError("strategy revision was not found")
-        if published["compiler_version"] not in {"python_strategy.v1", "python_strategy.v2"}:
+        if published["compiler_version"] not in {"python_strategy.v1", "python_strategy.v2", "python_strategy.v3"}:
             raise ValueError("unsupported strategy compiler version")
         snapshot, rows = await self._snapshots.read_rows(snapshot_id, DataUse.FACTOR)
         definition = published["canonical_definition"]
-        if definition.get("runtime_contract", {}).get("expression_version", IR_VERSION) != IR_VERSION:
+        if definition.get("runtime_contract", {}).get("expression_version", IR_VERSION) not in {"strategy-expression-v1",IR_VERSION}:
             raise ValueError("unsupported strategy expression IR version")
         scope = definition["scope"]
         proof = snapshot["provenance"]
@@ -69,9 +71,21 @@ class UserStrategyRuntimeService:
         position_at = datetime.fromisoformat(position["as_of"]) if position.get("as_of") else at
         if position_at.tzinfo is None or position_at > at:
             raise ValueError("position context cannot come from after the decision time")
+        references=factor_references(definition) if published["compiler_version"]=="python_strategy.v3" else {}
+        frozen=definition.get("runtime_contract",{}).get("factor_references",{})
+        if set(references)!=set(frozen):
+            raise ValueError("published factor references are missing their immutable evidence")
+        factors={}
+        for alias,reference in references.items():
+            if self._factor_library is None:
+                raise ValueError("factor evaluation requires the persistent research library")
+            evaluation=await self._factor_library.evaluate(reference["factor_id"],reference["revision"],snapshot_id=snapshot_id,as_of=at)
+            if evaluation["reference"]!=frozen[alias] or evaluation["open_times"]!=[bar["open_time"] for bar in history]:
+                raise ValueError("factor evaluation differs from its published proof or decision history")
+            factors[alias]=evaluation["values"]
         input_ = {"strategy_id": strategy_id, "revision": revision, "revision_hash": published["revision_hash"],
             "snapshot_id": snapshot_id, "snapshot_hash": snapshot["snapshot_hash"], "as_of": at.isoformat(),
-            "position": position, "evaluator_version": EVALUATOR_VERSION, "channel": "RESEARCH"}
+            "position": position, "evaluator_version": EVALUATOR_VERSION, "channel": "RESEARCH","factor_references":frozen}
         input_hash = digest(input_)
         pool = await self._get_pool()
         previous = await pool.fetchrow("""select request_hash,resource_id from core.idempotency_keys
@@ -82,7 +96,7 @@ class UserStrategyRuntimeService:
             return await self.get(str(previous["resource_id"]))
         try:
             result = await asyncio.to_thread(evaluate_definition, definition, history,
-                quantity=position["quantity"], cash=position["cash"])
+                quantity=position["quantity"], cash=position["cash"],factor_values=factors)
             if position.get("pending_orders"):
                 result = {**result, "state": "UNAVAILABLE", "reason": "PENDING_ORDERS_REQUIRE_RECONCILIATION",
                           "target_exposure": None, "stop_loss_price": None, "take_profit_price": None,
@@ -94,7 +108,8 @@ class UserStrategyRuntimeService:
             "strategy_id": strategy_id, "strategy_revision": revision, "compiler_version": published["compiler_version"],
             "revision_hash": published["revision_hash"], "snapshot_id": snapshot_id, "snapshot_hash": snapshot["snapshot_hash"],
             "data_use": proof["data_use"], "decision_bar": {key: history[-1][key] for key in ("instrument_id", "timeframe", "open_time", "close_time", "revision", "source")},
-            "input_hash": input_hash})
+            "input_hash": input_hash,"factor_references":frozen,
+            "factor_context":{alias:values[-1] for alias,values in factors.items()}})
         result["result_hash"] = digest(result)
         async with pool.acquire() as connection:
             async with connection.transaction():

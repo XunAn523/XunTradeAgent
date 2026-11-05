@@ -100,6 +100,8 @@ export type UserStrategyEvaluation = {
   input: { strategy_id: string; revision: number; snapshot_id: string; as_of: string };
   result: { state: 'SUCCEEDED' | 'UNAVAILABLE' | 'FAILED'; action?: string; reason?: string; message?: string;
     target_exposure: number | null; stop_loss_price: number | null; take_profit_price: number | null;
+    factor_context?: Record<string, number | null>;
+    factor_references?: Record<string, { factor_id: string; revision: number; evaluator_version: string; formula_hash: string; validation_report_id: string }>;
     result_hash: string; evaluator_version?: string; channel: 'RESEARCH' };
   created_at: string;
 };

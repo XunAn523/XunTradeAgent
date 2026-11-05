@@ -37,7 +37,7 @@ async def test_published_strategy_evaluates_immutably_and_survives_restart(fresh
         await authoring.save_draft(strategy_id, source)
         await authoring.validate(strategy_id)
         published = await authoring.publish(strategy_id)
-        assert published["revisions"][0]["compiler_version"] == "python_strategy.v2"
+        assert published["revisions"][0]["compiler_version"] == "python_strategy.v3"
         inputs = dict(snapshot_id=snapshot["snapshot_id"], as_of=bars[-1].close_time,
                       position={"context_id": "research", "version": "v1", "quantity": 0, "cash": 100000})
         first = await service.evaluate(strategy_id, 1, **inputs, idempotency_key="runtime-fixed-input")

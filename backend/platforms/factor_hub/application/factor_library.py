@@ -155,6 +155,38 @@ class FactorLibrary:
             raise MiningConflict("factor reference must use an explicitly published research revision")
         return row,await self._verify(row)
 
+    async def revoke(self,factor_id,revision,*,reason,key):
+        identity=canonical_hash({"factor_id":factor_id,"revision":revision,"reason":reason,"channel":"RESEARCH"})
+        pool=await self.repository.pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                await connection.execute("select pg_advisory_xact_lock(hashtextextended($1,0))","f1-revoke-key:"+key)
+                prior=await connection.fetchrow("""select request_hash,resource_id from core.idempotency_keys
+                    where tenant_id=$1::uuid and scope='factor.revoke.f1' and idempotency_key=$2""",LOCAL_TENANT_ID,key)
+                if prior:
+                    if prior["request_hash"]!=identity:
+                        raise MiningConflict("Idempotency-Key was already used for another factor revocation")
+                    return {"factor_id":factor_id,"revision":revision,"state":"REVOKED","channel":"RESEARCH"}
+                row=await connection.fetchrow("""select fr.state from factor.factor_revisions fr join factor.factor_definitions fd using(factor_id)
+                    where fr.factor_id=$1::uuid and fr.revision=$2 and fd.tenant_id=$3::uuid and fd.engine_id='template_search_v1'
+                    for update of fr""",factor_id,revision,LOCAL_TENANT_ID)
+                if row is None:
+                    raise MiningConflict("F1 factor revision was not found")
+                used=await connection.fetchval("""select exists(select 1 from strategy.user_strategy_factor_references
+                    where factor_id=$1::uuid and factor_revision=$2) or exists(select 1 from strategy.strategy_revisions
+                    where factor_id=$1::uuid and factor_revision=$2)""",factor_id,revision)
+                if used:
+                    raise MiningConflict("factor revision is referenced by a strategy; retain it and publish a new revision instead")
+                await connection.execute("update factor.factor_revisions set state='REVOKED',revoked_at=coalesce(revoked_at,now()) where factor_id=$1::uuid and revision=$2",factor_id,revision)
+                await connection.execute("update factor.factor_publications set state='REVOKED',reason=$3 where factor_id=$1::uuid and factor_revision=$2 and channel='RESEARCH'",factor_id,revision,reason)
+                await connection.execute("""insert into core.idempotency_keys(tenant_id,scope,idempotency_key,request_hash,
+                    resource_type,resource_id,expires_at) values ($1::uuid,'factor.revoke.f1',$2,$3,'factor_revision',$4,now()+interval '365 days')""",
+                    LOCAL_TENANT_ID,key,identity,factor_id+":"+str(revision))
+                await PostgresOutboxRepository(self.repository._database_url).append(EventEnvelope.create("factor.revision.revoked.v1",
+                    {"factor_id":factor_id,"revision":revision,"channel":"RESEARCH","reason":reason},dedup_key=factor_id+":"+str(revision),tenant_id=LOCAL_TENANT_ID),
+                    aggregate_type="factor_revision",aggregate_id=factor_id,connection=connection)
+        return {"factor_id":factor_id,"revision":revision,"state":"REVOKED","channel":"RESEARCH"}
+
     async def evaluate(self,factor_id,revision,*,snapshot_id,as_of=None):
         row,proof=await self.load_reference(factor_id,revision)
         snapshot,bars=await self.snapshots.read_rows(snapshot_id,DataUse.FACTOR)
