@@ -149,6 +149,14 @@ async def publish_revision(request:PublishRevision,key:str=Header(alias="Idempot
     return {"publication":await library(services).publish(request,key)}
 
 
+@router.get('/factors/{factor_id}/revisions/{revision}/references')
+async def revision_references(factor_id:UUID,revision:int,offset:int=Query(default=0,ge=0,le=100000),
+    limit:int=Query(default=20,ge=1,le=100),services:FactorMiningServices=Depends(get_factor_mining_services)):
+    if revision<1:
+        raise HTTPException(status_code=422,detail='revision must be positive')
+    return await library(services).references(str(factor_id),revision,offset=offset,limit=limit)
+
+
 class EvaluateFactor(Contract):
     snapshot_id:UUID
     as_of:AwareDatetime | None=None

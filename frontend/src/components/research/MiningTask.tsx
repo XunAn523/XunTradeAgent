@@ -43,7 +43,7 @@ export default function MiningTask({ runId, onFactor, onTerminal }: { runId: str
     {notice && <p className="research-error">{notice}</p>}
     {value && <><p data-testid="mining-status">{value.run.state} · {value.run.stage} · attempt {value.run.attempt_count} · 已消费尝试 {value.run.trial_count}</p>
       {value.run.error?.reason && <p className="research-error">{value.run.error.reason}</p>}
-      {value.run.state === 'SUCCEEDED' && <p>搜索完成，可发布候选 {value.run.summary.validated_count ?? 0} 个。{!value.run.summary.validated_count && '没有候选通过完整门槛；请检查淘汰、重复或独立评价原因。'}</p>}
+      {value.run.state === 'SUCCEEDED' && <p>搜索完成，独立评价通过 {value.run.summary.validated_count ?? 0} 个。正式发布需在修订详情重新检查。{!value.run.summary.validated_count && '没有候选通过完整门槛；请检查淘汰、重复或独立评价原因。'}</p>}
       {value.run.state === 'WAITING_FOR_DATA' && <p>已保存任务，等待足够的闭合行情；不会伪装成已开始训练。</p>}
       <dl className="research-facts"><div><dt>快照</dt><dd>{value.run.snapshot_id ?? '尚未就绪'}</dd></div><div><dt>请求摘要</dt><dd>{value.run.request_hash}</dd></div></dl>
       {value.run.summary.prepared_samples && <p data-testid="mining-samples">已冻结 {value.run.summary.prepared_samples.bars} 根；有效样本：训练 {value.run.summary.prepared_samples.train} / 选择验证 {value.run.summary.prepared_samples.validation} / 最终留出 {value.run.summary.prepared_samples.holdout}</p>}

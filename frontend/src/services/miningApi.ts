@@ -24,6 +24,7 @@ export type FactorDetail = FactorSummary & { formula_text: string; engine_id: st
   can_publish: boolean; publication_reasons: string[]; execution_definition: Record<string, unknown>; mapping_json: Record<string, unknown>;
   report_metrics: { passed: boolean; reasons: string[]; holdout: IC; trial_count: number; costs: { validation?: CostResult; holdout?: CostResult }; protocol: unknown } | null;
   revision_metrics: { run_id: string; trial_sequence: number; [key: string]: unknown } };
+export type FactorReferences = { items: Array<{ kind: string; strategy_id: string; strategy_revision: number; alias: string | null; name: string; state: string }>; total: number; offset: number; limit: number };
 export type MiningPreflight = { state: string; reason?: string; can_create: boolean; frozen_request?: MiningRequest; warnings?: string[];
   configured_attempts?: number; request_hash?: string; preview_hash?: string;
   snapshot?: { snapshot_id: string; snapshot_hash: string; provenance: Record<string, unknown> };
@@ -38,6 +39,7 @@ export const cancelMining = (id: string, signal: AbortSignal) => commandJson<{ r
 export const listMining = (offset: number, signal: AbortSignal) => requestJson<{ items: MiningSummary[]; total: number }>('/v1/factor-mining/runs?limit=20&offset=' + offset, { signal });
 export const listResearchFactors = (offset: number, signal: AbortSignal) => requestJson<{ items: FactorSummary[]; total: number }>('/v1/factor-mining/factors?limit=20&offset=' + offset, { signal });
 export const getFactorRevision = async (id: string, revision: number, signal: AbortSignal) => (await requestJson<{ factor: FactorDetail }>(`/v1/factor-mining/factors/${encodeURIComponent(id)}/revisions/${revision}`, { signal })).factor;
+export const getFactorReferences = (id: string, revision: number, offset: number, signal: AbortSignal) => requestJson<FactorReferences>(`/v1/factor-mining/factors/${encodeURIComponent(id)}/revisions/${revision}/references?offset=${offset}&limit=20`, { signal });
 export const publishRevision = (factor: FactorDetail, signal: AbortSignal) => commandJson('/v1/factor-mining/publications', { factor_id: factor.factor_id, revision: factor.revision, validation_report_id: factor.validation_id, channel: 'RESEARCH' }, signal);
 export const revokeRevision = (factor: FactorDetail, reason: string, signal: AbortSignal) => commandJson(`/v1/factor-mining/factors/${factor.factor_id}/revisions/${factor.revision}/revoke`, { reason }, signal);
 export const getMiningBundle = async (id: string, offset: number, after: number, signal: AbortSignal) => {

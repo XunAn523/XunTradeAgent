@@ -60,6 +60,23 @@ class FactorLibrary:
             value.update(can_publish=False,publication_reasons=[getattr(exc,"code",type(exc).__name__)])
         return value
 
+    async def references(self,factor_id,revision,*,offset=0,limit=20):
+        await self._revision(factor_id,revision)
+        pool=await self.repository.pool()
+        query="""with refs as (
+            select 'USER_STRATEGY' as kind,r.strategy_id,r.strategy_revision,r.alias,s.name,s.state
+              from strategy.user_strategy_factor_references r join strategy.strategies s using(strategy_id)
+             where r.factor_id=$1::uuid and r.factor_revision=$2 and s.tenant_id=$3::uuid
+            union all
+            select 'LEGACY_FACTOR_STRATEGY',r.strategy_id,r.revision,null::text,s.name,s.state
+              from strategy.strategy_revisions r join strategy.strategies s using(strategy_id)
+             where r.factor_id=$1::uuid and r.factor_revision=$2 and s.tenant_id=$3::uuid)
+        """
+        rows=await pool.fetch(query+"select * from refs order by strategy_id,strategy_revision,kind,alias offset $4 limit $5",
+            factor_id,revision,LOCAL_TENANT_ID,offset,limit)
+        total=await pool.fetchval(query+'select count(*) from refs',factor_id,revision,LOCAL_TENANT_ID)
+        return {'items':[self._json(row) for row in rows],'total':total,'offset':offset,'limit':limit}
+
     async def _verify(self,row):
         try:
             return await self._verify_evidence(row)

@@ -42,10 +42,31 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     await expect(page.get_by_test_id('mining-status')).to_contain_text('PENDING')
                     await expect(page.get_by_text('本任务尚无已登记候选；历史因子不会填入本表。',exact=True)).to_be_visible()
                     queued=(await repository.list())['items'][0]
+                    slow={'active':0,'maximum':0,'requests':0}
+                    entered_slow=asyncio.Event()
+                    async def delayed_progress(route):
+                        slow['active']+=1
+                        slow['requests']+=1
+                        slow['maximum']=max(slow['maximum'],slow['active'])
+                        entered_slow.set()
+                        try:
+                            response=await route.fetch()
+                            await asyncio.sleep(3)
+                            await route.fulfill(response=response)
+                        finally:
+                            slow['active']-=1
+                    progress_url='**/v1/factor-mining/runs/'+queued['run_id']
+                    await page.route(progress_url,delayed_progress)
+                    await asyncio.wait_for(entered_slow.wait(),timeout=10)
                     await instance.run_once()
                     run=await repository.get(queued['run_id'])
                     assert run['state']=='SUCCEEDED' and run['trial_count']==3 and run['summary']['validated_count']>=1,run
                     await expect(page.get_by_test_id('mining-status')).to_contain_text('SUCCEEDED',timeout=30000)
+                    assert slow['maximum']==1 and slow['requests']>=1
+                    stopped=slow['requests']
+                    await asyncio.sleep(3.1)
+                    assert slow['requests']==stopped and slow['active']==0
+                    await page.unroute(progress_url,delayed_progress)
                     task=page.get_by_label('挖掘任务详情',exact=True)
                     await expect(task.get_by_test_id('mining-samples')).to_contain_text('已冻结 300 根')
                     resource_text=await task.get_by_test_id('mining-resources').inner_text()
@@ -92,7 +113,7 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     zero_run=await repository.get(zero_id)
                     assert zero_run['state']=='SUCCEEDED' and zero_run['summary']['validated_count']==0,zero_run
                     await page.goto(app.web_url+'/factors?run='+zero_id)
-                    await expect(page.get_by_text('搜索完成，可发布候选 0 个。',exact=False)).to_be_visible(timeout=20000)
+                    await expect(page.get_by_text('搜索完成，独立评价通过 0 个。',exact=False)).to_be_visible(timeout=20000)
                     await expect(page.get_by_role('button',name='发布此修订到研究库',exact=True)).to_have_count(0)
                     # Input rejection remains an input failure instead of a fabricated training score.
                     from platforms.data_hub.application.snapshot_service import SnapshotRequest

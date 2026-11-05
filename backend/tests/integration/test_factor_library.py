@@ -212,6 +212,10 @@ async def test_user_dsl_freezes_published_factor_and_protects_referenced_revisio
         frozen=published["revisions"][0]["canonical_definition"]["runtime_contract"]["factor_references"]["alpha"]
         assert frozen["factor_id"]==str(request.factor_id) and frozen["revision"]==request.revision
         assert await connection.fetchval("select count(*) from strategy.user_strategy_factor_references where strategy_id=$1::uuid",strategy_id)==1
+        references=await library.references(str(request.factor_id),request.revision,limit=1)
+        assert references['total']==1 and references['items'][0]['strategy_id']==strategy_id
+        assert references['items'][0]['strategy_revision']==1 and references['items'][0]['alias']=='alpha'
+        assert not (await library.references(str(request.factor_id),request.revision,offset=1))['items']
         inputs={"snapshot_id":f1_fixture.snapshot["snapshot_id"],"as_of":f1_fixture.bars[100].close_time,
             "position":{"context_id":"research","version":"v1","quantity":0,"cash":100000}}
         first=await runtime.evaluate(strategy_id,1,**inputs,idempotency_key="fixed-factor-runtime")
@@ -244,6 +248,7 @@ async def test_user_dsl_freezes_published_factor_and_protects_referenced_revisio
         finally:
             await legacy.close()
         await authoring.set_state(strategy_id,"ARCHIVED")
+        assert (await library.references(str(request.factor_id),request.revision))['items'][0]['state']=='ARCHIVED'
         with pytest.raises(MiningConflict,match="referenced by a strategy"):
             await library.revoke(str(request.factor_id),request.revision,reason="preserve archived history",key="cannot-revoke-archived")
         assert await connection.fetchval("select count(*) from trading.orders")==0
@@ -346,5 +351,11 @@ async def test_browser_displays_fixed_factor_values_and_history_after_api_restar
                 await expect(page.get_by_label('固定因子上下文',exact=True)).to_be_visible()
                 await expect(page.get_by_text('目标敞口：20.00%',exact=False)).to_be_visible()
                 await page.screenshot(path=str(artifacts/'factor-reference.png'),full_page=True)
+                await page.goto(app.web_url+f'/factors?factor={request.factor_id}&revision={request.revision}')
+                await page.get_by_text('查看策略引用',exact=True).click()
+                references=page.get_by_label('策略引用列表',exact=True)
+                await expect(references.get_by_role('cell',name=name,exact=False)).to_be_visible()
+                await expect(references.get_by_text(f'{strategy_id} / r1',exact=True)).to_be_visible()
+                await expect(references.get_by_role('cell',name='alpha',exact=False)).to_be_visible()
             finally:
                 await browser.close()
