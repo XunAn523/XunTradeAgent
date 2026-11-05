@@ -5,11 +5,21 @@ from __future__ import annotations
 import os
 
 
+def local_config_enabled() -> bool:
+    """Allow deterministic test/deployment environments to disable local fallbacks."""
+    value = os.getenv("XUNTRADE_LOAD_LOCAL_CONFIG", "1").strip().casefold()
+    if value not in {"0", "1", "false", "true"}:
+        raise ValueError("XUNTRADE_LOAD_LOCAL_CONFIG must be 0, 1, false or true")
+    return value in {"1", "true"}
+
+
 def resolve_environment_value(name: str) -> str:
     """Read a process variable, with a Windows user-environment fallback."""
 
-    value = os.getenv(name, "").strip()
-    if not value and os.name == "nt":
+    if name in os.environ:
+        return os.environ[name].strip()
+    value = ""
+    if local_config_enabled() and os.name == "nt":
         try:
             import winreg
 

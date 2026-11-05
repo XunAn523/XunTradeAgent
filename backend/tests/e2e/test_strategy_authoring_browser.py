@@ -68,7 +68,8 @@ def test_browser_strategy_save_survives_api_restart() -> None:
     assert node, "Node.js is required for browser acceptance"
     runtime = backend / "var/validation/s01"
     runtime.mkdir(parents=True, exist_ok=True)
-    api_port, frontend_port = _free_port(), _free_port()
+    api_port = _free_port()
+    frontend_port = int(os.getenv("XUNTRADE_BROWSER_PORT", "0")) or _free_port()
     api_url = f"http://127.0.0.1:{api_port}"
     origins = [f"http://127.0.0.1:{frontend_port}", f"http://localhost:{frontend_port}"]
     environment = {
@@ -81,7 +82,7 @@ def test_browser_strategy_save_survives_api_restart() -> None:
         "STRATEGY_STATE_BACKEND": "postgres", "DATABASE_URL": database_url,
         "ARTIFACT_STORE": "filesystem", "ARTIFACT_LOCAL_DIR": str(runtime / "artifacts"),
         "AGENT_AUDIT_DIR": str(runtime / "audit"),
-        "CORS_ALLOWED_ORIGINS": ",".join(origins),
+        "CORS_ALLOWED_ORIGINS": "" if frontend_port == 5173 else ",".join(origins),
         "VITE_API_BASE_URL": api_url,
     }
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0

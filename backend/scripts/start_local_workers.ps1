@@ -4,11 +4,13 @@ process.  Kafka remains the transport boundary; this script does not embed
 credentials and inherits the user-level environment configured for the repo.
 #>
 [CmdletBinding()]
-param()
+param([switch]$Check)
 
 $backendRoot = Split-Path -Parent $PSScriptRoot
-$workspaceRoot = Split-Path -Parent (Split-Path -Parent $backendRoot)
-$runtimeRoot = Join-Path $workspaceRoot '.runtime'
+. (Join-Path $PSScriptRoot 'local_runtime.ps1')
+$pythonPath = Resolve-XunTradePython -BackendRoot $backendRoot
+if ($Check) { return }
+$runtimeRoot = Join-Path $backendRoot 'var\runtime'
 New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
 
 function Start-XunTradeWorker {
@@ -26,7 +28,7 @@ function Start-XunTradeWorker {
     }
     $stdout = Join-Path $runtimeRoot "$Name.out.log"
     $stderr = Join-Path $runtimeRoot "$Name.err.log"
-    Start-Process -FilePath python -ArgumentList @('-m', $Module) -WorkingDirectory $backendRoot `
+    Start-Process -FilePath $pythonPath -ArgumentList @('-m', $Module) -WorkingDirectory $backendRoot `
         -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr | Out-Null
     Write-Output "$Name started."
 }

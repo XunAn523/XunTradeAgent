@@ -1,0 +1,18 @@
+"""All tests opt out of workstation credentials and services before app imports."""
+import os
+from pathlib import Path
+
+os.environ.update({
+    "XUNTRADE_LOAD_LOCAL_CONFIG": "0",
+    "CATALOG_BACKEND": "seeded", "WATCHLIST_BACKEND": "memory",
+    "MARKET_CACHE_BACKEND": "memory", "MARKET_FACT_STORE": "disabled",
+    "MARKET_INGESTION_BACKEND": "disabled", "AGENT_RUN_BACKEND": "memory",
+    "AGENT_ANALYSIS_ENGINE": "deterministic", "TRADING_STATE_BACKEND": "memory",
+    "MVP_RESEARCH_BACKEND": "memory", "STRATEGY_STATE_BACKEND": "memory",
+    "DATABASE_URL": "", "MIGRATION_DATABASE_URL": "", "MIGRATION_DATABASE_OWNER_ROLE": "",
+    "AGENT_LLM_BASE_URL": "", "AGENT_LLM_API_KEY": "", "AGENT_LLM_MODEL": "",
+    "AGENT_LLM_PROVIDERS_JSON": "[]", "AGENT_LLM_ACTIVE_PROVIDER": "",
+    "ARTIFACT_STORE": "filesystem", "S3_ACCESS_KEY": "", "S3_SECRET_KEY": "",
+    "ARTIFACT_LOCAL_DIR": str(Path(__file__).parent / "var/tests/artifacts"),
+    "AGENT_AUDIT_DIR": str(Path(__file__).parent / "var/tests/audit"),
+})

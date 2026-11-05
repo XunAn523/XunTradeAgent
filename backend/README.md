@@ -6,10 +6,12 @@ EastMoney 的公开行情 CDN 可能对个别编号节点（如 `82.push2`）直
 
 ## 本地运行
 
+版本、配置隔离、可选依赖与 CI 入口见[开发环境说明](../docs/development/runtime.md)。
+
 ```powershell
 cd backend
-python -m pip install -e ".[dev]"
-uvicorn apps.api.src.main:app --app-dir . --reload
+uv sync --locked --extra dev
+uv run --no-sync uvicorn apps.api.src.main:app --app-dir . --reload
 ```
 
 默认 `MARKET_CACHE_BACKEND=memory`，方便无基础设施调试。启动 Redis 后设定：
@@ -17,7 +19,7 @@ uvicorn apps.api.src.main:app --app-dir . --reload
 ```powershell
 $env:MARKET_CACHE_BACKEND='redis'
 $env:REDIS_URL='redis://localhost:6379/0'
-uvicorn apps.api.src.main:app --app-dir . --reload
+uv run --no-sync uvicorn apps.api.src.main:app --app-dir . --reload
 ```
 
 `InstrumentCatalog` 默认使用两个本地种子标的，便于无基础设施调试。启动 PostgreSQL 后可切换为权威参考数据，并同步东财公开清单中的沪深北 A 股标的：
@@ -30,7 +32,7 @@ python -m scripts.migrate
 python -m scripts.sync_cn_equity_catalog
 $env:CATALOG_BACKEND='postgres'
 $env:MARKET_CACHE_BACKEND='redis'
-uvicorn apps.api.src.main:app --app-dir . --reload
+uv run --no-sync uvicorn apps.api.src.main:app --app-dir . --reload
 ```
 
 PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与查询审计摘要；迁移中没有 K 线事实表。

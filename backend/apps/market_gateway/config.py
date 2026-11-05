@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from platforms.shared.runtime.database import resolve_database_url
+from platforms.shared.runtime.database import local_config_enabled, resolve_database_url
 
 
 _LOCAL_ENV_KEYS = frozenset({
@@ -36,6 +36,7 @@ _LOCAL_ENV_KEYS = frozenset({
     "S3_ACCESS_KEY",
     "S3_SECRET_KEY",
     "TRADING_STATE_BACKEND",
+    "STRATEGY_STATE_BACKEND",
     "MARKET_INGESTION_BACKEND",
 })
 
@@ -48,6 +49,8 @@ def _load_local_environment() -> None:
     ``HKCU\\Environment`` keeps local startup deterministic without requiring
     a credential to be copied into a project file or Git.
     """
+    if not local_config_enabled():
+        return
     env_file = Path(__file__).resolve().parents[2] / ".env.local"
     try:
         lines = env_file.read_text(encoding="utf-8").splitlines()

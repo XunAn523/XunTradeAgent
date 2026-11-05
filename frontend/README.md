@@ -12,15 +12,15 @@
 
 ```powershell
 cd ..\backend
-python -m pip install -e ".[dev]"
-uvicorn apps.api.src.main:app --app-dir . --reload
+uv sync --locked --extra dev
+uv run --no-sync uvicorn apps.api.src.main:app --app-dir . --reload
 ```
 
 在本目录启动前端：
 
 ```powershell
 Copy-Item .env.example .env
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 

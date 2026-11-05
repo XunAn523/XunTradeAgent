@@ -33,4 +33,6 @@ python -m pytest -q tests/e2e/test_strategy_authoring_browser.py
 
 数据库身份与来源约束由测试检查。测试仅启动和停止自己的 API、Vite 与无头浏览器。实际操作结果、服务日志及截图保存在被 Git 忽略的 `backend/var/validation/s01/`，该目录属于本机验收产物，不是源码运行依赖。
 
+第二步补充复验：锁定环境下使用实际 5173 端口和默认 CORS 配置，再次在两种来源完成上述流程，1 passed，11.17 秒。测试支持 `XUNTRADE_BROWSER_PORT=5173`，本次未覆盖自定义 CORS 白名单。
+
 [完整优化文档](../complete-optimization-plan.md) · [第一步方案](../01-strategy-save-and-cors.md)
