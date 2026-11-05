@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/factor.mining.completed.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "factor.mining.completed.v1"},
+    "schema_version": {"const": 1},
+    "payload": {
+      "type": "object", "additionalProperties": false,
+      "required": ["run_id", "snapshot_id", "registered"],
+      "properties": {
+        "run_id": {"type": "string", "format": "uuid"},
+        "snapshot_id": {"type": "string", "format": "uuid"},
+        "registered": {
+          "type": "array", "maxItems": 256, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["factor_id", "revision", "validation_report_id", "passed"],
+            "properties": {
+              "factor_id": {"type": "string", "format": "uuid"},
+              "revision": {"type": "integer", "minimum": 1},
+              "validation_report_id": {"type": "string", "format": "uuid"},
+              "passed": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

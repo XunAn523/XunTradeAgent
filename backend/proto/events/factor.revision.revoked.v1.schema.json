@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/factor.revision.revoked.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "factor.revision.revoked.v1"}, "schema_version": {"const": 1},
+    "payload": {
+      "type": "object", "additionalProperties": false, "required": ["factor_id", "reason"],
+      "properties": {
+        "factor_id": {"type": "string", "format": "uuid"},
+        "revision": {"type": "integer", "minimum": 1},
+        "channel": {"const": "RESEARCH"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\u0000]+$"}
+      },
+      "dependentRequired": {"revision": ["channel"], "channel": ["revision"]},
+      "description": "Without a revision this is a historical catalog notification, never an authorization to change an F1 reference."
+    }
+  }
+}

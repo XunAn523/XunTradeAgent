@@ -7,7 +7,7 @@ import json
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig
 
 
@@ -18,6 +18,27 @@ Window = Annotated[int, Field(strict=True, ge=2, le=250)]
 
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("*",mode="after")
+    @classmethod
+    def portable_strings(cls,value):
+        def check(item):
+            if isinstance(item,str):
+                if '\0' in item or not item.strip():
+                    raise ValueError("contract strings must be nonblank and contain no NUL")
+                try:
+                    item.encode('utf-8')
+                except UnicodeEncodeError as exc:
+                    raise ValueError("contract strings require valid UTF-8") from exc
+            elif isinstance(item,dict):
+                for key,child in item.items():
+                    check(key)
+                    check(child)
+            elif isinstance(item,(list,tuple)):
+                for child in item:
+                    check(child)
+        check(value)
+        return value
 
 
 class MiningState(StrEnum):

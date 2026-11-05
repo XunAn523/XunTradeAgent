@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/factor.revision.published.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "$defs": {
+    "uuid": {"type": "string", "format": "uuid"},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  },
+  "properties": {
+    "event_type": {"const": "factor.revision.published.v1"},
+    "schema_version": {"const": 1},
+    "payload": {
+      "oneOf": [
+        {
+          "description": "Historical notification only; this variant confers no independent F1 or Paper eligibility.",
+          "type": "object", "additionalProperties": false, "required": ["factor_id", "revision"],
+          "properties": {"factor_id": {"$ref": "#/$defs/uuid"}, "revision": {"type": "integer", "minimum": 1}}
+        },
+        {
+          "description": "Explicit F1 research publication. Consumers must still verify the durable publication and report.",
+          "type": "object", "additionalProperties": false,
+          "required": ["factor_id", "revision", "formula_hash", "engine_id", "evaluator_version", "feature_hash", "operator_hash", "validation_report_id", "report_hash", "snapshot_hash", "selection_hash", "run_id", "publication_id", "channel"],
+          "properties": {
+            "factor_id": {"$ref": "#/$defs/uuid"}, "revision": {"type": "integer", "minimum": 1},
+            "formula_hash": {"$ref": "#/$defs/digest"}, "engine_id": {"const": "template_search_v1"},
+            "evaluator_version": {"const": "template-evaluator-v1"}, "feature_hash": {"$ref": "#/$defs/digest"},
+            "operator_hash": {"$ref": "#/$defs/digest"}, "validation_report_id": {"$ref": "#/$defs/uuid"},
+            "report_hash": {"$ref": "#/$defs/digest"}, "snapshot_hash": {"$ref": "#/$defs/digest"},
+            "selection_hash": {"$ref": "#/$defs/digest"}, "run_id": {"$ref": "#/$defs/uuid"},
+            "publication_id": {"$ref": "#/$defs/uuid"}, "channel": {"const": "RESEARCH"}
+          }
+        }
+      ]
+    }
+  }
+}

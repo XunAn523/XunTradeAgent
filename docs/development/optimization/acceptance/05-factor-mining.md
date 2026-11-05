@@ -115,3 +115,17 @@ worker 批次提交 `5685361` 的 [Actions 42084336790](https://github.com/XunAn
 最终完整后端 `342 passed, 1 skipped, 4 deselected`，121.77 秒；包含真实 Kafka 消费与数据库授权时钟修复。四项真实浏览器回归全部通过，57.86 秒；包括旧策略保存/用途边界、固定因子策略上下文、版本回测及新增挖掘工作台。TypeScript/生产构建通过，JS 431.38 kB / gzip 133.72 kB、CSS 241.93 kB，差异检查通过。ClickHouse 本机跳过项由独立 CI 任务覆盖。
 
 本批之前的授权时钟修复 `0f7c7f8` 的 [Actions 42110506425](https://github.com/XunAn523/XunTradeAgent/actions/runs/42110506425) 六个任务全部成功。FM01 事件协议、旧实验自动通过路径及 FM-A01 至 A36 的最终逐项核对仍待完成，正式能力标志继续为 false，不以新页面代替完整 F1 验收。本批实现身份为本记录所在提交，远端结果后续补录。
+
+## 旧研究边界与因子事件合同
+
+工作台提交 `d592582` 的 [Actions 42111136091](https://github.com/XunAn523/XunTradeAgent/actions/runs/42111136091) 六个任务全部成功。
+
+本批验收标准：旧基线新计算只生成 `DRAFT/LEGACY/NOT_RUN`；历史 `PASSED/PUBLISHED` 可读但不能通过旧发布接口产生新发布；安装 AlphaMaster 不自动启用新搜索；历史 GET 不登记新修订；旧策略的求值及回测始终读取其固定修订，未知引擎不得按公式名称冒充基线求值；用途收紧后新计算被拒绝，原报告仍可读。
+
+上述场景通过。真实 PG 样例先构造历史已发布修订，再增加同因子但引擎、快照和序列不同的修订，旧策略仍使用修订 1，报告明确保存 `factor_revision`、`legacy-zero-cost-backtest-v1` 和非独立评价标识。该验收同时发现并修复历史策略信号写入将 ISO 字符串直接传给 asyncpg `timestamptz` 的错误；信号 JSON 保留 ISO，数据库参数使用带时区 datetime。历史发布仅由测试夹具构造，未开放旧发布门槛。
+
+补齐 `factor.mining.completed.v1`、`factor.revision.published.v1`、`factor.revision.revoked.v1`、`factor.run.completed.v1` 的 JSON Schema。完整 F1 发布事件必须携带指定修订及报告证明；旧两字段通知只作为历史兼容，不能替代数据库资格核验。真实 Kafka/PG 场景完成挖掘、指定发布、撤销及旧计算，四类事件均由 Outbox 获得 ACK 后消费并通过 Schema，旧计算没有发布事件。Compose 初始化补齐主题，AST 清单防止生产事件遗漏；独立 Kafka CI 强制执行合同和实际投递测试。请求字符串拒绝空白、NUL 及无效 UTF-8，避免任务先接受后在数据库或事件序列化时失败。
+
+原生 Kafka 验收实例的 Windows 日志清理因文件锁退出后，使用新的隔离目录和端口实例重新验证；没有对已有用户服务或研究库操作。原生实例仅为本机验证，CI 仍使用声明的 Kafka 容器。
+
+本批完整后端 `360 passed, 1 skipped, 4 deselected`，132.31 秒；包含真实 PG、实际 Kafka 及新增历史固定修订场景。四项真实浏览器全部通过，52.56 秒。TypeScript 与生产构建通过（JS gzip 133.72 kB），`git diff --check` 通过。ClickHouse 本机跳过项继续由独立 CI 执行。本批实现为本记录所在提交，远端结果推送后补录。进程硬退出与试验预算准入窗口仍需进一步验收，正式 F1 能力标志保持 false。

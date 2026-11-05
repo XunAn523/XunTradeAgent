@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/factor.run.completed.v1.json",
+  "allOf": [{"$ref": "event-envelope.v1.schema.json"}],
+  "properties": {
+    "event_type": {"const": "factor.run.completed.v1"}, "schema_version": {"const": 1},
+    "payload": {
+      "description": "Legacy calculation completion, not an independently validated F1 result.",
+      "type": "object", "additionalProperties": false, "required": ["factor_run_id", "snapshot_id"],
+      "properties": {
+        "factor_run_id": {"type": "string", "format": "uuid"},
+        "snapshot_id": {"type": "string", "format": "uuid"}
+      }
+    }
+  }
+}

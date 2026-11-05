@@ -259,8 +259,7 @@ class MvpResearchService:
         treating a UI cache page as its source of truth.
         """
         if engine_id != "deterministic_baseline_v1":
-            runtime = alpha_master_profile()
-            raise ResearchEngineUnavailableError(runtime.message)
+            raise ResearchEngineUnavailableError("Only the legacy deterministic calculation is available here; use the F1 contract for formal research")
         if len(bars) < 40:
             raise ValueError("at least 40 closed canonical bars are required for a factor run")
         closes = [float(Decimal(item["close"])) for item in bars]
@@ -283,7 +282,7 @@ class MvpResearchService:
                 "formula": formula,
                 "family": family,
                 "engine_id": engine_id,
-                "state": "VALIDATED",
+                "state": "DRAFT", "validation_origin": "LEGACY", "validation_state": "NOT_RUN", "can_publish": False,
                 "metrics": metrics,
                 "coefficient_summary": _coefficient_summary(raw, positions),
                 "coefficient_series": [round(value, 8) for value in raw],
@@ -324,10 +323,7 @@ class MvpResearchService:
     ) -> dict[str, Any]:
         require_data_use(provider_id, DataUse.FACTOR)
         if engine_id != "deterministic_baseline_v1":
-            runtime = alpha_master_profile()
-            raise ResearchEngineUnavailableError(
-                f"{runtime.message} AlphaMaster 强化学习搜索需要 PostgreSQL 持久化快照与独立训练工作进程。"
-            )
+            raise ResearchEngineUnavailableError("AlphaMaster is NOT_ENABLED for new searches; historical reports remain readable")
         query = BarQuery(provider_id, instrument_id, timeframe, limit=min(max(bar_limit, 40), 10_000), include_forming=False, cache_policy=CachePolicy.CACHE_ONLY)
         try:
             result = await self._query_bars.execute(query)
@@ -359,7 +355,7 @@ class MvpResearchService:
                 "formula": formula,
                 "family": family,
                 "engine_id": engine_id,
-                "state": "VALIDATED",
+                "state": "DRAFT", "validation_origin": "LEGACY", "validation_state": "NOT_RUN", "can_publish": False,
                 "metrics": metrics,
                 "coefficient_summary": _coefficient_summary(raw, positions),
                 "coefficient_series": [round(value, 8) for value in raw],
@@ -410,8 +406,8 @@ class MvpResearchService:
             factor = self._factors.get(factor_id)
             if not factor:
                 return None
-            factor["state"] = "PUBLISHED"
-            return self._public_factor(factor)
+            from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
+            raise MiningConflict("Legacy calculations have no independent report; publish an explicit F1 revision instead")
 
     async def delete_factor(self, factor_id: str) -> dict[str, Any] | None:
         """Remove an unreferenced factor from the transient research catalog."""
@@ -574,7 +570,9 @@ class MvpResearchService:
             )
             result = {
                 "run_id": new_uuid7(), "mode": mode, "resource_id": resource_id, "state": "COMPLETED",
+                "engine_version":"legacy-zero-cost-backtest-v1","validation_origin":"LEGACY","independent_test":False,
                 "factor_id": factor["factor_id"], "strategy_revision": strategy["revision"] if strategy else None,
+                "factor_revision":factor["revision"],
                 "snapshot_id": factor["snapshot_id"],
                 "snapshot_hash": factor["snapshot_hash"], "initial_cash": initial_cash,
                 "initial_position": initial_position, **replay,
@@ -600,6 +598,8 @@ class MvpResearchService:
     @staticmethod
     def capabilities() -> dict[str, Any]:
         return {
+            "validation_origin": "LEGACY", "independently_validated": False, "publication_enabled": False,
+            "formal_research_endpoint": "/v1/factor-mining",
             "search_engine": "deterministic_formula_baseline_v1",
             "features": ["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"],
             "operators": ["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"],
@@ -607,19 +607,20 @@ class MvpResearchService:
             "requires_closed_bars": True,
             "max_bar_limit": 10_000,
             "alpha_master": {
+                "protocol_status": "NOT_ENABLED", "execution": "LEGACY_HISTORY_ONLY",
                 "minimum_bars": 40,
                 "default_train_steps": 24,
                 "maximum_train_steps": 500,
-                "execution": "isolated_worker",
             },
         }
 
     @staticmethod
     def engine_catalog() -> list[dict[str, object]]:
         alpha = alpha_master_profile().to_dict()
-        if os.getenv("MVP_RESEARCH_BACKEND", "memory").casefold() != "postgres":
-            alpha["status"] = "UNAVAILABLE"
-            alpha["message"] = "AlphaMaster 强化学习搜索需要 PostgreSQL 持久化快照与独立训练工作进程；当前内存研究后端仅支持确定性基线。"
+        alpha["runtime_availability"] = alpha["status"]
+        alpha["status"] = "UNAVAILABLE"
+        alpha["protocol_status"] = "NOT_ENABLED"
+        alpha["message"] = "AlphaMaster 尚未通过新搜索预算、独立验证和原公式重算验收；当前只保留历史兼容读取。"
         return [
             {
                 "engine_id": "deterministic_baseline_v1",
@@ -627,7 +628,7 @@ class MvpResearchService:
                 "status": "READY",
                 "capabilities": ["EMA / 动量 / 均值回归", "因子系数", "成本前快照回测"],
                 "requirements": ["至少 40 根已收盘规范 K 线"],
-                "message": "当前 MVP 的可执行因子引擎；所有结果来自数据中台缓存快照。",
+                "message": "旧公式兼容计算，不是 F1 有限搜索或独立验证，不具备正式发布资格。",
             },
             alpha,
         ]
@@ -678,7 +679,9 @@ class MvpResearchService:
 
     @staticmethod
     def _public_factor(value: dict[str, Any]) -> dict[str, Any]:
-        return {key: value[key] for key in ("factor_id", "revision", "formula", "family", "engine_id", "state", "metrics", "coefficient_summary", "coefficient_series", "equity_curve", "trades", "snapshot_id", "snapshot_hash")}
+        return {key: value[key] for key in ("factor_id", "revision", "formula", "family", "engine_id", "state", "metrics", "coefficient_summary", "coefficient_series", "equity_curve", "trades", "snapshot_id", "snapshot_hash")} | {
+            "validation_origin":value.get("validation_origin","LEGACY"),
+            "validation_state":value.get("validation_state","UNKNOWN_LEGACY"),"can_publish":False}
 
     def _public_run(self, value: dict[str, Any] | None) -> dict[str, Any]:
         if value is None:

@@ -621,7 +621,7 @@ Agent 用例保留阶段一诊断、阶段二决策和审计的现有边界。�
 | 02 环境与 CI | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) | 事件额外依赖及真实 Kafka 后续已由 S07 验证；AlphaMaster 正式支持仍未启用 |
 | 03 数据用途与快照 | 通过 | `17d9788`、`cfbcd6a` | [S03 验收](acceptance/03-data-policy-and-snapshots.md) | 正式因子评价仍由 05 验收 |
 | 04 自定义策略执行 | 通过 | `380cd85`、`5838db0` | [S04 验收](acceptance/04-user-strategy-runtime.md) | 固定修订、因子重算、引用保护及真实浏览器/CI 通过 |
-| 05 因子挖掘与执行一致性 | 实施中 | 分批实施 | [S05 验收](acceptance/05-factor-mining.md) | 任务、独立评价、明确发布、策略/回测与工作台通过；旧实验路径、事件协议及完整矩阵待完成 |
+| 05 因子挖掘与执行一致性 | 实施中 | 分批实施 | [S05 验收](acceptance/05-factor-mining.md) | 任务、独立评价、明确发布、策略/回测、工作台、旧路径边界及真实事件合同通过；硬退出准入与完整矩阵待完成 |
 | 06 回测成交与指标 | 实施中 | 共享组件、独立任务、报告和页面 | [S06 验收](acceptance/06-backtest-correctness.md) | 指定因子留出复现、DSL 与浏览器报告通过；Paper 共用规则待完成 |
 | 07 Paper 与恢复 | 实施中 | Outbox、持久化消费及精确事实 | [S07 验收](acceptance/07-paper-loop-and-recovery.md) | PG 与真实 Kafka 消费组件通过；共享成交、自动路由及完整链路待完成 |
 | 08 结构与前端优化 | 实施中 | 首批共用 HTTP 和轮询 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md) | 新回测入口通过；其他页面、模块与图表性能待完成 |

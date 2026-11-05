@@ -104,11 +104,7 @@ class PostgresResearchService:
         if engine_id not in {"deterministic_baseline_v1", "alpha_master_rl_v1"}:
             raise ResearchEngineUnavailableError(f"unknown factor engine: {engine_id}")
         if engine_id == "alpha_master_rl_v1":
-            runtime = alpha_master_profile()
-            if runtime.status != "READY":
-                raise ResearchEngineUnavailableError(runtime.message)
-            if train_steps < 24:
-                raise ValueError("AlphaMaster MVP 训练至少需要 24 步，以产生可观察的真实训练进度。")
+            raise ResearchEngineUnavailableError("AlphaMaster is NOT_ENABLED for new searches; historical reports remain readable")
         snapshot = await self._snapshots.create(
             SnapshotRequest(
                 provider_id=provider_id,
@@ -500,7 +496,7 @@ class PostgresResearchService:
         return await self.get_run(str(value)) if value is not None else None
 
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
-        await self._finalize_alpha_run_if_ready(run_id)
+        # Historical GETs never register new revisions or interpret old scores as independent validation.
         value = await self._read_json_artifact("factor_run", run_id, "result")
         if value is None or value.get("engine_id") != "alpha_master_rl_v1":
             return value
@@ -565,57 +561,8 @@ class PostgresResearchService:
         engine=await pool.fetchval("select engine_id from factor.factor_definitions where factor_id=$1::uuid and tenant_id=$2::uuid",factor_id,LOCAL_TENANT_ID)
         if engine is None:
             return None
-        if engine!="legacy":
-            from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
-            raise MiningConflict("F1 publication requires an explicit revision and independent validation report")
-        snapshot_id = await pool.fetchval("select dataset_snapshot_id from factor.factor_revisions where factor_id=$1::uuid order by revision desc limit 1", factor_id)
-        if snapshot_id is not None:
-            await self._snapshots.authorize(str(snapshot_id), DataUse.FACTOR)
-        factor_revision: int | None = None
-        async with pool.acquire() as connection:
-            async with connection.transaction():
-                factor_revision = await connection.fetchval(
-                    "select max(revision) from factor.factor_revisions where factor_id = $1::uuid",
-                    factor_id,
-                )
-                if factor_revision is None:
-                    return None
-                result = await connection.execute(
-                    """
-                    update factor.factor_revisions
-                       set state = 'PUBLISHED', published_at = now()
-                     where factor_id = $1::uuid and revision = $2 and state in ('VALIDATED', 'PUBLISHED')
-                    """,
-                    factor_id, factor_revision,
-                )
-                if result == "UPDATE 0":
-                    return None
-                await connection.execute(
-                    """
-                    insert into factor.factor_publications (
-                        publication_id, factor_id, factor_revision, channel, state, approved_by, approved_at
-                    ) values ($1::uuid, $2::uuid, $3, 'RESEARCH', 'PUBLISHED', $4::uuid, now())
-                    on conflict (factor_id, factor_revision, channel) do update
-                        set state = 'PUBLISHED', approved_at = now()
-                    """,
-                    new_uuid7(),
-                    factor_id,
-                    factor_revision,
-                    _LOCAL_PRINCIPAL_ID,
-                )
-                event = EventEnvelope.create(
-                    "factor.revision.published.v1",
-                    {"factor_id": factor_id, "revision": factor_revision},
-                    dedup_key=f"{factor_id}:{factor_revision}:research",
-                    tenant_id=LOCAL_TENANT_ID,
-                )
-                await self._outbox.append(
-                    event, aggregate_type="factor", aggregate_id=factor_id, connection=connection
-                )
-        factor = await self._read_factor_revision_artifact(factor_id, int(factor_revision))
-        if factor is not None:
-            factor["state"] = "PUBLISHED"
-        return factor
+        from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
+        raise MiningConflict("Publication requires an explicit revision and independent F1 report; LEGACY states are historical only")
 
     async def delete_factor(self, factor_id: str) -> dict[str, Any] | None:
         """Hide a factor and revoke it while keeping immutable research evidence."""
@@ -676,6 +623,8 @@ class PostgresResearchService:
 
     async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
         factor = await self._read_json_artifact("factor", factor_id, "result")
+        if factor is not None:
+            self._require_legacy_evaluator(factor)
         if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
             raise ValueError("策略只能引用已发布的因子版本")
         strategy_id = new_uuid7()
@@ -755,6 +704,8 @@ class PostgresResearchService:
     ) -> dict[str, Any]:
         clean_name = name.strip()
         factor = await self._read_json_artifact("factor", factor_id, "result")
+        if factor is not None:
+            self._require_legacy_evaluator(factor)
         if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
             raise ValueError("strategy requires a published factor revision")
         clean_name = clean_name or f"{factor['formula']} strategy"
@@ -927,6 +878,7 @@ class PostgresResearchService:
             raise ValueError("strategy was not found")
         if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
             raise ValueError("strategy revision requires a published factor")
+        self._require_legacy_evaluator(factor)
         context = await self._strategy_market_context(factor_id, int(factor.get("revision", 1)))
         risk = normalize_risk_rules(risk_rules)
         revision = int(strategy["revision"]) + 1
@@ -975,6 +927,10 @@ class PostgresResearchService:
             raise ValueError("strategy was not found")
         if strategy["state"] != "ACTIVE":
             return strategy
+        factor = await self._read_factor_revision_artifact(strategy["factor_id"],strategy["factor_revision"])
+        if factor is None:
+            raise ValueError("strategy factor revision artifact is unavailable")
+        self._require_legacy_evaluator(factor)
         snapshot = await self._snapshots.create(
             SnapshotRequest(
                 provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"],
@@ -982,9 +938,6 @@ class PostgresResearchService:
             ), idempotency_key=f"strategy-evaluate:{strategy_id}:{strategy['revision']}:{new_uuid7()}",
         )
         bars = await self._read_parquet_rows(snapshot["parquet_artifact_id"])
-        factor = await self._read_json_artifact("factor", strategy["factor_id"], "result")
-        if factor is None:
-            raise ValueError("strategy factor artifact is unavailable")
         calculated = MvpResearchService.deterministic_run_from_snapshot(
             provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"],
             timeframe=CanonicalTimeframe(strategy["timeframe"]), snapshot_id=snapshot["snapshot_id"],
@@ -995,6 +948,7 @@ class PostgresResearchService:
             raise ValueError("strategy factor formula is unavailable in the deterministic runtime")
         positions = positions_for_strategy(candidate["positions"], strategy["entry_rules"], strategy["exit_rules"], strategy["risk_rules"])
         latest_bar = bars[-1]
+        signal_open_time = datetime.fromisoformat(str(latest_bar["open_time"]))
         signal = strategy_signal(
             strategy_id=strategy_id, strategy_revision=int(strategy["revision"]), factor_id=strategy["factor_id"],
             provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"], asset_class=strategy["asset_class"],
@@ -1011,7 +965,7 @@ class PostgresResearchService:
              where strategy_id = $1::uuid and strategy_revision = $2 and instrument_id = $3 and timeframe = $4
                and open_time = $5::timestamptz and bar_revision = $6
             """,
-            strategy_id, strategy["revision"], strategy["instrument_id"], strategy["timeframe"], latest_bar["open_time"], latest_bar["revision"],
+            strategy_id, strategy["revision"], strategy["instrument_id"], strategy["timeframe"], signal_open_time, latest_bar["revision"],
         )
         if existing is not None:
             await pool.execute("update strategy.strategies set last_evaluated_at = now() where strategy_id = $1::uuid", strategy_id)
@@ -1028,7 +982,7 @@ class PostgresResearchService:
                     on conflict (strategy_id, strategy_revision, instrument_id, timeframe, open_time, bar_revision) do nothing
                     """,
                     signal["signal_id"], new_uuid7(), strategy_id, strategy["revision"], strategy["instrument_id"],
-                    strategy["timeframe"], latest_bar["open_time"], latest_bar["revision"], snapshot["snapshot_id"],
+                    strategy["timeframe"], signal_open_time, latest_bar["revision"], snapshot["snapshot_id"],
                     artifact.artifact_id, signal_hash,
                 )
                 if inserted == "INSERT 0 1":
@@ -1073,7 +1027,8 @@ class PostgresResearchService:
             factor_id = strategy["factor_id"] if strategy else None
         else:
             factor_id = resource_id
-        factor = await self._read_json_artifact("factor", factor_id, "result") if factor_id else None
+        factor = (await self._read_factor_revision_artifact(factor_id,strategy["factor_revision"]) if strategy
+                  else await self._read_json_artifact("factor",factor_id,"result")) if factor_id else None
         if factor is None:
             raise ValueError("未找到可回测的因子或策略版本")
         await self._snapshots.authorize(factor["snapshot_id"], DataUse.BACKTEST)
@@ -1084,11 +1039,13 @@ class PostgresResearchService:
         backtest_run_id = new_uuid7()
         result = {
             "run_id": backtest_run_id,
+            "engine_version":"legacy-zero-cost-backtest-v1","validation_origin":"LEGACY","independent_test":False,
             "mode": mode,
             "resource_id": resource_id,
             "state": "COMPLETED",
             "factor_id": factor_id,
             "strategy_revision": strategy["revision"] if strategy else None,
+            "factor_revision":factor["revision"],
             "snapshot_id": factor["snapshot_id"],
             "snapshot_hash": factor["snapshot_hash"],
             "initial_cash": initial_cash,
@@ -1209,6 +1166,8 @@ class PostgresResearchService:
         snapshot_id = value["snapshot_id"]
         run_output = dict(value)
         candidates = await self._prepare_factor_candidates(value["candidates"])
+        candidates = [{**item,"state":"DRAFT","validation_origin":"LEGACY","validation_state":"NOT_RUN","can_publish":False}
+                      for item in candidates]
         factor_artifacts: dict[str, StoredArtifact] = {}
         for candidate in candidates:
             factor_artifacts[candidate["factor_id"]] = await self._store_factor_result_artifact(candidate)
@@ -1290,7 +1249,7 @@ class PostgresResearchService:
             insert into factor.factor_revisions (
                 factor_id, revision, dataset_snapshot_id, search_profile_id, search_profile_revision,
                 state, formula_tokens, metrics, validation_state
-            ) values ($1::uuid, $2, $3::uuid, $4::uuid, 1, 'VALIDATED', $5::jsonb, $6::jsonb, 'PASSED')
+            ) values ($1::uuid, $2, $3::uuid, $4::uuid, 1, 'DRAFT', $5::jsonb, $6::jsonb, 'NOT_RUN')
             """,
             candidate["factor_id"], revision, snapshot_id, profile_id,
             json.dumps(formula_tokens), json.dumps(metrics),
@@ -1300,12 +1259,13 @@ class PostgresResearchService:
             insert into factor.factor_validation_reports (
                 validation_id, factor_id, factor_revision, dataset_snapshot_id, validator_engine,
                 metrics, passed, report_artifact_id, report_hash
-            ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::jsonb, true, $7::uuid, $8)
+            ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::jsonb, false, $7::uuid, $8)
             on conflict do nothing
             """,
             new_uuid7(), candidate["factor_id"], revision, snapshot_id,
-            f"{candidate.get('engine_id', 'deterministic_baseline_v1')}_validation_v1",
-            json.dumps(candidate["metrics"]), artifact.artifact_id, artifact.sha256,
+            "legacy-calculation-summary-v1",
+            json.dumps({"validation_origin":"LEGACY","validation_state":"NOT_RUN","reason":"NOT_INDEPENDENTLY_VALIDATED",
+                        "legacy_engine_metrics":candidate["metrics"]}), artifact.artifact_id, artifact.sha256,
         )
         for name, raw in candidate["coefficient_summary"].items():
             if isinstance(raw, (int, float)):
@@ -1549,7 +1509,14 @@ class PostgresResearchService:
 
     async def _read_factor_revision_artifact(self, factor_id: str, revision: int) -> dict[str, Any] | None:
         value = await self._read_json_artifact("factor_revision", f"{factor_id}:{revision}", "result")
-        return value if value is not None else await self._read_json_artifact("factor", factor_id, "result")
+        if value is None:
+            value=await self._read_json_artifact("factor",factor_id,"result")
+        return value if value is not None and value.get("factor_id")==factor_id and value.get("revision")==revision else None
+
+    @staticmethod
+    def _require_legacy_evaluator(factor):
+        if factor.get("engine_id")!="deterministic_baseline_v1":
+            raise ValueError("legacy baseline cannot re-evaluate a different factor engine; retain its original report")
 
     async def _read_parquet_rows(self, artifact_id: str) -> tuple[dict[str, Any], ...]:
         """Read only an artifact registered in PG and verified by its SHA-256."""

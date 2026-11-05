@@ -139,3 +139,9 @@ def test_execution_contract_bounds_prevent_unbounded_precision_and_unsupported_m
     for changes in ({"quantity_step": "1"}, {"cash_precision": "1e-1000000"}, {"commission_rate": "NaN"}):
         with pytest.raises(ValidationError):
             ExecutionConfig.model_validate(changes)
+
+
+@pytest.mark.parametrize('value',[' ', 'study\0poison', '\ud800'])
+def test_contract_metadata_rejects_nonportable_strings_before_postgres(value):
+    with pytest.raises(ValidationError):
+        request(research_series_id=value)
