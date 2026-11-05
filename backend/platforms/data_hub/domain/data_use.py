@@ -62,8 +62,12 @@ def require_data_use(provider_id: str, use: DataUse, *,
             reason = "PROFILE_REQUIRES_REVIEW"
         elif not profile.get(flag, False) or profile.get("provider_state", "ENABLED") != "ENABLED":
             reason = "CURRENT_PROFILE_RESTRICTED"
-        if ((profile.get("effective_from") and profile["effective_from"] > datetime.now(timezone.utc))
-                or (profile.get("effective_to") and profile["effective_to"] <= datetime.now(timezone.utc))):
+        # PostgreSQL effective times must use the same authority's clock. A
+        # newly inserted valid profile can be milliseconds ahead of a host's
+        # coarser clock; the inverse skew can incorrectly permit expired rights.
+        checked_at = profile.get("authorization_checked_at") or datetime.now(timezone.utc)
+        if ((profile.get("effective_from") and profile["effective_from"] > checked_at)
+                or (profile.get("effective_to") and profile["effective_to"] <= checked_at)):
             reason = "PROFILE_EXPIRED_OR_NOT_EFFECTIVE"
     if frozen is not None:
         if frozen.get("policy_version") != POLICY_VERSION or use.value not in frozen.get("allowed_uses", []):

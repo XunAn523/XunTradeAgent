@@ -33,3 +33,9 @@
 复验入口见[数据用途与预检](../../data-use-and-preflight.md)、`backend/tests/contract/test_data_use_policy.py`、`test_research_input_preflight.py` 和 `backend/tests/integration/test_snapshot_provenance.py`。本机运行日志、截图和产物保存在忽略的 `backend/var/validation/`。基础 CI、PG 及浏览器、ClickHouse 分别核对结果，未执行可选 AlphaMaster 训练。
 
 提交 `cfbcd6a` 的 [Actions 42061056795](https://github.com/XunAn523/XunTradeAgent/actions/runs/42061056795) 全部五个任务成功：Linux/Windows 基础测试、前端构建、PG/浏览器及 ClickHouse；PG 任务从空库迁移并完成来源证明、旧记录、权限收紧、并发 profile 和重启复验。
+
+## 数据库授权时钟补强
+
+后续消费验收发现跨时钟比较缺陷。本机连续 250 次从数据库读取时钟后比较应用时钟，246 次应用时钟落后，范围最低 -1.435 ms；新 profile 在数据库已生效，却可能被 Python 3.11 的时钟误判尚未生效。相反，落后的应用时钟也可能允许数据库已经过期的权限。
+
+新增真实 PG 用例先在原代码复现两项失败：事务回滚后重建 profile 因模拟应用时钟落后而隔离，已过期 profile 被错误允许。改为使用解析时的数据库检查时点后，两项均通过；没有扩大允许用途或增加时间宽限。连同用途合同、持久消费及真实 Kafka 故障场景共 45 项通过，16.75 秒。无迁移、无冻结证明哈希变化，差异检查通过。本批提交身份为本记录所在提交，远端结果后续补录。

@@ -14,7 +14,7 @@ async def resolve_profile(connection: Any, provider_id: str, asset_class: str) -
     # Serialize default creation; the database unique key also protects concurrency.
     await connection.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", f"profile:{provider_id}:{asset_class}")
     row = await connection.fetchrow("""
-        select dp.*, pd.state as provider_state from market.data_profiles dp
+        select dp.*, pd.state as provider_state,clock_timestamp() as authorization_checked_at from market.data_profiles dp
         join market.provider_definitions pd using (provider_id)
         where dp.provider_id=$1 and dp.asset_class=$2
           and dp.effective_from <= now() and (dp.effective_to is null or dp.effective_to > now())
@@ -34,7 +34,7 @@ async def resolve_profile(connection: Any, provider_id: str, asset_class: str) -
         DataUse.PAPER in policy.uses, DataUse.ORDER_INTENT in policy.uses,
         "APPROVED" if policy.uses else "PENDING")
     row = await connection.fetchrow("""
-        select dp.*, pd.state as provider_state from market.data_profiles dp
+        select dp.*, pd.state as provider_state,clock_timestamp() as authorization_checked_at from market.data_profiles dp
         join market.provider_definitions pd using (provider_id)
         where dp.provider_id=$1 and dp.asset_class=$2 and dp.profile_version=$3
     """, provider_id, asset_class, POLICY_VERSION)
