@@ -12,4 +12,6 @@
 
 尚未完成：FM01 的完整任务/发布/分页端点；FM02/FM05 的独立评价访问隔离；FM06 库及数值去重；FM07 的真实 worker 预算、租约、取消、恢复及产物一致性；FM08 指定修订发布；FM09 完整工作台；FM10 全部联合验收。当前 API 显式返回 `formal_mining_enabled=false`。AlphaMaster、F2、F3 未启用。
 
+本批模板组件实施提交 `d3d2380` 的 [Actions 42068881130](https://github.com/XunAn523/XunTradeAgent/actions/runs/42068881130) 五个任务全部成功，包含新合同/求值、快照兼容、浏览器及真实 ClickHouse。持久化任务与独立评价仍待下一批，不按该 CI 结果自动标为完成。
+
 合同和复验入口见[F1 合同](../../factor-mining-contract.md)、`backend/tests/contract/test_factor_template_contracts.py`、`test_snapshot_history_scope.py`、`test_research_input_preflight.py`、`backend/tests/integration/test_snapshot_provenance.py`。所有 PG 测试使用隔离数据库，原研究库未变更。

@@ -14,6 +14,8 @@ class ExecutionConfig(BaseModel):
     cash_precision: BoundedDecimal = Field(default=Decimal("0.01"), gt=0, le=1)
     price_tick: BoundedDecimal = Field(default=Decimal("0.01"), gt=0, le=100)
     quantity_step: BoundedDecimal = Field(default=Decimal("100"), gt=0, le=1000000)
+    maximum_order_quantity: BoundedDecimal = Field(default=Decimal("1000000"), gt=0, le=1000000)
+    maximum_volume_participation: BoundedDecimal = Field(default=Decimal("0.05"), gt=0, le=1)
     contract_multiplier: BoundedDecimal = Field(default=Decimal("1"), gt=0, le=1000000)
     settlement_sessions: Literal[0, 1] = 1
     commission_rate: BoundedDecimal = Field(default=Decimal("0.0003"), ge=0, le=1)
@@ -26,11 +28,12 @@ class ExecutionConfig(BaseModel):
     fill_policy: Literal["next-session-open-v1"] = "next-session-open-v1"
     protection_policy: Literal["stop-first-no-same-bar-entry-exit-v1"] = "stop-first-no-same-bar-entry-exit-v1"
     fee_policy: Literal["cumulative-order-minimum-v1"] = "cumulative-order-minimum-v1"
+    order_policy: Literal["day-orders-sized-to-participation-v1"] = "day-orders-sized-to-participation-v1"
 
     @model_validator(mode="after")
     def supported_market(self):
         if self.market == "CN_MAIN_BOARD_DAILY" and (
                 self.price_tick != Decimal("0.01") or self.quantity_step != 100
-                or self.contract_multiplier != 1 or self.settlement_sessions != 1):
-            raise ValueError("CN main-board model requires tick 0.01, buy lot 100, multiplier 1 and T+1 settlement")
+                or self.contract_multiplier != 1 or self.settlement_sessions != 1 or self.price_limit_rate != Decimal("0.10")):
+            raise ValueError("CN normal main-board model requires tick 0.01, buy lot 100, multiplier 1, T+1 and 10% price bands")
         return self

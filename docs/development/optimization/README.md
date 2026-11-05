@@ -86,7 +86,7 @@ F1 按合同、数据、注册表、搜索求值、评价、去重、任务恢�
 | 03 | 通过 | `17d9788`、`cfbcd6a` | [S03 验收](acceptance/03-data-policy-and-snapshots.md) |
 | 04 | 实施中 | 本批基础求值提交 | [S04 验收](acceptance/04-user-strategy-runtime.md) |
 | 05 | 实施中 | 分批实施 | [S05 验收](acceptance/05-factor-mining.md) |
-| 06 | 待实施 | — | — |
+| 06 | 实施中 | 本批共享组件 | [S06 验收](acceptance/06-backtest-correctness.md) |
 | 07 | 待实施 | — | — |
 | 08 | 待实施 | — | — |
 

@@ -127,6 +127,8 @@ class MiningRequest(Contract):
         if self.validation.evaluation_scope == "FORMAL_RESEARCH" and (
                 self.split.minimum_train < 120 or self.split.minimum_validation < 40 or self.split.minimum_holdout < 40):
             raise ValueError("formal research requires at least 120/40/40 effective samples")
+        if self.validation.evaluation_scope == "FORMAL_RESEARCH" and self.execution.market != "CN_MAIN_BOARD_DAILY":
+            raise ValueError("formal F1 research currently requires the supported CN daily market model")
         return self
 
     def canonical(self) -> dict:
