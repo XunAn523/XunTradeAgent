@@ -138,6 +138,7 @@ async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effec
         with pytest.raises(SimulatedCrash):
             await first.publish_once()
         incoming=await asyncio.wait_for(consumer.getone(),timeout=10)
+        assert json.loads(incoming.value)['event_id']==event.event_id
         counter.fail=True
         waiting=await state.processor.process(incoming)
         assert waiting['state']=='WAITING_FOR_DATA'
@@ -145,7 +146,8 @@ async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effec
         assert await state.connection.fetchval('select status from trading.orders where order_id=$1::uuid',order.order_id)=='ACCEPTED'
         assert await state.connection.fetchval('select available_cash from trading.account_balances')==1000000
         counter.fail=False
-        assert (await process_until_terminal(incoming,state.processor,commit,retry_seconds=.01))['state']=='SUCCEEDED'
+        completed=await process_until_terminal(incoming,state.processor,commit,retry_seconds=.01)
+        assert completed['state']=='SUCCEEDED',completed
         balance=await state.connection.fetchval('select available_cash from trading.account_balances')
         ledger_count=await state.connection.fetchval('select count(*) from trading.cash_ledger_entries')
         await state.connection.execute("update core.outbox_events set lease_until=now()-interval '1 second' where event_id=$1::uuid",event.event_id)

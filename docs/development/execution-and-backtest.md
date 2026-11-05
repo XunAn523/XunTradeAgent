@@ -33,3 +33,29 @@ CONFIGURED_TEST 用于手算及边界测试，可将数量单位设为 1、无�
 回放支持目标序列或注册的纯决策回调二选一。每根行情完成既有委托和保护处理、按收盘估值后，回调收到当前真实账户；本根返回的目标及订单模板只用于后续行情。`UNAVAILABLE` 不生成目标，也不撤销已经生效的保护。报告保存决策时间、实际数量和现金；不将期望仓位当作已成交仓位。
 
 DSL 通过 `PreparedStrategy` 一次编译、缓存因果指标并累计计量操作预算。单次研究求值沿用同一解释器。频率取自实际单标的、单周期输入，`session_minutes` 明确进入配置，CN 模型固定 240；不允许混合标的或周期生成同一资金曲线。旧 v1 报告保留原值和原版本，不在读取时更新为 v2。
+
+## 持久化任务和报告
+
+`POST /v1/versioned-backtests` 以 `Idempotency-Key` 创建队列任务并返回 202；API 不启动计算。必须提供 `mode`（`FACTOR` 或 `USER_STRATEGY`）、`resource_id`、明确的整数 `revision`、`snapshot_id` 和 `scope`。初始持仓为数量，默认零；初始现金及费用位于可选 `execution`。同键同参返回原任务，同键异参返回 409。
+
+`FACTOR_HOLDOUT_REPLAY` 只接受已明确发布且具有正式独立报告的原因子修订、原快照、原执行配置及零初始持仓。计算按完整前缀重算原公式，再用训练时已冻结的方向/缩放映射，只回放原留出区间。新报告的逐笔成交、现金、数量、权益、指标及采样必须与原成本报告一致，否则任务失败。这个区间已经被原研究使用，报告标记 `REPLAY_OF_ALREADY_EXPOSED_HOLDOUT`，不能被解释成新的一次独立检验。
+
+`EXPLORATORY` 用于完整输入或兼容新输入上的探索回放。因子继续沿用冻结映射，不重拟合；自定义策略使用指定已发布修订及其中冻结的因子引用，逐根按真实持仓求值。不得将探索曲线标为样本外表现。当前入口只接受 CN 普通主板日频、长仓、DAY 订单；短仓、其他市场和需要持久化剩余数量的 GTC 明确拒绝。
+
+准备阶段校验快照当前及冻结授权、CNY/LAST/SHARE/RAW 单位、单标的日频及每个实际会话的开盘/收盘时点，最多 10000 根。没有已登记的匹配交易日历时失败。因子的新输入还须匹配原研究的来源、数据 profile、标的及单位。计算后重新准备并核对相同输入，再提交报告；期间权限或不可变引用发生变化时失败。
+
+迁移 `0031` 新增 `trading.versioned_backtest_runs` 及尝试表，保留旧 MVP 回测表和旧读取入口。任务状态为 `QUEUED → RUNNING → SUCCEEDED/FAILED/CANCELLED/BUDGET_EXHAUSTED`。每租户只运行一个任务，10 秒归属租约由独立心跳续租；过期 attempt 标记 `INTERRUPTED`，最多三次后收敛失败。旧 token 不能完成、续租或替换新 owner 的结果。取消和完成竞争时取消优先，终态结果不改写。
+
+每次尝试的准备、计算、再次授权分别限制 15/30/15 秒，每个子进程整棵进程树限制 512 MiB，输出最多 32 MiB，DSL 累计最多 200 万操作。看门狗不等待数据库 I/O 才检查资源；失去租约、取消或超时终止本次自有子进程树。纯计算子进程不带数据库/对象存储凭据，并限制普通文件及网络 API；这是受限解释器和注册公式的执行边界，不用于执行任意 Python 源码。
+
+`GET /v1/versioned-backtests` 分页返回摘要，`GET /{run_id}` 返回校验 SHA-256 的持久报告，`?include_report=false` 只取进度，`GET /{run_id}/attempts` 查看尝试和资源测量，`POST /{run_id}/cancel` 幂等取消。历史报告在重启、后续新草稿或权限收紧后仍按原值读取；新任务必须重新授权。
+
+在正常隔离配置中执行迁移后，独立终端启动：
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m scripts.migrate
+.\.venv\Scripts\python.exe -m apps.backtest_service.worker
+```
+
+worker 使用与 API 相同的明确 PostgreSQL 和对象存储配置，`MVP_RESEARCH_BACKEND=postgres`；完整配置隔离遵循运行环境文档。`--once` 仅处理一次领取，用于服务检查和集成验收。回退先停止该 worker，保留新表与证据，旧报告不删除、不改算。回测页面与 Paper 统一记账仍按 S06 后续批次联合验收。

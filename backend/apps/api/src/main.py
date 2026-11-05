@@ -24,6 +24,8 @@ from apps.strategy_service.bootstrap import build_strategy_authoring_services
 from apps.api.src.routers.mvp import router as mvp_router
 from apps.api.src.routers.strategy_authoring import router as strategy_authoring_router
 from apps.api.src.routers.factor_mining import router as factor_mining_router
+from apps.api.src.routers.backtests import router as backtests_router
+from apps.backtest_service.bootstrap import build_backtest_repository
 from platforms.shared.kernel.errors import DataHubError
 
 
@@ -41,9 +43,12 @@ def create_app() -> FastAPI:
         app.state.factor_mining_services = build_factor_mining_services(app.state.snapshot_services.snapshots)
         app.state.strategy_authoring_services = build_strategy_authoring_services(app.state.snapshot_services.snapshots,
             app.state.factor_mining_services.library)
+        app.state.backtest_repository = build_backtest_repository()
         try:
             yield
         finally:
+            if app.state.backtest_repository is not None:
+                await app.state.backtest_repository.close()
             await app.state.factor_mining_services.close()
             await app.state.strategy_authoring_services.close()
             await app.state.mvp_services.close()
@@ -82,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(mvp_router)
     app.include_router(strategy_authoring_router)
     app.include_router(factor_mining_router)
+    app.include_router(backtests_router)
     return app
 
 

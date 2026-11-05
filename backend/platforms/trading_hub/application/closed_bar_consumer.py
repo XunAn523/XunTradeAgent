@@ -2,6 +2,9 @@
 from dataclasses import dataclass
 from datetime import datetime,timezone
 from decimal import Decimal
+import logging
+from pathlib import Path
+import traceback
 
 from platforms.data_hub.application.data_policy import resolve_profile,profile_proof
 from platforms.data_hub.domain.closed_bar_event import decode_event,digest
@@ -98,7 +101,9 @@ class ClosedBarConsumer:
             return await self.repository.quarantine(delivery['delivery_id'],'DATA_USE_DENIED')
         except ValueError:
             return await self.repository.quarantine(delivery['delivery_id'],'MATCH_INPUT_REJECTED')
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Paper matching retry: %s; frames=%s',type(exc).__name__,
+                [(Path(frame.filename).name,frame.lineno,frame.name) for frame in traceback.extract_tb(exc.__traceback__)])
             return await self._wait(delivery,'MATCHING_RETRYABLE_FAILURE')
 
     async def _wait(self,delivery,reason):
