@@ -2,6 +2,8 @@
 
 目标是让开发环境中的策略编辑器完成创建、保存、校验、发布和重新读取。先解决已复现的草稿保存失败，再补充能防止该问题再次出现的验证。
 
+当前状态：已实施并通过，[验收记录](acceptance/01-strategy-save-and-cors.md)包含浏览器、持久化、错误及回归证据。下文现状描述保留修复前的问题。
+
 ## 现状与影响
 
 `frontend/src/services/userStrategyApi.ts` 的 `saveUserStrategyDraft()` 使用 `PUT /v1/user-strategies/{strategy_id}/draft`。后端存在对应路由，但 `backend/apps/api/src/main.py` 的 CORS 方法列表只有 `GET`、`POST`、`PATCH`、`DELETE` 和 `OPTIONS`。
@@ -31,7 +33,7 @@
 
 ## 最小复现
 
-在项目后端环境中执行以下 Python 片段。当前基线返回 400，修复后应返回 2xx，并在允许的方法中包含 `PUT`。
+在项目后端环境中执行以下 Python 片段。修复前基线返回 400，当前应返回 2xx，并在允许的方法中包含 `PUT`。
 
 ```python
 from fastapi.testclient import TestClient
@@ -67,11 +69,11 @@ print(response.headers.get("access-control-allow-methods"))
 
 ## 验收标准
 
-- [ ] 两个默认开发来源都能通过草稿 `PUT` 预检。
-- [ ] 浏览器能完成创建、保存、重新打开和校验。
-- [ ] PostgreSQL 模式下重启 API 后草稿仍存在。
-- [ ] 未授权来源没有因修复而被放开。
-- [ ] 既有策略 API 测试继续通过。
+- [x] 两个默认开发来源都能通过草稿 `PUT` 预检。
+- [x] 浏览器能完成创建、保存、重新打开和校验。
+- [x] PostgreSQL 模式下重启 API 后草稿仍存在。
+- [x] 未授权来源没有因修复而被放开。
+- [x] 既有策略 API 测试继续通过。
 
 ## 交付与回退
 

@@ -46,6 +46,10 @@ dev = [
 testpaths = ["tests", "apps/api/tests", "platforms/data_hub/tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+markers = [
+  "integration: requires an explicitly configured isolated test database",
+  "browser: requires Playwright and installed frontend dependencies",
+]
 
 [tool.ruff]
 line-length = 100

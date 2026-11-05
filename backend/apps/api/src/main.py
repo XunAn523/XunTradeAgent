@@ -52,7 +52,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         # Command endpoints are idempotent.  This header must be explicitly
         # allowed so the browser's CORS preflight cannot silently turn the
         # durable Paper / factor / backtest paths into a fake front-end error.

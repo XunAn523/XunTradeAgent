@@ -1,8 +1,41 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.src.main import create_app
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:5173", "http://127.0.0.1:5173"])
+def test_strategy_draft_cors_preflight_allows_browser_save(origin: str, monkeypatch) -> None:
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+    client = TestClient(create_app())
+    response = client.options(
+        "/v1/user-strategies/example/draft",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert "PUT" in response.headers["access-control-allow-methods"]
+    assert "content-type" in response.headers["access-control-allow-headers"].lower()
+
+
+def test_strategy_draft_cors_preflight_rejects_unconfigured_origin(monkeypatch) -> None:
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+    response = TestClient(create_app()).options(
+        "/v1/user-strategies/example/draft",
+        headers={
+            "Origin": "http://unconfigured.example",
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
 
 
 def _source() -> str:
@@ -48,6 +81,13 @@ def test_user_strategy_authoring_publishes_an_immutable_revision(monkeypatch) ->
 
         saved = client.put(f"/v1/user-strategies/{strategy_id}/draft", json={"source_text": _source()})
         assert saved.status_code == 200
+        revised_source = _source() + "\n# Saved twice; the latest complete draft wins.\n"
+        saved_again = client.put(
+            f"/v1/user-strategies/{strategy_id}/draft", json={"source_text": revised_source},
+        )
+        assert saved_again.status_code == 200
+        restored = client.get(f"/v1/user-strategies/{strategy_id}")
+        assert restored.json()["strategy"]["draft"]["source_text"] == revised_source
         validated = client.post(f"/v1/user-strategies/{strategy_id}/validate")
         assert validated.status_code == 200
         assert validated.json()["validation"]["valid"] is True
