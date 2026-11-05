@@ -159,7 +159,8 @@ class MiningWorker:
             search_ref=evidence_ref(artifact,"search")
             saved={"prepared":prepared_ref,"search":search_ref}
             artifact=await put("freeze",saved)
-            await checkpoint("FREEZING",artifact,summary={"selection_hash":searched["selection_hash"],"selected_count":len(searched["selected"])})
+            await checkpoint("FREEZING",artifact,summary={"selection_hash":searched["selection_hash"],"selected_count":len(searched["selected"]),
+                "search_artifact_id":search_ref["artifact_id"],"search_artifact_sha256":search_ref["sha256"]})
             stage="FREEZING"
         if stage in {"FREEZING","VALIDATING"}:
             prepared,searched=await read(saved["prepared"]),await read(saved["search"])

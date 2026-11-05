@@ -1,12 +1,12 @@
 # F1 挖掘合同与模板求值 v1
 
-本批交付合同预览、注册表和有限模板搜索组件。完整持久化搜索、独立评价和发布尚在实施，`formal_mining_enabled=false`；环境 READY 只说明组件可调用。
+已接通合同、注册表、持久化任务、独立计算进程、评价、因子登记、指定修订发布与公式重算。策略/回测复用及工作台仍在实施，`formal_mining_enabled=false`；环境 READY 只说明组件可调用。
 
 ## 请求与身份
 
 `factor-mining.v1` 仅接受 `TIMESERIES_SINGLE` 和 `template_search_v1`。输入为一个固定 snapshot ID，或一个待准备的来源请求，两者不能同时使用。请求显式包含研究系列 ID、种子、模板、预热和标签分段、独立评价门槛、资源预算以及费用和市场参数。未知版本、F2、未知引擎或字段拒绝，不静默采用默认兼容模式。
 
-默认配置包含 18 次模板组合，最大尝试 64、公式节点 32、时间 30 秒、内存 512 MiB、并发 1。重复和失败同样占用尝试数；取消与预算耗尽分开。worker 的资源、租约和恢复尚需后续集成验收，纯搜索组件通过显式回调报告进度、取消和资源限制。
+默认配置包含 18 次模板组合，最大尝试 64、公式节点 32、时间 30 秒、内存 512 MiB、并发 1。重复和失败同样占用尝试数；取消与预算耗尽分开。worker 已通过真实资源故障、四阶段中断恢复及登记事务验收，完整交付仍需工作台、策略及回测联合验收。
 
 默认正式研究分段至少需要训练 120、选择验证 40、最终留出 40 个有效样本；较小固定样例使用显式 `TECHNICAL_TEST`，不能伪装正式评价。模板要求的最大回看不能超过配置预热。请求哈希绑定实际费用、滑点、分段、门槛、预算与种子，不能只使用几个引擎标签。
 
@@ -35,7 +35,20 @@
 
 新任务合同的终态为 SUCCEEDED、FAILED、CANCELLED、BUDGET_EXHAUSTED；PENDING、WAITING_FOR_DATA、RUNNING、VALIDATING 为非终态。旧 API 的 COMPLETED 对应其数据库 SUCCEEDED，只在兼容入口保留。阶段、候选评价状态和发布状态分别表达。新候选为 CANDIDATE/NOT_RUN，搜索完成不能代替独立报告。
 
-正式发布请求固定 factor ID、revision、validation report ID 与 RESEARCH 通道，不能在并发新修订到达时改为发布最新修订。指定修订发布和独立 worker 执行将在后续批次接通。
+正式发布请求固定 factor ID、revision、validation report ID 与 RESEARCH 通道，不能在并发新修订到达时改为发布最新修订。指定修订发布已接通，需 Idempotency-Key；同键异参返回 409，同键同参返回同一发布记录。研究发布不创建 Paper 绑定或订单。
+
+新接口均在 `/v1/factor-mining` 下：
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /factors?offset=0&limit=20` | F1 修订库分页，仅返回摘要；旧记录仍由既有兼容接口读取 |
+| `GET /factors/{id}/revisions/{revision}` | 指定修订、报告、不可变证明及服务端可发布检查 |
+| `POST /publications` | 接收 PublishRevision 和 Idempotency-Key，只发布指定修订/报告 |
+| `POST /factors/{id}/revisions/{revision}/evaluate` | 对指定快照及可选 as_of 重算已研究发布公式，不重训；返回原始值、有效掩码和冻结映射 |
+| `GET /runs/{id}/trials?offset=0&limit=20` | 尝试摘要分页，包含训练/选择验证摘要、重复关系、淘汰及登记结果 |
+| `GET /runs/{id}/trials/{sequence}` | 按需候选详情；显式 `include_series=true` 才返回搜索值序列 |
+
+发布检查必须通过正式独立协议、当前研究用途、原求值器与注册表、完整运行、选择冻结、报告和数值产物校验。TECHNICAL_TEST、LEGACY、失败报告、缺失/损坏证据或未知版本不能由新入口正式发布。重算匹配原标的、日频、来源 profile、复权、价格及数量单位，最多 10000 根 AVAILABLE 闭合行情；as_of 之后的行不交给求值器。原始因子值与冻结映射分别返回，不把因子值当作订单数量。
 
 ## 独立评价组件
 

@@ -2,13 +2,14 @@
 from fastapi import APIRouter,Depends,HTTPException,Header,Query
 from uuid import UUID
 import re
+from pydantic import AwareDatetime
 
 from apps.api.src.dependencies import get_factor_mining_services
 from apps.factor_mining_service.bootstrap import FactorMiningServices
 from platforms.data_hub.application.data_policy import authorize_source
 
 from platforms.data_hub.domain.data_use import DataUse, require_data_use
-from platforms.factor_hub.domain.mining_contracts import MiningRequest, PublishRevision, CONTRACT_VERSION
+from platforms.factor_hub.domain.mining_contracts import MiningRequest, PublishRevision, CONTRACT_VERSION,Contract
 from platforms.factor_hub.domain.registry import registry_manifest
 from platforms.factor_hub.domain.template_search import template_count
 
@@ -94,3 +95,63 @@ async def cancel_run(run_id:UUID,services:FactorMiningServices=Depends(get_facto
 async def events(run_id:UUID,after:int=Query(default=0,ge=0),limit:int=Query(default=100,ge=1,le=200),
                  services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
     return {"events":await queue(services).events(str(run_id),after=after,limit=limit)}
+
+
+def library(services):
+    queue(services)
+    if services.library is None:
+        raise HTTPException(status_code=503,detail="factor library is unavailable")
+    return services.library
+
+
+@router.get("/factors")
+async def list_factors(offset:int=Query(default=0,ge=0,le=100000),limit:int=Query(default=20,ge=1,le=100),
+                       services:FactorMiningServices=Depends(get_factor_mining_services)):
+    return await library(services).list(offset=offset,limit=limit)
+
+
+@router.get("/factors/{factor_id}/revisions/{revision}")
+async def get_revision(factor_id:UUID,revision:int,services:FactorMiningServices=Depends(get_factor_mining_services)):
+    if revision<1:
+        raise HTTPException(status_code=422,detail="revision must be positive")
+    value=await library(services).inspect(str(factor_id),revision)
+    if not services.enabled:
+        value.update(can_publish=False,publication_reasons=[*value["publication_reasons"],"FACTOR_MINING_DISABLED"])
+    return {"factor":value}
+
+
+@router.post("/publications")
+async def publish_revision(request:PublishRevision,key:str=Header(alias="Idempotency-Key",min_length=8,max_length=160),
+                           services:FactorMiningServices=Depends(get_factor_mining_services)):
+    if not services.enabled:
+        raise HTTPException(status_code=409,detail="new factor publications are disabled")
+    return {"publication":await library(services).publish(request,key)}
+
+
+class EvaluateFactor(Contract):
+    snapshot_id:UUID
+    as_of:AwareDatetime | None=None
+
+
+@router.get("/runs/{run_id}/trials")
+async def trials(run_id:UUID,offset:int=Query(default=0,ge=0,le=100000),limit:int=Query(default=20,ge=1,le=100),
+                  services:FactorMiningServices=Depends(get_factor_mining_services)):
+    return await queue(services).trials(str(run_id),offset=offset,limit=limit)
+
+
+@router.get("/runs/{run_id}/trials/{sequence}")
+async def trial_detail(run_id:UUID,sequence:int,include_series:bool=False,services:FactorMiningServices=Depends(get_factor_mining_services)):
+    return {"trial":await library(services).trial_detail(str(run_id),sequence,include_series=include_series)}
+
+
+@router.post("/factors/{factor_id}/revisions/{revision}/evaluate")
+async def evaluate_factor(factor_id:UUID,revision:int,request:EvaluateFactor,
+                          services:FactorMiningServices=Depends(get_factor_mining_services)):
+    if not services.enabled:
+        raise HTTPException(status_code=409,detail="new factor evaluations are disabled")
+    if revision<1:
+        raise HTTPException(status_code=422,detail="revision must be positive")
+    try:
+        return {"evaluation":await library(services).evaluate(str(factor_id),revision,snapshot_id=str(request.snapshot_id),as_of=request.as_of)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc

@@ -388,6 +388,16 @@ class PostgresMiningRepository:
             if changed:
                 await self.event(connection,run_id,row["attempt_count"],"HOLDOUT_READ",{"access_id":access_id})
 
+    async def trials(self,run_id,*,offset=0,limit=20):
+        pool=await self.pool()
+        rows=await pool.fetch("""select t.sequence,t.attempt,t.formula_hash,t.status,t.summary_json,t.factor_id,t.factor_revision,
+            t.validation_id from factor.mining_trials t join factor.mining_runs r using(run_id)
+            where t.run_id=$1::uuid and r.tenant_id=$2::uuid order by t.sequence offset $3 limit $4""",run_id,LOCAL_TENANT_ID,offset,limit)
+        total=await pool.fetchval("""select count(*) from factor.mining_trials t join factor.mining_runs r using(run_id)
+            where t.run_id=$1::uuid and r.tenant_id=$2::uuid""",run_id,LOCAL_TENANT_ID)
+        return {"items":[{key:decoded(value) if key=="summary_json" else str(value) if key in {"factor_id","validation_id"} and value else value
+                          for key,value in dict(row).items()} for row in rows],"total":total,"offset":offset,"limit":limit}
+
     @staticmethod
     async def event(connection,run_id,attempt,event_type,payload):
         await connection.execute("insert into factor.mining_run_events (run_id,attempt,event_type,payload) values ($1::uuid,$2,$3,$4::jsonb)",run_id,attempt,event_type,json.dumps(payload))

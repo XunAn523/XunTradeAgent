@@ -70,7 +70,17 @@ def search_phase(payload,*,progress=None):
         else:
             item["status"]=item["state"]
         if progress:
-            progress({"type":"DONE","trial":{key:value for key,value in item.items() if key not in {"values","valid_mask","selection","duplicate_comparisons"}}})
+            summary={key:value for key,value in item.items() if key not in {"values","valid_mask","selection","duplicate_comparisons"}}
+            if "selection" in item:
+                selection=item["selection"]
+                summary["selection_summary"]={key:selection[key] for key in ("passed_selection","reasons","mapping","protocol_hash")}
+                summary["selection_summary"].update({key:{name:value for name,value in selection[key].items() if name!="indices"}
+                    for key in ("train","validation")})
+                cost=selection.get("validation_cost")
+                summary["selection_summary"]["validation_cost"]=cost.get("metrics",cost) if cost else None
+                summary["duplicate_summary"]=[{key:value for key,value in comparison.items() if key!="indices"}
+                    for comparison in item["duplicate_comparisons"] if comparison["duplicate"]]
+            progress({"type":"DONE","trial":summary})
     result=search_templates(config,bars,previous_attempts=payload["previous_attempts"],progress=completed,
         started=(lambda item:progress({"type":"START","trial":item})) if progress else None)
     return {**result,"selected":selected,"selection_hash":canonical_hash(selected),

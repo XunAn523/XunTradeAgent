@@ -3,7 +3,10 @@ from dataclasses import dataclass
 import os
 
 from apps.mvp_service.config import MvpResearchSettings
+from apps.mvp_service.bootstrap import build_artifact_store
+from platforms.factor_hub.adapters.mining_artifacts import MiningArtifacts
 from platforms.factor_hub.adapters.postgres_mining_repository import PostgresMiningRepository
+from platforms.factor_hub.application.factor_library import FactorLibrary
 
 
 @dataclass
@@ -12,10 +15,13 @@ class FactorMiningServices:
     snapshots: object
     database_url: str
     enabled: bool
+    library: FactorLibrary | None = None
 
     async def close(self):
         if self.repository is not None:
             await self.repository.close()
+        if self.library is not None:
+            await self.library.artifacts.close()
 
 
 def build_factor_mining_services(snapshots) -> FactorMiningServices:
@@ -24,4 +30,5 @@ def build_factor_mining_services(snapshots) -> FactorMiningServices:
     if switch not in {"0","1","true","false"}:
         raise ValueError("FACTOR_MINING_ENABLED must be 0 or 1")
     repository=PostgresMiningRepository(settings.database_url) if settings.backend=="postgres" else None
-    return FactorMiningServices(repository,snapshots,settings.database_url,switch in {"1","true"})
+    library=FactorLibrary(repository,MiningArtifacts(settings.database_url,build_artifact_store(settings)),snapshots) if repository else None
+    return FactorMiningServices(repository,snapshots,settings.database_url,switch in {"1","true"},library)
