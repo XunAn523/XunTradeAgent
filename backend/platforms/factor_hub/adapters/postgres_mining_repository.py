@@ -90,8 +90,13 @@ class PostgresMiningRepository:
 
     async def get(self, run_id: str) -> dict | None:
         pool = await self.pool()
-        row = await pool.fetchrow("select * from factor.mining_runs where run_id=$1::uuid and tenant_id=$2::uuid",run_id,LOCAL_TENANT_ID)
-        return self.public(row) if row else None
+        row = await pool.fetchrow("""select r.*,usage.maximum_rss_bytes,usage.elapsed_ms from factor.mining_runs r
+            left join lateral (select coalesce(max(maximum_rss_bytes),0)::bigint maximum_rss_bytes,
+                coalesce(sum(elapsed_ms),0)::bigint elapsed_ms from factor.mining_run_attempts where run_id=r.run_id) usage on true
+            where r.run_id=$1::uuid and r.tenant_id=$2::uuid""",run_id,LOCAL_TENANT_ID)
+        if row is None:
+            return None
+        return {**self.public(row),'resources':{key:row[key] for key in ('maximum_rss_bytes','elapsed_ms')}}
 
     async def existing(self,key: str,request_hash: str) -> dict | None:
         pool=await self.pool()

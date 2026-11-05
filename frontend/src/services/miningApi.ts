@@ -4,7 +4,8 @@ export type MiningRequest = Record<string, unknown> & { research_series_id: stri
 export type MiningRun = {
   run_id: string; request_hash: string; request: MiningRequest; state: string; stage: string;
   snapshot_id: string | null; trial_count: number; attempt_count: number; cancel_requested: boolean;
-  summary: { validated_count?: number; registered?: Array<{ factor_id: string; revision: number; validation_report_id: string; passed: boolean }>; [key: string]: unknown };
+  resources?: { maximum_rss_bytes: number; elapsed_ms: number };
+  summary: { prepared_samples?: { bars: number; train: number; validation: number; holdout: number }; validated_count?: number; registered?: Array<{ factor_id: string; revision: number; validation_report_id: string; passed: boolean }>; [key: string]: unknown };
   error: { reason?: string } | null;
 };
 export type MiningSummary = Omit<MiningRun, 'request'> & { research_series_id: string };

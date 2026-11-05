@@ -32,6 +32,25 @@ def logs(path):
 
 
 @pytest.mark.integration
+async def test_default_five_templates_complete_all_eighteen_attempts(fresh_database_url,f1_fixture,tmp_path):
+    instance,repository,artifacts=worker(fresh_database_url,f1_fixture,tmp_path)
+    try:
+        request=MiningRequest(snapshot_id=f1_fixture.snapshot['snapshot_id'],research_series_id='default-template-acceptance')
+        run=await repository.create(request,'default-template-acceptance')
+        assert await instance.run_once()
+        completed=await repository.get(run['run_id'])
+        assert completed['state']=='SUCCEEDED',(completed,logs(tmp_path))
+        trials=await repository.trials(run['run_id'],limit=100)
+        assert completed['trial_count']==trials['total']==18
+        assert {item['summary_json']['kind'] for item in trials['items']}=={'MOMENTUM','EMA_SPREAD','MEAN_REVERSION','VOLATILITY','PRICE_VOLUME'}
+        assert all(item['status'] not in {'STARTED','INTERRUPTED'} for item in trials['items'])
+        assert completed['summary']['runtime_policy']=='owned-process-durable-admission-v2'
+    finally:
+        await repository.close()
+        await artifacts.close()
+
+
+@pytest.mark.integration
 async def test_real_worker_pipeline_registers_consistent_factors_and_rejects_seen_holdout(fresh_database_url,f1_fixture,tmp_path):
     import asyncpg
     instance,repository,artifacts=worker(fresh_database_url,f1_fixture,tmp_path)
@@ -42,6 +61,9 @@ async def test_real_worker_pipeline_registers_consistent_factors_and_rejects_see
         completed=await repository.get(run["run_id"])
         assert completed["state"]=="SUCCEEDED",(completed["error"],logs(tmp_path))
         assert completed["trial_count"]==2 and completed["summary"]["registered"]
+        assert completed['resources']['maximum_rss_bytes']>0 and completed['resources']['elapsed_ms']>0
+        assert completed['summary']['prepared_samples']['bars']==300
+        assert completed['summary']['prepared_samples']['train']>=120
         assert completed["summary"]["validated_count"]>=1
         rows=await connection.fetch("""select fd.engine_id,fr.validation_origin,fr.validation_state,report.passed,
             report.report_scope,report.trial_count,t.factor_revision,fr.revision from factor.mining_trials t

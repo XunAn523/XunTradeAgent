@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import os
+import multiprocessing
 from pathlib import Path
 import shutil
 import socket
@@ -46,23 +47,56 @@ def stop(process):
         raise AssertionError("acceptance service process tree did not exit")
 
 
+def serve_api(listener,environment,log_path):
+    """Spawn-safe target; retain the same owned listener across API restarts."""
+    os.environ.clear()
+    os.environ.update(environment)
+    import uvicorn
+    with Path(log_path).open('a',encoding='utf-8') as log:
+        sys.stdout=sys.stderr=log
+        # The retained Windows socket cannot be rebound to a replacement IOCP.
+        # Use Uvicorn's supported custom selector loop for this test supervisor.
+        loop='asyncio:SelectorEventLoop' if os.name=='nt' else 'auto'
+        uvicorn.Server(uvicorn.Config('apps.api.src.main:app',loop=loop)).run(sockets=[listener])
+
+
+class ApiProcess:
+    def __init__(self,listener,environment,log_path):
+        self.process=multiprocessing.get_context('spawn').Process(target=serve_api,args=(listener,environment,str(log_path)))
+        self.process.start()
+        self.pid=self.process.pid
+
+    def poll(self):
+        return self.process.exitcode
+
+    def wait(self,timeout):
+        self.process.join(timeout)
+        if self.process.exitcode is None:
+            raise TimeoutError('acceptance API did not exit')
+        return self.process.exitcode
+
+
 @asynccontextmanager
 async def browser_app(database_url,artifact_dir,directory):
     backend=Path(__file__).resolve().parents[1]
     frontend=backend.parent/"frontend"
     directory.mkdir(parents=True,exist_ok=True)
-    api_url,web_url="http://127.0.0.1:"+str(free_port()),"http://127.0.0.1:"+str(free_port())
+    listener=socket.socket()
+    listener.bind(('127.0.0.1',0))
+    listener.listen(128)
+    api_url,web_url="http://127.0.0.1:"+str(listener.getsockname()[1]),"http://127.0.0.1:"+str(free_port())
     environment={**os.environ,"XUNTRADE_LOAD_LOCAL_CONFIG":"0","DATABASE_URL":database_url,
         "MVP_RESEARCH_BACKEND":"postgres","STRATEGY_STATE_BACKEND":"postgres","FACTOR_MINING_ENABLED":"1",
         "ARTIFACT_STORE":"filesystem","ARTIFACT_LOCAL_DIR":str(artifact_dir),"CORS_ALLOWED_ORIGINS":web_url,"VITE_API_BASE_URL":api_url}
     flags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0
     api=web=None
-    with (directory/"api.log").open("wb") as api_log,(directory/"web.log").open("wb") as web_log:
+    api_log=directory/'api.log'
+    api_log.write_bytes(b'')
+    with (directory/"web.log").open("wb") as web_log:
         async def restart_api():
             nonlocal api
             await asyncio.to_thread(stop,api)
-            api=subprocess.Popen([sys.executable,"-m","uvicorn","apps.api.src.main:app","--host","127.0.0.1","--port",api_url.rsplit(":",1)[1]],
-                cwd=backend,env=environment,stdin=subprocess.DEVNULL,stdout=api_log,stderr=subprocess.STDOUT,creationflags=flags)
+            api=ApiProcess(listener,environment,api_log)
             await asyncio.to_thread(ready,api_url+"/healthz",api)
         try:
             await restart_api()
@@ -74,3 +108,4 @@ async def browser_app(database_url,artifact_dir,directory):
         finally:
             await asyncio.to_thread(stop,web)
             await asyncio.to_thread(stop,api)
+            listener.close()

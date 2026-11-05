@@ -148,7 +148,9 @@ class MiningWorker:
                 raise PhaseStopped("FAILED","INPUT_PREFLIGHT_FAILED")
             artifact=await self.artifacts._catalog.find(prepared_ref["artifact_id"])
             await checkpoint("SEARCHING",artifact,snapshot_id=prepared["snapshot"]["snapshot_id"],
-                summary={"preflight_ready":True,"prepared_artifact_id":artifact.artifact_id,'runtime_policy':RUNTIME_POLICY})
+                summary={"preflight_ready":True,"prepared_artifact_id":artifact.artifact_id,'runtime_policy':RUNTIME_POLICY,
+                    'prepared_samples':{'bars':prepared['preflight']['bar_count'],**{name:segment['effective_samples']
+                        for name,segment in prepared['preflight']['segments'].items()}}})
             end=datetime.fromisoformat(prepared["preflight"]["segments"]["validation"]["end_exclusive"])
             search_bars=[bar for bar in prepared["bars"] if datetime.fromisoformat(bar["open_time"])<end]
             searched=await execute("search",{"configuration":request.search_configuration().canonical(),"bars":search_bars,

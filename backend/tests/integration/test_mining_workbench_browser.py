@@ -47,6 +47,10 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     assert run['state']=='SUCCEEDED' and run['trial_count']==3 and run['summary']['validated_count']>=1,run
                     await expect(page.get_by_test_id('mining-status')).to_contain_text('SUCCEEDED',timeout=30000)
                     task=page.get_by_label('挖掘任务详情',exact=True)
+                    await expect(task.get_by_test_id('mining-samples')).to_contain_text('已冻结 300 根')
+                    resource_text=await task.get_by_test_id('mining-resources').inner_text()
+                    displayed_mib=float(resource_text.split('峰值 ')[1].split(' MiB')[0])
+                    assert displayed_mib==pytest.approx(run['resources']['maximum_rss_bytes']/1048576,abs=.0051)
                     await expect(task.get_by_role('cell').filter(has_text='INVALID_FORMULA')).to_be_visible()
                     await task.get_by_label('比较候选 1',exact=True).check()
                     await task.get_by_label('比较候选 2',exact=True).check()
