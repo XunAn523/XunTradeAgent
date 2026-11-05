@@ -137,6 +137,11 @@ class PostgresMiningRepository:
                 await connection.execute("""update factor.mining_run_attempts a set state='LOST',completed_at=now()
                     from factor.mining_runs r where r.run_id=a.run_id and r.tenant_id=$1::uuid
                     and a.state='RUNNING' and r.lease_until<now()""",LOCAL_TENANT_ID)
+                await connection.execute("""update factor.mining_trials t set status='INTERRUPTED',
+                    summary_json=t.summary_json||'{"reason":"WORKER_LOST"}'::jsonb
+                    from factor.mining_run_attempts a join factor.mining_runs r using(run_id)
+                    where t.run_id=a.run_id and t.attempt=a.attempt and a.state='LOST'
+                      and t.status='STARTED' and r.tenant_id=$1::uuid""",LOCAL_TENANT_ID)
                 cancelled=await connection.fetch("""update factor.mining_runs set state='CANCELLED',stage='COMPLETE',
                     completed_at=now(),updated_at=now(),lease_token=null,lease_owner=null,lease_until=null
                     where tenant_id=$1::uuid and cancel_requested and state in ('RUNNING','VALIDATING')
@@ -240,6 +245,54 @@ class PostgresMiningRepository:
             await connection.execute("update factor.mining_run_attempts set state='WAITING_FOR_DATA',completed_at=now() where run_id=$1::uuid and attempt=$2",run_id,row["attempt_count"])
             await self.event(connection,run_id,row["attempt_count"],"WAITING_FOR_DATA",{"reason":reason})
 
+    async def trial_progress(self,run_id: str,token: str,progress: dict):
+        """A flushed START occupies budget even if evaluation never returns."""
+        if set(progress)!={"type","trial"} or progress["type"] not in {"START","DONE"}:
+            raise ValueError("invalid mining trial progress record")
+        trial=progress["trial"]
+        sequence=trial.get("sequence")
+        if type(sequence) is not int or sequence<1 or len(json.dumps(trial))>65536:
+            raise ValueError("invalid mining trial sequence or summary size")
+        async with self.owned(run_id,token) as (connection,row):
+            if row["stage"]!="SEARCHING":
+                raise MiningConflict("trial progress requires the owned searching stage")
+            existing=await connection.fetchrow("select * from factor.mining_trials where run_id=$1::uuid and sequence=$2",run_id,sequence)
+            if progress["type"]=="START":
+                if existing:
+                    if existing["attempt"]!=row["attempt_count"] or any(decoded(existing["summary_json"]).get(key)!=trial.get(key) for key in ("kind","parameters")):
+                        raise MiningConflict("trial sequence is already bound to another attempt or formula")
+                    return
+                request=MiningRequest.model_validate(decoded(row["request_json"]))
+                if sequence!=row["trial_count"]+1 or sequence>request.budget.max_attempts:
+                    raise MiningConflict("trial sequence must consume the next remaining budget slot")
+                await connection.execute("""insert into factor.mining_trials(run_id,sequence,attempt,status,summary_json)
+                    values ($1::uuid,$2,$3,'STARTED',$4::jsonb)""",run_id,sequence,row["attempt_count"],json.dumps(trial))
+                await connection.execute("update factor.mining_runs set trial_count=$2,updated_at=now() where run_id=$1::uuid",run_id,sequence)
+            else:
+                if existing is None or existing["attempt"]!=row["attempt_count"]:
+                    raise MiningConflict("completed trial must belong to a durably started current attempt")
+                if existing["status"]!="STARTED":
+                    if decoded(existing["summary_json"])!=trial:
+                        raise MiningConflict("completed trial progress cannot change its saved result")
+                    return
+                for key in ("kind","parameters"):
+                    if decoded(existing["summary_json"]).get(key)!=trial.get(key):
+                        raise MiningConflict("completed trial formula changed after it started")
+                if trial.get("status") not in {"SELECTED","REJECTED_SELECTION","NUMERIC_DUPLICATE","INVALID","STRUCTURAL_DUPLICATE"}:
+                    raise ValueError("invalid completed trial status")
+                await connection.execute("""update factor.mining_trials set status=$3,formula_hash=$4,
+                    execution_definition=$5::jsonb,summary_json=$6::jsonb where run_id=$1::uuid and sequence=$2""",
+                    run_id,sequence,trial["status"],trial.get("formula_hash"),json.dumps(trial.get("definition")),json.dumps(trial))
+            await self.event(connection,run_id,row["attempt_count"],"TRIAL_"+progress["type"],{"sequence":sequence})
+
+    async def usage(self,run_id: str,token: str,*,maximum_rss_bytes: int,elapsed_ms: int):
+        if (type(maximum_rss_bytes) is not int or type(elapsed_ms) is not int
+                or not 0<=maximum_rss_bytes<2**63 or not 0<=elapsed_ms<2**63):
+            raise ValueError("invalid compute resource measurements")
+        async with self.owned(run_id,token,allow_cancel=True) as (connection,row):
+            await connection.execute("""update factor.mining_run_attempts set maximum_rss_bytes=greatest(maximum_rss_bytes,$3),
+                elapsed_ms=elapsed_ms+$4 where run_id=$1::uuid and attempt=$2""",run_id,row["attempt_count"],maximum_rss_bytes,elapsed_ms)
+
     async def restart(self,run_id: str,token: str,*,reason: str):
         async with self.owned(run_id,token) as (connection,row):
             accessed=await connection.fetchval("select exists(select 1 from factor.holdout_accesses where run_id=$1::uuid and state in ('GRANTED','READ'))",run_id)
@@ -270,6 +323,9 @@ class PostgresMiningRepository:
             completed_at=now(),updated_at=now(),lease_token=null,lease_owner=null,lease_until=null
             where run_id=$1::uuid""",row["run_id"],state,json.dumps(error) if error else None,json.dumps(summary or {}),result_artifact_id)
         await connection.execute("update factor.mining_run_attempts set state=$3,completed_at=now(),error_json=$4::jsonb where run_id=$1::uuid and attempt=$2",row["run_id"],row["attempt_count"],state,json.dumps(error) if error else None)
+        await connection.execute("""update factor.mining_trials set status='INTERRUPTED',
+            summary_json=summary_json||$3::jsonb where run_id=$1::uuid and attempt=$2 and status='STARTED'""",
+            row["run_id"],row["attempt_count"],json.dumps({"reason":(error or {}).get("reason",state)}))
         await self.event(connection,str(row["run_id"]),row["attempt_count"],state,summary or error or {})
 
     async def holdout_access(self, run_id: str, token: str, *, selection_hash: str, instrument_id: str,

@@ -3,11 +3,11 @@ from itertools import product
 import time
 
 from platforms.factor_hub.domain.formula_evaluator import evaluate_formula, formula_node_count
-from platforms.factor_hub.domain.mining_contracts import MiningRequest
+from platforms.factor_hub.domain.mining_contracts import SearchConfiguration
 from platforms.factor_hub.domain.registry import make_formula, formula_identity, formula_text
 
 
-def template_count(request: MiningRequest) -> int:
+def template_count(request: SearchConfiguration) -> int:
     total = 0
     for template in request.templates:
         count = 1
@@ -17,9 +17,11 @@ def template_count(request: MiningRequest) -> int:
     return total
 
 
-def search_templates(request: MiningRequest, search_bars: tuple[dict, ...], *, progress=None, cancelled=None,
-                     memory_check=None, clock=time.monotonic) -> dict:
+def search_templates(request: SearchConfiguration, search_bars: tuple[dict, ...], *, progress=None, started=None,
+                     cancelled=None, memory_check=None, clock=time.monotonic, previous_attempts=0) -> dict:
     """Return raw unvalidated attempts, counting failed and duplicate formulas."""
+    if type(previous_attempts) is not int or previous_attempts < 0:
+        raise ValueError("previous attempt count must be a nonnegative integer")
     start = clock()
     attempts, identities = [], {}
     state, reason = "SUCCEEDED", None
@@ -29,12 +31,14 @@ def search_templates(request: MiningRequest, search_bars: tuple[dict, ...], *, p
             if cancelled and cancelled():
                 state, reason = "CANCELLED", "CANCEL_REQUESTED"
                 break
-            if (len(attempts) >= request.budget.max_attempts or clock() - start >= request.budget.max_seconds
+            if (previous_attempts + len(attempts) >= request.budget.max_attempts or clock() - start >= request.budget.max_seconds
                     or (memory_check and not memory_check(request.budget.max_memory_mb))):
                 state, reason = "BUDGET_EXHAUSTED", "RESOURCE_BUDGET_EXHAUSTED"
                 break
-            item = {"sequence": len(attempts) + 1, "kind": template.kind,
+            item = {"sequence": previous_attempts + len(attempts) + 1, "kind": template.kind,
                     "parameters": dict(zip(names, values)), "validation_state": "NOT_RUN"}
+            if started:
+                started(dict(item))
             try:
                 definition = make_formula(template.kind, item["parameters"])
                 item.update(definition=definition, formula_hash=formula_identity(definition), formula=formula_text(definition))

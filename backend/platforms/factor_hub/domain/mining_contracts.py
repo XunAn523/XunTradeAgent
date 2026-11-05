@@ -107,13 +107,10 @@ class MiningSource(Contract):
     max_bars: int = Field(default=500, ge=40, le=10000, strict=True)
 
 
-class MiningRequest(Contract):
+class SearchConfiguration(Contract):
     contract_version: Literal["factor-mining.v1"] = CONTRACT_VERSION
     mode: Literal["TIMESERIES_SINGLE"] = "TIMESERIES_SINGLE"
     engine_id: Literal["template_search_v1"] = ENGINE_ID
-    snapshot_id: UUID | None = None
-    source: MiningSource | None = None
-    research_series_id: str = Field(min_length=1, max_length=120)
     seed: int = Field(default=0, ge=0, le=2**32-1, strict=True)
     templates: tuple[TemplateSpec, ...] = Field(default_factory=default_templates, min_length=1, max_length=16)
     split: SplitProtocol = Field(default_factory=SplitProtocol)
@@ -122,9 +119,7 @@ class MiningRequest(Contract):
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
 
     @model_validator(mode="after")
-    def one_input(self):
-        if (self.snapshot_id is None) == (self.source is None):
-            raise ValueError("specify exactly one snapshot_id or source")
+    def valid_configuration(self):
         required = max(max(values) + (1 if template.kind in {"MOMENTUM", "VOLATILITY", "PRICE_VOLUME"} else 0)
                        for template in self.templates for values in template.parameters.values())
         if self.split.warmup < required:
@@ -141,6 +136,22 @@ class MiningRequest(Contract):
 
     def request_hash(self) -> str:
         return canonical_hash(self.canonical())
+
+
+class MiningRequest(SearchConfiguration):
+    snapshot_id: UUID | None = None
+    source: MiningSource | None = None
+    research_series_id: str = Field(min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def one_input(self):
+        if (self.snapshot_id is None) == (self.source is None):
+            raise ValueError("specify exactly one snapshot_id or source")
+        return self
+
+    def search_configuration(self) -> SearchConfiguration:
+        payload=self.canonical()
+        return SearchConfiguration.model_validate({key:payload[key] for key in SearchConfiguration.model_fields})
 
 
 class PublishRevision(Contract):
