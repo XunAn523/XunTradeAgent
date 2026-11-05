@@ -36,6 +36,7 @@ def _kill_owned(process: psutil.Process):
         process.kill()
     except psutil.NoSuchProcess:
         pass
+    return [*children,process]
 
 
 async def run_process(command: list[str], *, cwd: Path, environment: dict, directory: Path,
@@ -84,6 +85,7 @@ async def run_process(command: list[str], *, cwd: Path, environment: dict, direc
             stdout=logs,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
         owned=psutil.Process(child.pid)
         servicing=None
+        terminated=[]
         try:
             while True:
                 try:
@@ -118,7 +120,7 @@ async def run_process(command: list[str], *, cwd: Path, environment: dict, direc
                     elif log.stat().st_size>1024**2 or (result.exists() and result.stat().st_size>output_limit):
                         state,reason="BUDGET_EXHAUSTED","OUTPUT_LIMIT"
                 if state!="SUCCEEDED":
-                    _kill_owned(owned)
+                    terminated.extend(_kill_owned(owned))
                     break
                 if child.poll() is not None:
                     if child.returncode:
@@ -127,12 +129,16 @@ async def run_process(command: list[str], *, cwd: Path, environment: dict, direc
                 await asyncio.sleep(min(grace_seconds,0.05))
         finally:
             if child.poll() is None:
-                _kill_owned(owned)
+                terminated.extend(_kill_owned(owned))
             if servicing is not None:
                 servicing.cancel()
                 with suppress(asyncio.CancelledError):
                     await servicing
             # Reap without blocking the API/event loop on an unbounded wait.
             await asyncio.to_thread(child.wait,timeout=5)
+            if terminated:
+                _,alive=await asyncio.to_thread(psutil.wait_procs,terminated,timeout=5)
+                if alive:
+                    raise RuntimeError("owned compute process tree did not exit after termination")
             await drain()
     return ProcessOutcome(state,reason,child.returncode,peak,int((time.monotonic()-start)*1000))

@@ -12,6 +12,17 @@ from platforms.factor_hub.application.mining_phases import search_phase,validati
 from platforms.factor_hub.adapters.phase_capabilities import compute_capabilities,read_packet,write_packet
 
 
+def measured_usage():
+    import psutil
+    memory=psutil.Process().memory_info()
+    if sys.platform=="win32":
+        peak=memory.peak_wset
+    else:
+        import resource
+        peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024)
+    return {"maximum_rss_bytes":peak,"elapsed_ms":0}
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--role",choices=("search","validate"),required=True)
@@ -34,15 +45,10 @@ def main():
         packet=read_packet(arguments.input,role=arguments.role,expected_hash=arguments.input_sha256)
         result=search_phase(packet["payload"],progress=progress) if arguments.role=="search" else validation_phase(packet["payload"])
     # Collect OS high-water usage after restoring ordinary IO, including brief peaks.
-    import psutil
-    memory=psutil.Process().memory_info()
-    if sys.platform=="win32":
-        peak=memory.peak_wset
-    else:
-        import resource
-        peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024)
+    usage=measured_usage()
+    usage["elapsed_ms"]=int((time.monotonic()-start)*1000)
     write_packet(output,role=arguments.role,run_id=packet["run_id"],request_hash=packet["request_hash"],
-        payload={"result":result,"usage":{"maximum_rss_bytes":peak,"elapsed_ms":int((time.monotonic()-start)*1000)}})
+        payload={"result":result,"usage":usage})
 
 
 if __name__=="__main__":

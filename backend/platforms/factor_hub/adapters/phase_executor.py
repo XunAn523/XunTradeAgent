@@ -9,17 +9,20 @@ from platforms.factor_hub.adapters.phase_capabilities import compute_environment
 
 
 async def execute_phase(*,role,run_id,request_hash,payload,directory:Path,seconds,memory_mb,
-                        grace_seconds=0.25,heartbeat=None,progress=None):
-    if role not in {"search","validate"}:
+                        grace_seconds=0.25,heartbeat=None,progress=None,preparation_environment=None):
+    if role not in {"prepare","search","validate"}:
         raise ValueError("unknown registered compute phase")
+    if preparation_environment is not None and role!="prepare":
+        raise PermissionError("service credentials cannot be passed to compute phases")
     directory.mkdir(parents=True,exist_ok=True)
     input_file=directory/"input.json"
     if input_file.exists():
         raise ValueError("phase executor requires a new attempt directory")
     digest=write_packet(input_file,role=role,run_id=run_id,request_hash=request_hash,payload=payload)
-    outcome=await run_process([sys.executable,"-m","apps.factor_mining_service.compute","--role",role,
+    entry=["apps.factor_mining_service.prepare"] if role=="prepare" else ["apps.factor_mining_service.compute","--role",role]
+    outcome=await run_process([sys.executable,"-m",*entry,
         "--input",str(input_file.resolve()),"--input-sha256",digest,"--directory",str(directory.resolve())],
-        cwd=Path(__file__).resolve().parents[3],environment=compute_environment(),directory=directory,
+        cwd=Path(__file__).resolve().parents[3],environment=preparation_environment or compute_environment(),directory=directory,
         seconds=seconds,memory_mb=memory_mb,grace_seconds=grace_seconds,heartbeat=heartbeat,progress=progress)
     if outcome.state!="SUCCEEDED":
         return outcome,None

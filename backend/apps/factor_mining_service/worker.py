@@ -1,0 +1,60 @@
+"""Run with: python -m apps.factor_mining_service.worker [--once]."""
+import argparse
+import asyncio
+import os
+from pathlib import Path
+
+from apps.market_gateway.config import MarketGatewaySettings
+from apps.mvp_service.bootstrap import build_artifact_store
+from apps.mvp_service.config import MvpResearchSettings
+from platforms.data_hub.application.snapshot_service import DatasetSnapshotService
+from platforms.factor_hub.adapters.mining_artifacts import MiningArtifacts
+from platforms.factor_hub.adapters.phase_capabilities import compute_environment
+from platforms.factor_hub.adapters.postgres_mining_repository import PostgresMiningRepository
+from platforms.factor_hub.application.mining_worker import MiningWorker
+
+
+def preparation_environment(settings):
+    allowed={"CATALOG_BACKEND","WATCHLIST_BACKEND","MARKET_CACHE_BACKEND","REDIS_URL","MARKET_FACT_STORE",
+        "CLICKHOUSE_URL","CLICKHOUSE_USER","CLICKHOUSE_PASSWORD","MARKET_INGESTION_BACKEND",
+        "PROVIDER_RATE_PER_SECOND","PROVIDER_BURST","PROVIDER_MAX_INFLIGHT","PROVIDER_FAILURE_THRESHOLD","PROVIDER_CIRCUIT_BREAK_SECONDS"}
+    environment=compute_environment()
+    environment.update({key:value for key,value in os.environ.items() if key in allowed})
+    environment.update(DATABASE_URL=settings.database_url,MVP_RESEARCH_BACKEND="postgres",ARTIFACT_STORE=settings.artifact_store,
+        ARTIFACT_LOCAL_DIR=str(settings.artifact_local_dir.resolve()),S3_ENDPOINT_URL=settings.s3_endpoint_url or "",
+        S3_BUCKET=settings.s3_bucket,S3_ACCESS_KEY=settings.s3_access_key,S3_SECRET_KEY=settings.s3_secret_key)
+    return environment
+
+
+async def run(once=False):
+    # Resolve explicit local runtime configuration once in the orchestration process.
+    MarketGatewaySettings.from_environment()
+    settings=MvpResearchSettings.from_environment()
+    switch=os.getenv("FACTOR_MINING_ENABLED","0").casefold()
+    if switch not in {"0","1","true","false"}:
+        raise ValueError("FACTOR_MINING_ENABLED must be 0 or 1")
+    if switch in {"0","false"} or settings.backend!="postgres":
+        raise ValueError("factor mining worker requires FACTOR_MINING_ENABLED=1 and PostgreSQL")
+    store=build_artifact_store(settings)
+    repository=PostgresMiningRepository(settings.database_url)
+    artifacts=MiningArtifacts(settings.database_url,store)
+    snapshots=DatasetSnapshotService(database_url=settings.database_url,artifact_store=store,query_bars=None,history_reader=None)
+    worker=MiningWorker(repository=repository,artifacts=artifacts,snapshots=snapshots,
+        preparation_environment=preparation_environment(settings),directory=Path(__file__).resolve().parents[2]/"var/factor_mining",enabled=True)
+    try:
+        while True:
+            worked=await worker.run_once()
+            if once:
+                return
+            if not worked:
+                await asyncio.sleep(0.5)
+    finally:
+        await repository.close()
+        await artifacts.close()
+        await snapshots.close()
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--once",action="store_true")
+    asyncio.run(run(parser.parse_args().once))

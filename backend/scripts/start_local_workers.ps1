@@ -38,3 +38,6 @@ if (-not $env:CLICKHOUSE_URL) { $env:CLICKHOUSE_URL = 'http://host.docker.intern
 
 Start-XunTradeWorker -Module 'apps.outbox_publisher.main' -Name 'outbox-publisher'
 Start-XunTradeWorker -Module 'apps.trading_service.paper_matching_worker' -Name 'paper-matching-worker'
+if ($env:FACTOR_MINING_ENABLED -match '^(1|true)$') {
+    Start-XunTradeWorker -Module 'apps.factor_mining_service.worker' -Name 'factor-mining-worker'
+}

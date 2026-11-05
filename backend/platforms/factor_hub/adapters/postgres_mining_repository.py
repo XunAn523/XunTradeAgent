@@ -310,6 +310,10 @@ class PostgresMiningRepository:
             await self.finish(connection,row,state,error=error,summary=summary,result_artifact_id=result_artifact_id)
 
     async def finish(self, connection, row, state, *, error=None, summary=None,result_artifact_id=None):
+        valid=await connection.fetchval("""select lease_until>clock_timestamp() and lease_token=$2::uuid
+            from factor.mining_runs where run_id=$1::uuid""",row["run_id"],row["lease_token"])
+        if not valid:
+            raise LeaseLost("factor mining lease expired before final transaction commit")
         if state=="SUCCEEDED":
             if row["stage"]!="FINALIZING" or result_artifact_id is None:
                 raise MiningConflict("successful mining requires finalized, registered output")
@@ -374,6 +378,15 @@ class PostgresMiningRepository:
             join factor.mining_runs r using(run_id) where run_id=$1::uuid and r.tenant_id=$2::uuid
             and event_sequence>$3 order by event_sequence limit $4""",run_id,LOCAL_TENANT_ID,after,limit)
         return [{"sequence":row["event_sequence"],"type":row["event_type"],"payload":decoded(row["payload"]),"at":row["created_at"].isoformat()} for row in rows]
+
+    async def mark_holdout_read(self,run_id,token,access_id):
+        async with self.owned(run_id,token) as (connection,row):
+            if row["stage"]!="VALIDATING":
+                raise MiningConflict("holdout reads require the owned independent validation stage")
+            changed=await connection.fetchval("""update factor.holdout_accesses set state='READ' where access_id=$1::uuid
+                and run_id=$2::uuid and state='GRANTED' returning access_id""",access_id,run_id)
+            if changed:
+                await self.event(connection,run_id,row["attempt_count"],"HOLDOUT_READ",{"access_id":access_id})
 
     @staticmethod
     async def event(connection,run_id,attempt,event_type,payload):

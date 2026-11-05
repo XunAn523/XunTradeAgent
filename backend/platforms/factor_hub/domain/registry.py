@@ -28,7 +28,7 @@ def registry_manifest() -> dict:
         "parameter_policy": {"window": TypeAdapter(Window).json_schema(),
                              "ema_constraint": "fast < slow", "output_dimension": "dimensionless"},
         "numeric_policy": {"epsilon": 1e-12, "division_by_zero": "invalid-mask", "warmup": "invalid-mask",
-                           "maximum_absolute_input": 1e100,
+                           "maximum_absolute_input": "1e100",
                            "constant": "valid-value-independent-evaluation-required", "missing_ema": "invalidate-remainder"}}
     return {"feature_registry": features, "feature_hash": canonical_hash(features),
             "operator_registry": operators, "operator_hash": canonical_hash(operators)}

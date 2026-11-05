@@ -562,6 +562,12 @@ class PostgresResearchService:
 
     async def publish_factor(self, factor_id: str) -> dict[str, Any] | None:
         pool = await self._get_pool()
+        engine=await pool.fetchval("select engine_id from factor.factor_definitions where factor_id=$1::uuid and tenant_id=$2::uuid",factor_id,LOCAL_TENANT_ID)
+        if engine is None:
+            return None
+        if engine!="legacy":
+            from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
+            raise MiningConflict("F1 publication requires an explicit revision and independent validation report")
         snapshot_id = await pool.fetchval("select dataset_snapshot_id from factor.factor_revisions where factor_id=$1::uuid order by revision desc limit 1", factor_id)
         if snapshot_id is not None:
             await self._snapshots.authorize(str(snapshot_id), DataUse.FACTOR)

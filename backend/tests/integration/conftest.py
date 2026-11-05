@@ -51,3 +51,48 @@ async def market_snapshot(fresh_database_url,tmp_path):
         return await service.create(SnapshotRequest("parquet_replay",bars[0].instrument_id,CanonicalTimeframe.D1,min_bars=40,max_bars=60),idempotency_key="isolated-market-fixture")
     finally:
         await service.close()
+
+
+@pytest_asyncio.fixture
+async def f1_fixture(fresh_database_url,tmp_path):
+    """Controlled daily OHLCV with explicit fixture sessions, never market history."""
+    pytest.importorskip("pyarrow")
+    import asyncpg
+    from datetime import datetime,timedelta,timezone
+    from decimal import Decimal
+    import math
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from platforms.data_hub.domain.canonical_market_bar import CanonicalMarketBar,BarSource
+    from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+    from platforms.data_hub.application.snapshot_service import DatasetSnapshotService,SnapshotRequest
+    from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
+    instrument="EQUITY:CN.SSE:600519"
+    source=BarSource("parquet_replay","CONTROLLED_F1_FIXTURE","fixture-mapping-v1","fixture-canonical-v1")
+    day=datetime(2025,1,2,1,30,tzinfo=timezone.utc)
+    bars=[]
+    while len(bars)<300:
+        if day.weekday()<5:
+            index=len(bars)
+            price=Decimal(str(10+index*0.03+math.sin(index/8)*0.4)).quantize(Decimal("0.01"))
+            bars.append(CanonicalMarketBar(instrument,CanonicalTimeframe.D1,day,day+timedelta(hours=5,minutes=30),
+                price,price+Decimal("0.02"),price-Decimal("0.02"),price,Decimal("1000000"),price*1000000,"CNY","LAST","SHARE",True,source))
+        day+=timedelta(days=1)
+    connection=await asyncpg.connect(fresh_database_url)
+    await connection.execute("""insert into market.market_calendars(calendar_id,version,timezone,source,effective_from)
+        values ('CONTROLLED_F1','v1','Asia/Shanghai','CONTROLLED_F1_FIXTURE','2025-01-01')""")
+    await connection.executemany("""insert into market.market_calendar_sessions(calendar_id,calendar_version,trading_date,
+        session_no,open_at,close_at,is_trading_day) values ('CONTROLLED_F1','v1',$1,1,$2,$3,true)""",
+        [(bar.open_time.date(),bar.open_time,bar.close_time) for bar in bars])
+    await connection.execute("""insert into market.instrument_trading_specs(instrument_id,spec_version,effective_from,
+        quantity_unit,quantity_increment,min_quantity,price_increment,market_calendar_id,market_calendar_version)
+        values ($1,'controlled-f1-v1',now()-interval '1 day','SHARE',100,100,.01,'CONTROLLED_F1','v1')""",instrument)
+    await connection.close()
+    store=FilesystemArtifactStore(tmp_path/"f1-objects")
+    service=DatasetSnapshotService(database_url=fresh_database_url,artifact_store=store,
+        query_bars=SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(bars=tuple(bars)))),history_reader=None)
+    try:
+        snapshot=await service.create(SnapshotRequest("parquet_replay",instrument,CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key="controlled-f1-fixture")
+        yield SimpleNamespace(snapshot=snapshot,snapshots=service,store=store,root=tmp_path/"f1-objects",bars=bars)
+    finally:
+        await service.close()
