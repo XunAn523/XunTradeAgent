@@ -8,6 +8,7 @@ from apps.trading_service.bootstrap import TradingServices
 from apps.mvp_service.bootstrap import MvpServices
 from apps.snapshot_service.bootstrap import SnapshotServices
 from apps.strategy_service.bootstrap import StrategyAuthoringServices
+from apps.factor_mining_service.bootstrap import FactorMiningServices
 
 
 def get_market_services(request: Request) -> MarketGatewayServices:
@@ -32,3 +33,7 @@ def get_snapshot_services(request: Request) -> SnapshotServices:
 
 def get_strategy_authoring_services(request: Request) -> StrategyAuthoringServices:
     return request.app.state.strategy_authoring_services
+
+
+def get_factor_mining_services(request: Request) -> FactorMiningServices:
+    return request.app.state.factor_mining_services

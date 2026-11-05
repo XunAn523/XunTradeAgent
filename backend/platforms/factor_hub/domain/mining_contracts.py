@@ -60,6 +60,9 @@ class SearchBudget(Contract):
     max_seconds: float = Field(default=30, ge=0.01, le=300, allow_inf_nan=False)
     max_memory_mb: int = Field(default=512, ge=128, le=2048, strict=True)
     concurrency: Literal[1] = 1
+    worker_retry_limit: int = Field(default=3, ge=1, le=10, strict=True)
+    data_wait_seconds: int = Field(default=300, ge=1, le=3600, strict=True)
+    watchdog_grace_seconds: float = Field(default=0.25, ge=0.05, le=1, allow_inf_nan=False)
 
 
 class SplitProtocol(Contract):

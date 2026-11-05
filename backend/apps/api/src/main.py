@@ -19,6 +19,7 @@ from apps.market_gateway.bootstrap import build_services
 from apps.trading_service.bootstrap import build_trading_services
 from apps.mvp_service.bootstrap import build_mvp_services
 from apps.snapshot_service.bootstrap import build_snapshot_services
+from apps.factor_mining_service.bootstrap import build_factor_mining_services
 from apps.strategy_service.bootstrap import build_strategy_authoring_services
 from apps.api.src.routers.mvp import router as mvp_router
 from apps.api.src.routers.strategy_authoring import router as strategy_authoring_router
@@ -37,10 +38,12 @@ def create_app() -> FastAPI:
         app.state.trading_services = build_trading_services()
         app.state.mvp_services = build_mvp_services(app.state.market_services)
         app.state.snapshot_services = build_snapshot_services(app.state.market_services)
+        app.state.factor_mining_services = build_factor_mining_services(app.state.snapshot_services.snapshots)
         app.state.strategy_authoring_services = build_strategy_authoring_services(app.state.snapshot_services.snapshots)
         try:
             yield
         finally:
+            await app.state.factor_mining_services.close()
             await app.state.strategy_authoring_services.close()
             await app.state.mvp_services.close()
             await app.state.snapshot_services.close()

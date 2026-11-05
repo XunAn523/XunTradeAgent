@@ -427,6 +427,8 @@ class DatasetSnapshotService:
             if isinstance(row["high_watermark"], dict)
             else json.loads(row["high_watermark"])
         )
+        members=await executor.fetch("""select instrument_id,timeframe,bar_count from market.dataset_snapshot_members
+            where snapshot_id=$1::uuid order by instrument_id,timeframe""",snapshot_id)
         return {
             "snapshot_id": str(row["snapshot_id"]), "snapshot_hash": row["snapshot_hash"],
             "start_at": row["start_at"].isoformat(), "end_at": row["end_at"].isoformat(),
@@ -436,6 +438,7 @@ class DatasetSnapshotService:
             if row["quality_report_artifact_id"] else None,
             "state": row["state"], "created_at": row["created_at"].isoformat(),
             "provenance": (json.loads(row["provenance"]) if isinstance(row["provenance"], str) else row["provenance"]),
+            "members": [dict(member) for member in members],
         }
 
     @staticmethod

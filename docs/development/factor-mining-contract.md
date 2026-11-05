@@ -31,15 +31,19 @@
 - `GET /v1/factor-mining/capabilities`：返回版本、实际注册表、引擎协议状态和指定修订发布合同。
 - `POST /v1/factor-mining/validate-request`：校验配置并返回规范请求、摘要和组合数量，不启动任务。
 
+已接通的持久化队列接口包括 `POST/GET /v1/factor-mining/runs`、`GET /runs/{id}`、`POST /runs/{id}/cancel` 及 `GET /runs/{id}/events`，均在该前缀下。创建需要 Idempotency-Key；分页 limit 最大 100，列表仅返回摘要，不带大序列。默认 `FACTOR_MINING_ENABLED=0`，显式启用且 PostgreSQL 已迁移至 0027 后可排队，关闭开关仍可读取和取消已有任务。worker 全链路验收前正式挖掘标志保持 false。
+
 新任务合同的终态为 SUCCEEDED、FAILED、CANCELLED、BUDGET_EXHAUSTED；PENDING、WAITING_FOR_DATA、RUNNING、VALIDATING 为非终态。旧 API 的 COMPLETED 对应其数据库 SUCCEEDED，只在兼容入口保留。阶段、候选评价状态和发布状态分别表达。新候选为 CANDIDATE/NOT_RUN，搜索完成不能代替独立报告。
 
-正式发布请求固定 factor ID、revision、validation report ID 与 RESEARCH 通道，不能在并发新修订到达时改为发布最新修订。完整发布端点、分页和 worker 生命周期将在后续批次接通。
+正式发布请求固定 factor ID、revision、validation report ID 与 RESEARCH 通道，不能在并发新修订到达时改为发布最新修订。指定修订发布和独立 worker 执行将在后续批次接通。
 
 ## 独立评价组件
 
 选择阶段仅接收训练和选择验证的行情、标签与日历。训练段拟合均值、标准差和方向，映射为截取非负方向的 tanh 目标敞口并保留 12 位小数；后续阶段不能重拟合。选择阶段按时序 IC、分折方向稳定性、费用后收益、换手和最少成交数筛选，门槛随协议冻结。比较重复时仅使用共同有效样本，保存配对数、索引与掩码摘要。
 
-最终评价校验冻结内容以及对应的协议、成本和选择输入，读取最终留出后只决定通过或拒绝，不重新排序选优。时序 IC 与 Spearman 时序相关不称为截面 RankIC；常数和样本不足返回 null 及原因。前置失败时留出状态为 NOT_ACCESSED。持久化的访问授权和研究系列审计由下一批任务服务接通，当前不把纯函数当作访问隔离已全部完成。
+最终评价校验冻结内容以及对应的协议、成本和选择输入，读取最终留出后只决定通过或拒绝，不重新排序选优。时序 IC 与 Spearman 时序相关不称为截面 RankIC；常数和样本不足返回 null 及原因。前置失败时留出状态为 NOT_ACCESSED。纯函数不能替代访问隔离的持久化和独立进程验收。
+
+访问账本现已与 PostgreSQL 任务生命周期接通：先登记授权再允许独立评价，冻结与范围不能变；已授权访问的时间区间不因新任务或新系列名而重置。计算 worker 的输入能力隔离与真实进程故障仍待下一批验收。
 
 ## 共享成交参数
 

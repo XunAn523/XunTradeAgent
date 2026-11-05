@@ -1,5 +1,11 @@
 """F1 contract preview; durable execution is enabled after worker acceptance."""
-from fastapi import APIRouter
+from fastapi import APIRouter,Depends,HTTPException,Header,Query
+from uuid import UUID
+import re
+
+from apps.api.src.dependencies import get_factor_mining_services
+from apps.factor_mining_service.bootstrap import FactorMiningServices
+from platforms.data_hub.application.data_policy import authorize_source
 
 from platforms.data_hub.domain.data_use import DataUse, require_data_use
 from platforms.factor_hub.domain.mining_contracts import MiningRequest, PublishRevision, CONTRACT_VERSION
@@ -11,8 +17,9 @@ router = APIRouter(prefix="/v1/factor-mining", tags=["factor-mining"])
 
 
 @router.get("/capabilities")
-async def capabilities() -> dict:
+async def capabilities(services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
     return {"contract_version": CONTRACT_VERSION, "formal_mining_enabled": False,
+            "durable_queue_enabled":services.enabled and services.repository is not None,
             "modes": ["TIMESERIES_SINGLE"], "engines": [{"engine_id": "template_search_v1",
             "runtime_status": "READY", "protocol_status": "IMPLEMENTING"},
             {"engine_id": "deterministic_baseline_v1", "runtime_status": "READY", "protocol_status": "LEGACY_COMPATIBILITY"},
@@ -28,3 +35,62 @@ async def validate_request(request: MiningRequest) -> dict:
             "request_hash": request.request_hash(), "configured_attempts": template_count(request),
             "registry": registry_manifest(), "formal_mining_enabled": False,
             "message": "配置已校验；完整搜索、独立评价和发布仍待任务服务联合验收。"}
+
+
+def queue(services:FactorMiningServices):
+    if services.repository is None:
+        raise HTTPException(status_code=409,detail="Factor mining requires PostgreSQL persistence")
+    return services.repository
+
+
+@router.post("/runs",status_code=201)
+async def create_run(request:MiningRequest,key:str=Header(alias="Idempotency-Key",min_length=8,max_length=160),
+                     services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
+    repository=queue(services)
+    if not services.enabled:
+        raise HTTPException(status_code=409,detail="Factor mining queue is disabled")
+    previous=await repository.existing(key,request.request_hash())
+    if previous:
+        return {"run":previous}
+    try:
+        if request.source:
+            await authorize_source(services.database_url,request.source.provider_id,request.source.instrument_id.split(":",1)[0],DataUse.FACTOR)
+            instrument=request.source.instrument_id
+        else:
+            snapshot=await services.snapshots.authorize(str(request.snapshot_id),DataUse.FACTOR)
+            if len(snapshot["members"])!=1 or snapshot["members"][0]["timeframe"]!="1d":
+                raise ValueError("F1 requires a single instrument daily snapshot")
+            instrument=snapshot["members"][0]["instrument_id"]
+        if request.validation.evaluation_scope=="FORMAL_RESEARCH" and not re.fullmatch(r"EQUITY:CN\.SSE:(600|601|603|605)\d{3}",instrument):
+            raise ValueError("formal F1 currently supports normal SSE main-board daily inputs")
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    return {"run":await repository.create(request,key)}
+
+
+@router.get("/runs")
+async def list_runs(offset:int=Query(default=0,ge=0,le=100000),limit:int=Query(default=20,ge=1,le=100),
+                    services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
+    return await queue(services).list(offset=offset,limit=limit)
+
+
+@router.get("/runs/{run_id}")
+async def get_run(run_id:UUID,services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
+    run=await queue(services).get(str(run_id))
+    if run is None:
+        raise HTTPException(status_code=404,detail="factor mining run was not found")
+    return {"run":run}
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(run_id:UUID,services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
+    run=await queue(services).cancel(str(run_id))
+    if run is None:
+        raise HTTPException(status_code=404,detail="factor mining run was not found")
+    return {"run":run}
+
+
+@router.get("/runs/{run_id}/events")
+async def events(run_id:UUID,after:int=Query(default=0,ge=0),limit:int=Query(default=100,ge=1,le=200),
+                 services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
+    return {"events":await queue(services).events(str(run_id),after=after,limit=limit)}

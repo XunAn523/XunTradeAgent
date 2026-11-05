@@ -33,3 +33,21 @@ async def fresh_database_url():
         assert re.fullmatch(r"xuntradeagent_test_[0-9a-f]{32}", name)
         await admin.execute(f'drop database "{name}" with (force)')
         await admin.close()
+
+
+@pytest_asyncio.fixture
+async def market_snapshot(fresh_database_url,tmp_path):
+    pytest.importorskip("pyarrow")
+    from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputGateway
+    from platforms.data_hub.application.snapshot_service import DatasetSnapshotService,SnapshotRequest
+    from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+    from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    bars=AnalysisInputGateway._builtin_replay_bars("EQUITY:CN.SSE:600519",CanonicalTimeframe.D1,60)
+    service=DatasetSnapshotService(database_url=fresh_database_url,artifact_store=FilesystemArtifactStore(tmp_path/"snapshot"),
+        query_bars=SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(bars=bars))),history_reader=None)
+    try:
+        return await service.create(SnapshotRequest("parquet_replay",bars[0].instrument_id,CanonicalTimeframe.D1,min_bars=40,max_bars=60),idempotency_key="isolated-market-fixture")
+    finally:
+        await service.close()
