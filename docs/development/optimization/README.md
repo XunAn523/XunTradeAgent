@@ -82,7 +82,7 @@ F1 按合同、数据、注册表、搜索求值、评价、去重、任务恢�
 | 步骤 | 当前状态 | 实施提交 | 验证证据 |
 | --- | --- | --- | --- |
 | 01 | 通过 | 本验收记录所在提交 | [S01 验收](acceptance/01-strategy-save-and-cors.md) |
-| 02 | 待验收 | 本机验收记录所在提交 | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) |
+| 02 | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) |
 | 03 | 待实施 | — | — |
 | 04 | 待实施 | — | — |
 | 05 | 待实施 | — | — |
