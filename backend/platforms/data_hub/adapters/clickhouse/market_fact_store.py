@@ -75,30 +75,44 @@ class ClickHouseMarketFactStore:
         await asyncio.to_thread(client.insert, "market_data.canonical_bar_revisions_v1", rows, column_names=columns)
 
     async def latest_closed_bars(
-        self, *, instrument_id: str, timeframe: str, limit: int
+        self, *, provider_id: str, instrument_id: str, timeframe: str, limit: int
     ) -> tuple[CanonicalMarketBar, ...]:
         read = await self.read_closed_bars(
-            instrument_id=instrument_id, timeframe=timeframe, limit=limit
+            provider_id=provider_id, instrument_id=instrument_id, timeframe=timeframe, limit=limit
         )
         return read.bars
 
     async def read_closed_bars(
         self,
         *,
+        provider_id: str,
         instrument_id: str,
         timeframe: str,
         limit: int,
         start_at: datetime | None = None,
         end_at: datetime | None = None,
+        revision: int | None = None,
     ) -> HistoryRead:
         if not 1 <= limit <= 50_000:
             raise ValueError("limit must be between 1 and 50000")
+        if not provider_id.strip():
+            raise ValueError("provider_id is required for historical reads")
+        if revision is not None and revision < 1:
+            raise ValueError("revision must be positive")
         filters = [
+            "tenant_id = {tenant_id:UUID}",
+            "provider_id = {provider_id:String}",
             "instrument_id = {instrument_id:String}",
             "timeframe = {timeframe:String}",
             "is_closed = 1",
         ]
-        parameters: dict[str, Any] = {"instrument_id": instrument_id, "timeframe": timeframe, "limit": limit}
+        parameters: dict[str, Any] = {
+            "tenant_id": _LOCAL_TENANT_ID, "provider_id": provider_id,
+            "instrument_id": instrument_id, "timeframe": timeframe, "limit": limit,
+        }
+        if revision is not None:
+            filters.append("revision = {revision:UInt32}")
+            parameters["revision"] = revision
         if start_at is not None:
             # clickhouse-connect accepts the value as UTC.  Keeping the
             # parameter type timezone-free avoids an invalid named-parameter
@@ -111,12 +125,18 @@ class ClickHouseMarketFactStore:
         where = " and ".join(filters)
         query = f"""
             select * from (
-                select instrument_id, timeframe, open_time, close_time, latest_revision as revision,
+                select instrument_id, timeframe, open_time, close_time, revision,
                        provider_id, provider_schema_version, mapping_version, transformer_version,
                        open, high, low, close, volume, turnover, price_currency, price_basis,
                        volume_unit, quality_status
-                  from market_data.canonical_bar_latest_v1
-                 where {where}
+                  from (
+                      select *, row_number() over (
+                          partition by provider_id, instrument_id, timeframe, open_time
+                          order by revision desc, ingested_at desc, event_id desc
+                      ) as revision_rank
+                      from market_data.canonical_bar_revisions_v1
+                      where {where}
+                  ) where revision_rank = 1
                  order by open_time desc
                  limit {{limit:UInt32}}
             ) order by open_time asc

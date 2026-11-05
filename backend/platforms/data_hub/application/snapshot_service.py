@@ -246,12 +246,14 @@ class DatasetSnapshotService:
         if self._history_reader is not None:
             try:
                 history = await self._history_reader.read_closed_bars(
+                    provider_id=request.provider_id,
                     instrument_id=request.instrument_id,
                     timeframe=request.timeframe.value,
                     limit=request.max_bars,
                     start_at=request.start_at,
                     end_at=request.end_at,
                 )
+                self._validate_history(request, history.bars)
                 if len(history.bars) >= request.min_bars:
                     return history
             except Exception:
@@ -273,12 +275,31 @@ class DatasetSnapshotService:
                 cache_policy=CachePolicy.CACHE_FIRST,
             )
         )
-        bars = tuple(bar for bar in result.bars if bar.is_closed)
+        bars = tuple(sorted((
+            bar for bar in result.bars if bar.is_closed
+            and (request.start_at is None or bar.open_time >= request.start_at)
+            and (request.end_at is None or bar.open_time <= request.end_at)
+        ), key=lambda bar: bar.open_time))[-request.max_bars:]
+        self._validate_history(request, bars)
         return HistoryRead(
             bars=bars,
             high_watermark={bar.open_time.isoformat(): bar.revision for bar in bars},
             quality_summary={"PROVIDER_FALLBACK": len(bars)},
         )
+
+    @staticmethod
+    def _validate_history(request: SnapshotRequest, bars: tuple) -> None:
+        previous = None
+        for bar in bars:
+            if (bar.source.provider_id != request.provider_id
+                    or bar.instrument_id != request.instrument_id
+                    or bar.timeframe != request.timeframe or not bar.is_closed):
+                raise ValueError("historical bars do not match the requested source and scope")
+            if ((previous is not None and bar.open_time <= previous)
+                    or (request.start_at is not None and bar.open_time < request.start_at)
+                    or (request.end_at is not None and bar.open_time > request.end_at)):
+                raise ValueError("historical bars violate ordering or requested bounds")
+            previous = bar.open_time
 
     async def _ensure_data_profile(self, connection: Any, request: SnapshotRequest) -> str:
         asset_class = request.instrument_id.split(":", 1)[0]

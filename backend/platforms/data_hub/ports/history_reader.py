@@ -18,9 +18,11 @@ class CanonicalHistoryReader(Protocol):
     async def read_closed_bars(
         self,
         *,
+        provider_id: str,
         instrument_id: str,
         timeframe: str,
         limit: int,
         start_at: datetime | None = None,
         end_at: datetime | None = None,
+        revision: int | None = None,
     ) -> HistoryRead: ...

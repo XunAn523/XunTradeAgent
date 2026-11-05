@@ -35,11 +35,13 @@ async def main() -> None:
             payload = message.value.get("payload", {})
             open_time = datetime.fromisoformat(payload["open_time"])
             history = await reader.read_closed_bars(
+                provider_id=payload["provider_id"],
                 instrument_id=payload["instrument_id"],
                 timeframe=payload["timeframe"],
                 start_at=open_time,
                 end_at=open_time,
                 limit=1,
+                revision=int(payload["revision"]),
             )
             if history.bars:
                 await matcher.match_closed_bar(history.bars[-1])

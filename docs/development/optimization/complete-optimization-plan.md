@@ -619,7 +619,7 @@ Agent 用例保留阶段一诊断、阶段二决策和审计的现有边界。�
 | --- | --- | --- | --- | --- |
 | 01 策略保存与跨域 | 通过 | 验收记录所在提交 | [S01 验收](acceptance/01-strategy-save-and-cors.md) | 无 |
 | 02 环境与 CI | 通过 | `7652e35` | [S02 验收](acceptance/02-runtime-dependencies-and-ci.md) | 可选事件、AlphaMaster 尚未验收 |
-| 03 数据用途与快照 | 待实施 | — | — | — |
+| 03 数据用途与快照 | 实施中 | 分批实施 | [S03 验收](acceptance/03-data-policy-and-snapshots.md) | S03.4 本机通过，其他项待完成 |
 | 04 自定义策略执行 | 待实施 | — | — | — |
 | 05 因子挖掘与执行一致性 | 待实施 | — | — | AlphaMaster 按实际独立验收 |
 | 06 回测成交与指标 | 待实施 | — | — | — |
