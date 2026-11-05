@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import time
 from uuid import uuid4
@@ -174,3 +175,94 @@ async def test_slow_heartbeat_does_not_block_resource_watchdog(tmp_path):
     outcome=await run_process([sys.executable,"-c","import time; time.sleep(30)"],cwd=ROOT,
         environment=compute_environment(),directory=directory,seconds=0.5,memory_mb=512,heartbeat=heartbeat)
     assert outcome.reason=="WALL_TIME_LIMIT" and time.monotonic()-start<3
+
+
+@pytest.mark.asyncio
+async def test_trial_waits_for_durable_admission_before_formula_evaluation(tmp_path):
+    _,payload,_,_,_=search_input()
+    started,admit=asyncio.Event(),asyncio.Event()
+    events=[]
+    directory=tmp_path/'admission'
+    async def progress(item):
+        events.append(item)
+        if item['type']=='START':
+            started.set()
+            await admit.wait()
+    task=asyncio.create_task(execute_phase(role='search',run_id='admitted-run',request_hash='a'*64,
+        payload=payload,directory=directory,seconds=15,memory_mb=512,progress=progress))
+    try:
+        await asyncio.wait_for(started.wait(),timeout=10)
+        await asyncio.sleep(.3)
+        rows=[json.loads(line) for line in (directory/'progress.ndjson').read_text().splitlines()]
+        assert [row['type'] for row in rows]==['START'], 'formula ran before the admission transaction committed'
+        assert not (directory/'result.json').exists()
+    finally:
+        admit.set()
+        outcome,result=await task
+    assert outcome.state=='SUCCEEDED' and result['attempt_count']==2
+    assert [item['type'] for item in events]==['START','DONE','START','DONE']
+
+
+@pytest.mark.asyncio
+async def test_failed_admission_never_grants_calculation_permission(tmp_path):
+    _,payload,_,_,_=search_input()
+    async def progress(item):
+        raise RuntimeError('controlled admission transaction failure')
+    directory=tmp_path/'denied-admission'
+    with pytest.raises(RuntimeError,match='transaction failure'):
+        await execute_phase(role='search',run_id='denied-run',request_hash='a'*64,payload=payload,
+            directory=directory,seconds=5,memory_mb=512,progress=progress)
+    rows=[json.loads(line) for line in (directory/'progress.ndjson').read_text().splitlines()]
+    assert [row['type'] for row in rows]==['START']
+    assert not (directory/'admissions.ndjson').read_bytes() and not (directory/'result.json').exists()
+
+
+def _alive(process):
+    try:
+        return process.is_running() and process.status()!=psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+@pytest.mark.asyncio
+async def test_hard_owner_exit_stops_entire_owned_tree_without_python_finally(tmp_path):
+    directory=tmp_path/'owned'
+    directory.mkdir()
+    worker=tmp_path/'descendants.py'
+    worker.write_text("import json,os,subprocess,sys,time\nfrom pathlib import Path\n"
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'])\n"
+        f"Path({str(tmp_path/'started')!r}).write_text(json.dumps([os.getpid(),child.pid]))\n"
+        "time.sleep(30)\n",encoding='utf-8')
+    owner_script=tmp_path/'owner.py'
+    owner_script.write_text("import asyncio,os,sys\nfrom pathlib import Path\n"
+        f"sys.path.insert(0,{str(ROOT)!r})\n"
+        "from platforms.factor_hub.adapters.mining_process import run_process\n"
+        "from platforms.factor_hub.adapters.phase_capabilities import compute_environment\n"
+        "async def main():\n"
+        f" task=asyncio.create_task(run_process([sys.executable,{str(worker)!r}],cwd=Path({str(ROOT)!r}),"
+        f"environment=compute_environment(),directory=Path({str(directory)!r}),seconds=25,memory_mb=512))\n"
+        f" while not Path({str(tmp_path/'exit-now')!r}).exists(): await asyncio.sleep(.01)\n"
+        " os._exit(91)\nasyncio.run(main())\n",encoding='utf-8')
+    with (tmp_path/'owner.log').open('wb') as log:
+        owner=subprocess.Popen([sys.executable,str(owner_script)],cwd=ROOT,env=compute_environment(),
+            stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
+        owned=psutil.Process(owner.pid)
+        members=[]
+        try:
+            deadline=time.monotonic()+10
+            while not (tmp_path/'started').exists() and owner.poll() is None and time.monotonic()<deadline:
+                await asyncio.sleep(.02)
+            assert (tmp_path/'started').exists(), (tmp_path/'owner.log').read_text()
+            members=owned.children(recursive=True)
+            assert len(members)>=2
+            (tmp_path/'exit-now').write_text('hard exit')
+            assert await asyncio.to_thread(owner.wait,timeout=5)==91
+            deadline=time.monotonic()+5
+            while any(_alive(member) for member in members) and time.monotonic()<deadline:
+                await asyncio.sleep(.02)
+            assert not any(_alive(member) for member in members), 'owner died but its compute tree survived'
+        finally:
+            for member in reversed([owned,*members]):
+                if _alive(member):
+                    member.kill()
+            await asyncio.to_thread(owner.wait,timeout=5)

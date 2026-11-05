@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 # Load registered implementation and timezone data before restricting ordinary IO.
 from platforms.factor_hub.application.mining_phases import search_phase,validation_phase
 from platforms.factor_hub.adapters.phase_capabilities import compute_capabilities,read_packet,write_packet
+from platforms.factor_hub.domain.mining_contracts import canonical_hash
 
 
 def measured_usage():
@@ -29,19 +30,34 @@ def main():
     parser.add_argument("--input",type=Path,required=True)
     parser.add_argument("--input-sha256",required=True)
     parser.add_argument("--directory",type=Path,required=True)
+    parser.add_argument('--admission-seconds',type=float)
     arguments=parser.parse_args()
+    if arguments.role=='search' and (arguments.admission_seconds is None or not 0<arguments.admission_seconds<=3600):
+        parser.error('search requires a bounded admission wait')
     ZoneInfo("Asia/Shanghai")
     directory=arguments.directory.resolve()
     directory.mkdir(parents=True,exist_ok=True)
     journal=directory/"progress.ndjson"
     output=directory/"result.json"
+    admitted=directory/'admissions.ndjson'
     start=time.monotonic()
     def progress(item):
         with journal.open("a",encoding="utf-8") as stream:
             stream.write(json.dumps(item,allow_nan=False,separators=(",",":"))+"\n")
             stream.flush()
             os.fsync(stream.fileno())
-    with compute_capabilities(read_paths=(arguments.input,),write_paths=(output,journal)):
+        if item['type']=='START':
+            permit=canonical_hash({'run_id':packet['run_id'],'request_hash':packet['request_hash'],'progress':item})
+            while True:
+                if admitted.stat().st_size>4*1024**2:
+                    raise ValueError('admission journal exceeds its byte budget')
+                if permit+'\n' in admitted.read_text(encoding='utf-8'):
+                    break
+                if time.monotonic()-start>=arguments.admission_seconds:
+                    raise TimeoutError('trial admission deadline exceeded')
+                time.sleep(.01)
+    reads=(arguments.input,admitted) if arguments.role=='search' else (arguments.input,)
+    with compute_capabilities(read_paths=reads,write_paths=(output,journal)):
         packet=read_packet(arguments.input,role=arguments.role,expected_hash=arguments.input_sha256)
         result=search_phase(packet["payload"],progress=progress) if arguments.role=="search" else validation_phase(packet["payload"])
     # Collect OS high-water usage after restoring ordinary IO, including brief peaks.

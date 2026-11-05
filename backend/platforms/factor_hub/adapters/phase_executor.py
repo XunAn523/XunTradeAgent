@@ -1,11 +1,13 @@
 """Validate bounded child outputs and enforce OS high-water measurements."""
 from dataclasses import replace
 import hashlib
+import os
 from pathlib import Path
 import sys
 
 from platforms.factor_hub.adapters.mining_process import run_process
 from platforms.factor_hub.adapters.phase_capabilities import compute_environment,read_packet,write_packet
+from platforms.factor_hub.domain.mining_contracts import canonical_hash
 
 
 async def execute_phase(*,role,run_id,request_hash,payload,directory:Path,seconds,memory_mb,
@@ -19,11 +21,31 @@ async def execute_phase(*,role,run_id,request_hash,payload,directory:Path,second
     if input_file.exists():
         raise ValueError("phase executor requires a new attempt directory")
     digest=write_packet(input_file,role=role,run_id=run_id,request_hash=request_hash,payload=payload)
+    admitted=directory/'admissions.ndjson'
+    callback=progress
+    admission_args=[]
+    if role=='search':
+        if progress is None:
+            raise ValueError('search requires a durable trial admission callback')
+        if admitted.exists():
+            raise ValueError('search requires a new admission journal')
+        admitted.write_bytes(b'')
+        admission_args=['--admission-seconds',str(seconds)]
+        async def callback(item):
+            # The repository callback returns only after its owned transaction
+            # commits. Never grant permission on failure or cancellation.
+            await progress(item)
+            if item['type']=='START':
+                permit=canonical_hash({'run_id':run_id,'request_hash':request_hash,'progress':item})
+                with admitted.open('a',encoding='utf-8') as stream:
+                    stream.write(permit+'\n')
+                    stream.flush()
+                    os.fsync(stream.fileno())
     entry=["apps.factor_mining_service.prepare"] if role=="prepare" else ["apps.factor_mining_service.compute","--role",role]
-    outcome=await run_process([sys.executable,"-m",*entry,
+    outcome=await run_process([sys.executable,"-m",*entry,*admission_args,
         "--input",str(input_file.resolve()),"--input-sha256",digest,"--directory",str(directory.resolve())],
         cwd=Path(__file__).resolve().parents[3],environment=preparation_environment or compute_environment(),directory=directory,
-        seconds=seconds,memory_mb=memory_mb,grace_seconds=grace_seconds,heartbeat=heartbeat,progress=progress)
+        seconds=seconds,memory_mb=memory_mb,grace_seconds=grace_seconds,heartbeat=heartbeat,progress=callback)
     if outcome.state!="SUCCEEDED":
         return outcome,None
     result_file=directory/"result.json"

@@ -7,7 +7,7 @@ from platforms.data_hub.domain.data_use import DataUse
 from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict,decoded
 from platforms.factor_hub.domain.evaluation import VALIDATOR_VERSION
 from platforms.factor_hub.domain.formula_evaluator import evaluate_formula
-from platforms.factor_hub.domain.mining_contracts import canonical_hash
+from platforms.factor_hub.domain.mining_contracts import canonical_hash,RUNTIME_POLICY
 from platforms.factor_hub.domain.registry import formula_identity
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID,PostgresOutboxRepository
 from platforms.shared.kernel.events import EventEnvelope
@@ -53,7 +53,7 @@ class FactorLibrary:
         row=await self._revision(factor_id,revision)
         value=self._json(row)
         try:
-            proof=await self._verify(row)
+            proof=await self._verify_publication(row)
             value.update(can_publish=True,publication_reasons=[],proof=proof)
         except Exception as exc:
             # Details stay readable when rights or storage availability change.
@@ -103,6 +103,13 @@ class FactorLibrary:
             "operator_hash":row["operator_hash"],"validation_report_id":str(row["validation_id"]),"report_hash":row["report_hash"],
             "snapshot_hash":snapshot["snapshot_hash"],"selection_hash":row["selection_hash"],"run_id":run["run_id"]}
 
+    async def _verify_publication(self,row):
+        proof=await self._verify(row)
+        run=await self.repository.get(proof['run_id'])
+        if run['summary'].get('runtime_policy')!=RUNTIME_POLICY:
+            raise MiningConflict('new publication requires verified durable trial admission and owned processes')
+        return proof
+
     async def publish(self,request,key):
         pool=await self.repository.pool()
         identity=canonical_hash(request.model_dump(mode="json"))
@@ -110,7 +117,7 @@ class FactorLibrary:
         if prior:
             return prior
         row=await self._revision(str(request.factor_id),request.revision,str(request.validation_report_id))
-        proof=await self._verify(row)
+        proof=await self._verify_publication(row)
         async with pool.acquire() as connection:
             async with connection.transaction():
                 await connection.execute("select pg_advisory_xact_lock(hashtextextended($1,0))","f1-publication-key:"+key)

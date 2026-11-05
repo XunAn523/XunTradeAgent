@@ -10,8 +10,8 @@ from uuid import uuid4
 from platforms.data_hub.domain.data_use import DataUse
 from platforms.factor_hub.adapters.mining_finalizer import MiningFinalizer
 from platforms.factor_hub.adapters.phase_executor import execute_phase
-from platforms.factor_hub.adapters.postgres_mining_repository import LeaseLost,CancellationRequested
-from platforms.factor_hub.domain.mining_contracts import MiningRequest
+from platforms.factor_hub.adapters.postgres_mining_repository import LeaseLost,CancellationRequested,decoded
+from platforms.factor_hub.domain.mining_contracts import MiningRequest,RUNTIME_POLICY
 from platforms.factor_hub.domain.registry import registry_manifest
 
 
@@ -117,6 +117,8 @@ class MiningWorker:
                 raise PhaseStopped(outcome.state,outcome.reason)
             return result
         stage=grant["stage"]
+        if stage!='PREPARING' and decoded(grant['summary_json']).get('runtime_policy')!=RUNTIME_POLICY:
+            raise PhaseStopped('FAILED','UNVERIFIED_PRIOR_ADMISSION_POLICY')
         checkpoint_ref={"artifact_id":str(grant["checkpoint_artifact_id"]),"sha256":grant["checkpoint_hash"],
             "role":{"SEARCHING":"prepared","FREEZING":"freeze","VALIDATING":"freeze","FINALIZING":"final"}.get(stage,"prepared")}
         saved=None
@@ -146,7 +148,7 @@ class MiningWorker:
                 raise PhaseStopped("FAILED","INPUT_PREFLIGHT_FAILED")
             artifact=await self.artifacts._catalog.find(prepared_ref["artifact_id"])
             await checkpoint("SEARCHING",artifact,snapshot_id=prepared["snapshot"]["snapshot_id"],
-                summary={"preflight_ready":True,"prepared_artifact_id":artifact.artifact_id})
+                summary={"preflight_ready":True,"prepared_artifact_id":artifact.artifact_id,'runtime_policy':RUNTIME_POLICY})
             end=datetime.fromisoformat(prepared["preflight"]["segments"]["validation"]["end_exclusive"])
             search_bars=[bar for bar in prepared["bars"] if datetime.fromisoformat(bar["open_time"])<end]
             searched=await execute("search",{"configuration":request.search_configuration().canonical(),"bars":search_bars,

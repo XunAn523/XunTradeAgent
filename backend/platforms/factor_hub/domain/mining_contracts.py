@@ -13,6 +13,7 @@ from platforms.trading_hub.domain.execution_contracts import ExecutionConfig
 
 CONTRACT_VERSION = "factor-mining.v1"
 ENGINE_ID = "template_search_v1"
+RUNTIME_POLICY = 'owned-process-durable-admission-v2'
 Window = Annotated[int, Field(strict=True, ge=2, le=250)]
 
 

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 import psutil
@@ -81,7 +82,8 @@ async def run_process(command: list[str], *, cwd: Path, environment: dict, direc
         await drain()
         return await heartbeat() if heartbeat else None
     with log.open("wb") as logs:
-        child=subprocess.Popen(command,cwd=cwd,env=environment,stdin=subprocess.DEVNULL,
+        child=subprocess.Popen([sys.executable,'-m','platforms.shared.runtime.process_guardian','--',*command],
+            cwd=cwd,env=environment,stdin=subprocess.PIPE,close_fds=True,
             stdout=logs,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
         owned=psutil.Process(child.pid)
         servicing=None
@@ -128,6 +130,7 @@ async def run_process(command: list[str], *, cwd: Path, environment: dict, direc
                     break
                 await asyncio.sleep(min(grace_seconds,0.05))
         finally:
+            child.stdin.close()
             if child.poll() is None:
                 terminated.extend(_kill_owned(owned))
             if servicing is not None:
