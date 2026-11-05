@@ -96,3 +96,22 @@ async def f1_fixture(fresh_database_url,tmp_path):
         yield SimpleNamespace(snapshot=snapshot,snapshots=service,store=store,root=tmp_path/"f1-objects",bars=bars)
     finally:
         await service.close()
+
+
+@pytest_asyncio.fixture
+async def consumption(fresh_database_url):
+    import asyncpg
+    from types import SimpleNamespace
+    from tests.market_consumer_support import Reader,TransactionalEffects
+    from platforms.shared.adapters.postgres.consumer_repository import PostgresConsumerRepository
+    from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsumer
+    connection=await asyncpg.connect(fresh_database_url)
+    await connection.execute('create table core.test_consumer_effects(value integer not null)')
+    repository=PostgresConsumerRepository(fresh_database_url)
+    reader,matcher=Reader(),TransactionalEffects()
+    processor=ClosedBarConsumer(repository=repository,reader=reader,matcher=matcher)
+    try:
+        yield SimpleNamespace(connection=connection,repository=repository,reader=reader,matcher=matcher,processor=processor)
+    finally:
+        await connection.close()
+        await repository.close()

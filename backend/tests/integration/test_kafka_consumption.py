@@ -1,0 +1,169 @@
+"""Real Kafka + real PG, on an explicitly isolated local test broker only."""
+import asyncio
+import json
+import os
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+
+from apps.outbox_publisher.main import KafkaOutboxPublisher,PublisherSettings
+from apps.trading_service.paper_matching_worker import process_until_terminal
+from platforms.shared.kernel.events import EventEnvelope
+from tests.market_consumer_support import message
+
+
+@pytest_asyncio.fixture
+async def broker():
+    address=os.getenv('XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS','')
+    if not address:
+        pytest.skip('requires the dedicated isolated Kafka validation service')
+    assert os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')=='1' and address in {'127.0.0.1:19094','localhost:19094'}
+    pytest.importorskip('aiokafka')
+    from aiokafka.admin import AIOKafkaAdminClient,NewTopic
+    from aiokafka.errors import TopicAlreadyExistsError
+    admin=AIOKafkaAdminClient(bootstrap_servers=address,request_timeout_ms=5000)
+    await admin.start()
+    try:
+        try:
+            await admin.create_topics([NewTopic('market.bar.closed.v1',num_partitions=3,replication_factor=1)])
+        except TopicAlreadyExistsError:
+            pass
+        yield address
+    finally:
+        await admin.close()
+
+
+async def receiver(address,group):
+    from aiokafka import AIOKafkaConsumer
+    from aiokafka.structs import TopicPartition
+    consumer=AIOKafkaConsumer(bootstrap_servers=address,group_id=group,enable_auto_commit=False,
+        auto_offset_reset='earliest',request_timeout_ms=5000)
+    await consumer.start()
+    keys=[TopicPartition('market.bar.closed.v1',index) for index in range(3)]
+    consumer.assign(keys)
+    await consumer.seek_to_end(*keys)
+    return consumer,keys
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
+async def test_real_broker_fact_late_and_partition_specific_ack(consumption,broker):
+    from aiokafka import AIOKafkaProducer
+    state=consumption
+    group='xun-validation-'+uuid4().hex
+    state.repository.consumer_name=group
+    consumer,keys=await receiver(broker,group)
+    producer=AIOKafkaProducer(bootstrap_servers=broker,acks='all')
+    await producer.start()
+    try:
+        await producer.send_and_wait('market.bar.closed.v1',message().value,partition=1)
+        unprocessed=await asyncio.wait_for(consumer.getone(keys[1]),timeout=10)
+        await producer.send_and_wait('market.bar.closed.v1',message().value,partition=0)
+        incoming=await asyncio.wait_for(consumer.getone(keys[0]),timeout=10)
+        state.reader.missing=2
+        waiting=await state.processor.process(incoming)
+        assert waiting['state']=='WAITING_FOR_DATA' and await consumer.committed(keys[0]) is None
+        assert await consumer.committed(keys[1]) is None
+        async def commit(topic,partition,offset):
+            from aiokafka.structs import TopicPartition
+            await consumer.commit({TopicPartition(topic,partition):offset})
+        done=await process_until_terminal(incoming,state.processor,commit,retry_seconds=.01)
+        assert done['state']=='SUCCEEDED' and await consumer.committed(keys[0])==incoming.offset+1
+        assert await consumer.committed(keys[1]) is None
+        assert await state.connection.fetchval('select count(*) from core.test_consumer_effects')==1
+        await consumer.stop()
+        consumer,keys=await receiver(broker,group)
+        assert await consumer.committed(keys[0])==incoming.offset+1
+        # Explicitly seek the still-unacknowledged record; process only its partition.
+        consumer.seek(keys[1],unprocessed.offset)
+        replayed=await asyncio.wait_for(consumer.getone(keys[1]),timeout=10)
+        assert replayed.offset==unprocessed.offset
+    finally:
+        await producer.stop()
+        await consumer.stop()
+
+
+class SimulatedCrash(BaseException):
+    pass
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
+async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effect_occurs_once(consumption,broker,fresh_database_url,monkeypatch):
+    from datetime import timedelta
+    from decimal import Decimal
+    from platforms.data_hub.domain.instrument import AssetClass
+    from platforms.trading_hub.adapters.brokers.paper.postgres_broker import PostgresPaperBroker
+    from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
+    from platforms.trading_hub.domain.models import OrderIntent,OrderSide,OrderType,QuoteSnapshot,TimeInForce
+    from tests.market_consumer_support import bar
+    state=consumption
+    group='xun-validation-'+uuid4().hex
+    state.repository.consumer_name=group
+    consumer,keys=await receiver(broker,group)
+    first=KafkaOutboxPublisher(PublisherSettings(fresh_database_url,broker,batch_size=1))
+    second=KafkaOutboxPublisher(PublisherSettings(fresh_database_url,broker,batch_size=1))
+    await first.start()
+    await second.start()
+    paper=PostgresPaperBroker(fresh_database_url)
+    matcher=PostgresPaperMatchingService(fresh_database_url)
+    current=bar()
+    quote=QuoteSnapshot('parquet_replay',current.instrument_id,current.timeframe,current.open,current.open_time-timedelta(days=1),'controlled-quote')
+    order=await paper.submit(OrderIntent(current.instrument_id,AssetClass.EQUITY,OrderSide.BUY,OrderType.MARKET,Decimal('100'),
+        None,None,None,TimeInForce.DAY,quote,str(uuid4())))
+    await state.connection.execute('update trading.orders set submitted_at=$1',current.open_time-timedelta(seconds=1))
+    await state.connection.execute("""insert into trading.account_balances(account_id,currency,available_cash)
+        values ('00000000-0000-0000-0000-000000000010','CNY',1000000)
+        on conflict(account_id,currency) do update set available_cash=1000000""")
+    # The order acceptance is a seeded baseline predating this market delivery.
+    await state.connection.execute("update core.outbox_events set publish_status='PUBLISHED'")
+    counter=state.matcher
+    class PaperAndCounter:
+        async def match_closed_bar(self,item,*,connection):
+            count=await matcher.match_closed_bar(item,connection=connection)
+            await counter.match_closed_bar(item,connection=connection)
+            return count
+    state.processor.matcher=PaperAndCounter()
+    payload=json.loads(message().value)['payload']
+    event=EventEnvelope.create('market.bar.closed.v1',payload,dedup_key='broker-retry:'+uuid4().hex,tenant_id=state.repository.tenant_id)
+    await first._outbox.append(event,aggregate_type='test_market',aggregate_id=str(uuid4()))
+    async def crash_after_ack(*args):
+        raise SimulatedCrash()
+    monkeypatch.setattr(first._outbox,'mark_published',crash_after_ack)
+    async def commit(topic,partition,offset):
+        from aiokafka.structs import TopicPartition
+        await consumer.commit({TopicPartition(topic,partition):offset})
+    try:
+        with pytest.raises(SimulatedCrash):
+            await first.publish_once()
+        incoming=await asyncio.wait_for(consumer.getone(),timeout=10)
+        counter.fail=True
+        waiting=await state.processor.process(incoming)
+        assert waiting['state']=='WAITING_FOR_DATA'
+        assert await state.connection.fetchval('select count(*) from trading.fills')==0
+        assert await state.connection.fetchval('select status from trading.orders where order_id=$1::uuid',order.order_id)=='ACCEPTED'
+        assert await state.connection.fetchval('select available_cash from trading.account_balances')==1000000
+        counter.fail=False
+        assert (await process_until_terminal(incoming,state.processor,commit,retry_seconds=.01))['state']=='SUCCEEDED'
+        balance=await state.connection.fetchval('select available_cash from trading.account_balances')
+        ledger_count=await state.connection.fetchval('select count(*) from trading.cash_ledger_entries')
+        await state.connection.execute("update core.outbox_events set lease_until=now()-interval '1 second' where event_id=$1::uuid",event.event_id)
+        assert await second.publish_once()==1
+        duplicate=await asyncio.wait_for(consumer.getone(),timeout=10)
+        assert duplicate.value==incoming.value and duplicate.key==incoming.key and duplicate.partition==incoming.partition
+        result=await process_until_terminal(duplicate,state.processor,commit,retry_seconds=.01)
+        assert result['reason']=='DUPLICATE_BAR'
+        assert await state.connection.fetchval('select count(*) from core.test_consumer_effects')==1
+        assert await state.connection.fetchval('select count(*) from core.consumer_deliveries')==2
+        assert await state.connection.fetchval('select publish_status from core.outbox_events where event_id=$1::uuid',event.event_id)=='PUBLISHED'
+        assert await state.connection.fetchval('select count(*) from trading.fills')==1
+        assert await state.connection.fetchval('select available_cash from trading.account_balances')==balance
+        assert await state.connection.fetchval('select net_quantity from trading.positions')==100
+        assert await state.connection.fetchval('select count(*) from trading.cash_ledger_entries')==ledger_count
+    finally:
+        await first.close()
+        await second.close()
+        await consumer.stop()
+        await paper.close()
+        await matcher.close()

@@ -5,6 +5,7 @@ import hashlib
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlsplit
 
 from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
 from platforms.data_hub.domain.instrument import AssetClass
@@ -20,10 +21,11 @@ _LOCAL_TENANT_ID = "00000000-0000-0000-0000-000000000001"
 class ClickHouseMarketFactStore:
     """ClickHouse projection for append-only revisions and historical reads."""
 
-    def __init__(self, url: str, username: str, password: str) -> None:
+    def __init__(self,url: str,username: str,password: str,*,connect_timeout=10,read_timeout=300,query_retries=2) -> None:
         self._url = url
         self._username = username
         self._password = password
+        self._connect_timeout,self._read_timeout,self._query_retries=connect_timeout,read_timeout,query_retries
         self._client: Any | None = None
         self._lock = asyncio.Lock()
 
@@ -161,11 +163,16 @@ class ClickHouseMarketFactStore:
             if self._client is None:
                 import clickhouse_connect
 
-                self._client = clickhouse_connect.get_client(
-                    host=self._url.replace("http://", "").replace("https://", "").split(":")[0],
-                    port=int(self._url.rsplit(":", 1)[-1]) if ":" in self._url.rsplit("/", 1)[-1] else 8123,
+                endpoint=urlsplit(self._url)
+                if endpoint.scheme not in {'http','https'} or not endpoint.hostname or endpoint.username or endpoint.password:
+                    raise ValueError('ClickHouse requires an HTTP(S) endpoint and separately configured credentials')
+                self._client = await asyncio.to_thread(clickhouse_connect.get_client,
+                    host=endpoint.hostname,secure=endpoint.scheme=='https',
+                    port=endpoint.port or (443 if endpoint.scheme=='https' else 8123),proxy_path=endpoint.path,
                     username=self._username,
                     password=self._password,
+                    connect_timeout=self._connect_timeout,send_receive_timeout=self._read_timeout,
+                    query_retries=self._query_retries,autogenerate_session_id=False,
                 )
         return self._client
 

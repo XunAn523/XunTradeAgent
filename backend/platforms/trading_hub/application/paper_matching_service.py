@@ -30,7 +30,7 @@ class PostgresPaperMatchingService:
         self._guard = asyncio.Lock()
         self._outbox = PostgresOutboxRepository(database_url)
 
-    async def match_closed_bar(self, bar: CanonicalMarketBar) -> int:
+    async def match_closed_bar(self, bar: CanonicalMarketBar, *, connection=None) -> int:
         """Apply a closed bar once.
 
         Repeated Kafka deliveries are safe: rows are locked, the source order
@@ -40,34 +40,39 @@ class PostgresPaperMatchingService:
         """
         if not bar.is_closed:
             return 0
+        if connection is not None:
+            if not connection.is_in_transaction():
+                raise ValueError('Paper matching requires an active transaction')
+            return await self._match_transaction(connection,bar)
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
-                profile = await resolve_profile(connection, bar.source.provider_id, bar.instrument_id.split(":", 1)[0])
-                require_data_use(bar.source.provider_id, DataUse.PAPER, profile=profile)
-                matched = await self._match_protective_rules(connection, bar)
-                candidates = await connection.fetch(
-                    """
-                    select orders.order_id, orders.order_intent_id, intent.account_id, intent.side,
-                           intent.order_type, intent.quantity, intent.limit_price, intent.instrument_id,
-                           intent.stop_loss_price, intent.take_profit_price
-                      from trading.orders orders
-                      join trading.order_intents intent on intent.order_intent_id = orders.order_intent_id
-                     where orders.broker_id = 'paper_simulator'
-                       and orders.status = 'ACCEPTED'
-                       and intent.instrument_id = $1
-                       and orders.submitted_at <= $2
-                     for update of orders skip locked
-                    """,
-                    bar.instrument_id,
-                    bar.open_time,
-                )
-                for row in candidates:
-                    price = self._eligible_price(row, bar)
-                    if price is None:
-                        continue
-                    await self._fill_entry_order(connection, row, bar, price)
-                    matched += 1
+                return await self._match_transaction(connection,bar)
+
+    async def _match_transaction(self,connection,bar):
+        profile = await resolve_profile(connection, bar.source.provider_id, bar.instrument_id.split(":", 1)[0])
+        require_data_use(bar.source.provider_id, DataUse.PAPER, profile=profile)
+        matched = await self._match_protective_rules(connection, bar)
+        candidates = await connection.fetch(
+            """
+            select orders.order_id, orders.order_intent_id, intent.account_id, intent.side,
+                   intent.order_type, intent.quantity, intent.limit_price, intent.instrument_id,
+                   intent.stop_loss_price, intent.take_profit_price
+              from trading.orders orders
+              join trading.order_intents intent on intent.order_intent_id=orders.order_intent_id
+              join trading.accounts account on account.account_id=intent.account_id
+             where orders.broker_id='paper_simulator' and orders.status='ACCEPTED'
+               and intent.instrument_id=$1 and orders.submitted_at<=$2
+               and intent.tenant_id=$3::uuid and account.tenant_id=$3::uuid
+               and intent.quote_snapshot->>'provider_id'=$4 and intent.quote_snapshot->>'timeframe'=$5
+             for update of orders skip locked
+            """,bar.instrument_id,bar.open_time,LOCAL_TENANT_ID,bar.source.provider_id,bar.timeframe.value)
+        for row in candidates:
+            price = self._eligible_price(row, bar)
+            if price is None:
+                continue
+            await self._fill_entry_order(connection, row, bar, price)
+            matched += 1
         return matched
 
     @staticmethod
@@ -84,14 +89,19 @@ class PostgresPaperMatchingService:
     async def _match_protective_rules(self, connection: Any, bar: CanonicalMarketBar) -> int:
         rules = await connection.fetch(
             """
-            select protective_exit_id, account_id, instrument_id, origin_order_id, entry_side,
-                   remaining_quantity, stop_loss_price, take_profit_price
-              from trading.protective_exit_rules
-             where instrument_id = $1 and state = 'ACTIVE' and created_at <= $2
-             for update skip locked
+            select rule.protective_exit_id,rule.account_id,rule.instrument_id,rule.origin_order_id,rule.entry_side,
+                   rule.remaining_quantity,rule.stop_loss_price,rule.take_profit_price
+              from trading.protective_exit_rules rule
+              join trading.orders origin on origin.order_id=rule.origin_order_id
+              join trading.order_intents intent on intent.order_intent_id=origin.order_intent_id
+              join trading.accounts account on account.account_id=rule.account_id
+             where rule.instrument_id=$1 and rule.state='ACTIVE' and rule.created_at<=$2
+               and rule.tenant_id=$3::uuid and intent.tenant_id=$3::uuid and account.tenant_id=$3::uuid
+               and intent.quote_snapshot->>'provider_id'=$4 and intent.quote_snapshot->>'timeframe'=$5
+             for update of rule skip locked
             """,
             bar.instrument_id,
-            bar.open_time,
+            bar.open_time,LOCAL_TENANT_ID,bar.source.provider_id,bar.timeframe.value,
         )
         matched = 0
         for rule in rules:
