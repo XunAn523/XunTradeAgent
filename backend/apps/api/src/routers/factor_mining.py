@@ -44,6 +44,30 @@ def queue(services:FactorMiningServices):
     return services.repository
 
 
+@router.post("/preflight")
+async def preflight_request(request:MiningRequest,services:FactorMiningServices=Depends(get_factor_mining_services)):
+    if services.preflight is None or not services.enabled:
+        raise HTTPException(status_code=409,detail="Factor preflight requires the enabled PostgreSQL research service")
+    try:
+        await authorize_request(request,services)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    return await services.preflight.inspect(request)
+
+
+async def authorize_request(request,services):
+    if request.source:
+        await authorize_source(services.database_url,request.source.provider_id,request.source.instrument_id.split(":",1)[0],DataUse.FACTOR)
+        instrument=request.source.instrument_id
+    else:
+        snapshot=await services.snapshots.authorize(str(request.snapshot_id),DataUse.FACTOR)
+        if len(snapshot["members"])!=1 or snapshot["members"][0]["timeframe"]!="1d":
+            raise ValueError("F1 requires a single instrument daily snapshot")
+        instrument=snapshot["members"][0]["instrument_id"]
+    if request.validation.evaluation_scope=="FORMAL_RESEARCH" and not re.fullmatch(r"EQUITY:CN\.SSE:(600|601|603|605)\d{3}",instrument):
+        raise ValueError("formal F1 currently supports normal SSE main-board daily inputs")
+
+
 @router.post("/runs",status_code=201)
 async def create_run(request:MiningRequest,key:str=Header(alias="Idempotency-Key",min_length=8,max_length=160),
                      services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
@@ -54,16 +78,7 @@ async def create_run(request:MiningRequest,key:str=Header(alias="Idempotency-Key
     if previous:
         return {"run":previous}
     try:
-        if request.source:
-            await authorize_source(services.database_url,request.source.provider_id,request.source.instrument_id.split(":",1)[0],DataUse.FACTOR)
-            instrument=request.source.instrument_id
-        else:
-            snapshot=await services.snapshots.authorize(str(request.snapshot_id),DataUse.FACTOR)
-            if len(snapshot["members"])!=1 or snapshot["members"][0]["timeframe"]!="1d":
-                raise ValueError("F1 requires a single instrument daily snapshot")
-            instrument=snapshot["members"][0]["instrument_id"]
-        if request.validation.evaluation_scope=="FORMAL_RESEARCH" and not re.fullmatch(r"EQUITY:CN\.SSE:(600|601|603|605)\d{3}",instrument):
-            raise ValueError("formal F1 currently supports normal SSE main-board daily inputs")
+        await authorize_request(request,services)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     return {"run":await repository.create(request,key)}

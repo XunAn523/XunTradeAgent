@@ -1,6 +1,7 @@
 """Compose the durable F1 queue independently of legacy research routes."""
 from dataclasses import dataclass
 import os
+from pathlib import Path
 
 from apps.mvp_service.config import MvpResearchSettings
 from apps.mvp_service.bootstrap import build_artifact_store
@@ -16,6 +17,7 @@ class FactorMiningServices:
     database_url: str
     enabled: bool
     library: FactorLibrary | None = None
+    preflight: object | None = None
 
     async def close(self):
         if self.repository is not None:
@@ -31,4 +33,11 @@ def build_factor_mining_services(snapshots) -> FactorMiningServices:
         raise ValueError("FACTOR_MINING_ENABLED must be 0 or 1")
     repository=PostgresMiningRepository(settings.database_url) if settings.backend=="postgres" else None
     library=FactorLibrary(repository,MiningArtifacts(settings.database_url,build_artifact_store(settings)),snapshots) if repository else None
-    return FactorMiningServices(repository,snapshots,settings.database_url,switch in {"1","true"},library)
+    if repository is not None:
+        from apps.factor_mining_service.worker import preparation_environment
+        from platforms.factor_hub.application.preflight_service import FactorPreflightService
+        preflight=FactorPreflightService(repository,environment=preparation_environment(settings),
+            directory=Path(__file__).resolve().parents[2]/"var/factor_preflight")
+    else:
+        preflight=None
+    return FactorMiningServices(repository,snapshots,settings.database_url,switch in {"1","true"},library,preflight)
