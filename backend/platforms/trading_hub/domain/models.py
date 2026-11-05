@@ -136,5 +136,6 @@ class BrokerOrder:
             "quote": self.intent.quote.to_dict(),
             "submitted_at": self.submitted_at.isoformat(),
             "broker_order_id": self.broker_order_id,
+            "client_order_id": self.intent.client_order_id,
             "message": self.message,
         }

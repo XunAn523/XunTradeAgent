@@ -187,3 +187,5 @@ A35 另以真实冻结 checkpoint 复验物理缺失、物理损坏及配置变�
 模板协议状态更新为 PASSED。实际 `formal_mining_enabled` 依赖显式开关和 PG 持久化，默认仍关闭；结构校验只返回配置校验结果。正式发布继续要求当前授权、FORMAL_RESEARCH 独立报告、原执行器、物理 SHA 及 v3 运行证明。旧记录/收据可读，AlphaMaster 新搜索保持 NOT_ENABLED。
 
 根目录、前后端 README、功能设计、合同和主计划同步更新。TypeScript/生产构建通过，JS 433.76 kB / gzip 134.24 kB、CSS 241.93 kB；差异检查通过。本批实现为本记录所在提交，远端全量结果随后补录。S05/F1 通过；S06 Paper 共用记账、S07 自动路由与完整故障矩阵、S08 整体性能及 G01–G10 联合收尾仍继续实施。
+
+F1 首版提交 `b61b8a9` 的 [Actions 42124750217](https://github.com/XunAn523/XunTradeAgent/actions/runs/42124750217) 六个任务全部成功，包含请求完整性补验、四项浏览器、PG、ClickHouse 和真实 Kafka。F1 模板范围通过状态确认。

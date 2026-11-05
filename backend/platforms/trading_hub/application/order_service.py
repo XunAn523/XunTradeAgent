@@ -54,6 +54,13 @@ class TradingOrderService:
     async def list_orders(self, broker_id: str) -> list[dict[str, object]]:
         return [order.to_dict() for order in await self._brokers.create(broker_id).list_orders()]
 
+    async def existing(self,broker_id: str,intent:OrderIntent):
+        lookup=getattr(self._brokers.create(broker_id),'existing',None)
+        if lookup is None:
+            return None
+        order=await lookup(intent)
+        return order.to_dict() if order is not None else None
+
     async def submit(self, command: SubmitOrder) -> dict[str, object]:
         adapter = self._brokers.create(command.broker_id)
         capability = adapter.capability()

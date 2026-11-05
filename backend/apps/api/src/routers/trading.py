@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
+from datetime import datetime,timezone
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
@@ -102,6 +103,10 @@ async def _intent_from_request(
         observed_at=quote_result.observed_at,
         source_hash=sha256(quote_material.encode("utf-8")).hexdigest()[:20],
     )
+    return _intent_with_quote(request,quote,client_order_id)
+
+
+def _intent_with_quote(request:SubmitOrderRequest,quote:QuoteSnapshot,client_order_id:str|None) ->OrderIntent:
     quantity = _decimal(request.quantity, "quantity", required=True)
     if quantity is None:
         raise TradingOrderValidationError("quantity is required")
@@ -202,7 +207,12 @@ async def submit_order(
     market_services: MarketGatewayServices = Depends(get_market_services),
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=120),
 ) -> dict[str, object]:
-    intent = await _intent_from_request(request, market_services, idempotency_key)
     broker_id = await _resolve_broker_id(request, trading_services)
+    identity=_intent_with_quote(request,QuoteSnapshot(request.provider_id,request.instrument_id,request.quote_timeframe,
+        Decimal('1'),datetime(1970,1,1,tzinfo=timezone.utc),'identity-only'),idempotency_key)
+    existing=await trading_services.orders.existing(broker_id,identity)
+    if existing is not None:
+        return {'order':existing}
+    intent = await _intent_from_request(request, market_services, idempotency_key)
     order = await trading_services.orders.submit(SubmitOrder(broker_id, intent))
     return {"order": order}
