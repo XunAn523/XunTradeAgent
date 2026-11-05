@@ -6,7 +6,7 @@
 
 MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
-已验收策略保存、独立环境和 CI；数据用途及快照边界正在分批验收。因子独立评价、自定义策略执行和完整 Paper 恢复仍按优化文档推进。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
+已验收策略保存、独立环境和 CI、数据用途及快照边界。因子独立评价、自定义策略执行和完整 Paper 恢复仍按优化文档推进。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
 
 主要目录：
 

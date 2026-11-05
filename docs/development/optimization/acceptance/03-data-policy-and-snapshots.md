@@ -14,7 +14,7 @@
 
 ## S03.1、S03.2、S03.3、S03.5、S03.6
 
-补录日期：2026 年 11 月 6 日。本机验收通过，等待本批远端 CI 后判定主步骤。实现身份见本记录所在提交。
+补录日期：2026 年 11 月 6 日。本机及远端 CI 通过，S03.1 至 S03.6 通过。实现提交 `cfbcd6a`。
 
 | 条目 | 操作和实际结果 |
 | --- | --- |
@@ -31,3 +31,5 @@
 验证还修复了文件产物 URI 在 Linux 丢失根目录的问题；包含中文和空格的路径在跨平台 CI 复验。新的来源证明不将旧基线或 AlphaMaster 验证结果升级为第五步的新独立评价。F1 预检可供后续搜索和独立评价共用，完整发布门槛仍由第五步验收。
 
 复验入口见[数据用途与预检](../../data-use-and-preflight.md)、`backend/tests/contract/test_data_use_policy.py`、`test_research_input_preflight.py` 和 `backend/tests/integration/test_snapshot_provenance.py`。本机运行日志、截图和产物保存在忽略的 `backend/var/validation/`。基础 CI、PG 及浏览器、ClickHouse 分别核对结果，未执行可选 AlphaMaster 训练。
+
+提交 `cfbcd6a` 的 [Actions 42061056795](https://github.com/XunAn523/XunTradeAgent/actions/runs/42061056795) 全部五个任务成功：Linux/Windows 基础测试、前端构建、PG/浏览器及 ClickHouse；PG 任务从空库迁移并完成来源证明、旧记录、权限收紧、并发 profile 和重启复验。
