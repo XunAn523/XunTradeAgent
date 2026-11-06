@@ -13,7 +13,9 @@ import json
 from collections.abc import Callable
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+import httpx
+
+from platforms.agent_trading_hub.adapters.llm.http_transport import ModelHttpTransport, ModelHttpResponseError, decode_json_object
 
 from platforms.agent_trading_hub.application.analysis_validation import (
     validate_decision,
@@ -33,9 +35,8 @@ class OpenAICompatibleTwoStageEngine:
     """Sequential Stage 1 diagnosis and Stage 2 decision with bounded retries.
 
     ``base_url`` accepts either an OpenAI-compatible API root (ending in
-    ``/v1``) or the complete ``/chat/completions`` URL.  The HTTP implementation
-    deliberately uses the Python standard library to keep the backend's core
-    dependency surface small.
+    ``/v1``) or the complete ``/chat/completions`` URL. Native async HTTP
+    bounds each attempt and releases the actual network connection on cancel.
     """
 
     engine_id = "openai_compatible_two_stage_v1"
@@ -76,6 +77,7 @@ class OpenAICompatibleTwoStageEngine:
         self._request_profile = self._resolve_request_profile(normalized_profile, self._endpoint, model)
         self._api_model = self._resolve_api_model(model)
         self._request_json = request_json
+        self._http = ModelHttpTransport(self._endpoint, api_key, self._api_model, timeout_seconds)
 
     async def diagnose(
         self,
@@ -188,6 +190,7 @@ class OpenAICompatibleTwoStageEngine:
         correction: str | None = None
         last_validation_error: AgentTradeSignalInvalidError | None = None
         for attempt in range(1, self._max_attempts + 1):
+            response_text = None
             messages = [
                 {"role": "system", "content": system},
                 {
@@ -218,7 +221,7 @@ class OpenAICompatibleTwoStageEngine:
                     }
                 )
                 continue
-            except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, json.JSONDecodeError, httpx.HTTPError) as exc:
                 transport_detail = self._transport_detail(exc)
                 audits.append(
                     {
@@ -226,6 +229,7 @@ class OpenAICompatibleTwoStageEngine:
                         "prompt": messages,
                         "transport_error": type(exc).__name__,
                         "transport_detail": transport_detail,
+                        "response_text": response_text,
                     }
                 )
                 if attempt == self._max_attempts:
@@ -264,60 +268,15 @@ class OpenAICompatibleTwoStageEngine:
         }
 
     async def _complete(
-        self,
-        messages: list[dict[str, str]],
-        *,
-        on_progress: EngineProgressCallback | None,
+        self, messages: list[dict[str, str]], *, on_progress: EngineProgressCallback | None,
     ) -> tuple[dict[str, Any], str]:
-        """Complete a stage through SSE when a real provider is in use.
-
-        PA_Agent's WorkBuddy route is stream-only.  More generally, using SSE
-        here lets the browser render the visible structured response while a
-        stage is running.  ``request_json`` stays synchronous for deterministic
-        unit tests and for embedders that provide an in-process fake client.
-        """
         if self._request_json is not None:
-            response = await asyncio.to_thread(self._post_json, self._payload(messages))
+            # Bounded, cooperative in-process substitutes only. Runtime model
+            # providers use cancellable network IO, never an HTTP worker thread.
+            async with asyncio.timeout(self._timeout_seconds):
+                response = await asyncio.to_thread(self._request_json, self._payload(messages))
             return self._response_content(response)
-
-        return await self._stream_complete(messages, on_progress=on_progress)
-
-    async def _stream_complete(
-        self,
-        messages: list[dict[str, str]],
-        *,
-        on_progress: EngineProgressCallback | None,
-    ) -> tuple[dict[str, Any], str]:
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[EngineStreamDelta] = asyncio.Queue()
-
-        def receive(delta: EngineStreamDelta) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, delta)
-
-        request_task = asyncio.create_task(
-            asyncio.to_thread(self._post_stream, self._payload(messages, stream=True), receive),
-        )
-        try:
-            while not request_task.done() or not queue.empty():
-                try:
-                    delta = await asyncio.wait_for(queue.get(), timeout=0.08)
-                except TimeoutError:
-                    continue
-                if on_progress is not None:
-                    await on_progress(delta)
-            response, response_text = await request_task
-            # ``to_thread`` schedules callbacks from a worker thread.  Yield
-            # once after its completion so the final queued fragment cannot be
-            # overtaken by the task-completion notification.
-            await asyncio.sleep(0)
-            while not queue.empty():
-                delta = queue.get_nowait()
-                if on_progress is not None:
-                    await on_progress(delta)
-            return response, response_text
-        finally:
-            if not request_task.done():
-                request_task.cancel()
+        return await self._http.complete(self._payload(messages, stream=True), on_progress)
 
     def _payload(self, messages: list[dict[str, str]], *, stream: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -342,96 +301,6 @@ class OpenAICompatibleTwoStageEngine:
             raise ValueError("LLM response contains no JSON content")
         return response, content
 
-    def _post_json(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if self._request_json is not None:
-            return self._request_json(payload)
-        request = Request(
-            self._endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-            method="POST",
-        )
-        with urlopen(request, timeout=self._timeout_seconds) as response:  # noqa: S310 - explicit configured endpoint
-            return json.loads(response.read().decode("utf-8"))
-
-    def _post_stream(
-        self,
-        payload: dict[str, Any],
-        on_delta: Callable[[EngineStreamDelta], None],
-    ) -> tuple[dict[str, Any], str]:
-        """Read OpenAI-style SSE without exposing hidden reasoning tokens.
-
-        Some model gateways provide ``reasoning_content`` separately.  It is
-        intentionally retained only as a character count in the server audit;
-        client events receive the ordinary visible ``content`` stream.
-        """
-        request = Request(
-            self._endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-                "Accept": "text/event-stream",
-            },
-            method="POST",
-        )
-        response_id = ""
-        response_model = self._api_model
-        usage: dict[str, Any] = {}
-        content_parts: list[str] = []
-        reasoning_char_count = 0
-        with urlopen(request, timeout=self._timeout_seconds) as response:  # noqa: S310 - explicit configured endpoint
-            for raw_line in response:
-                line = raw_line.decode("utf-8").strip()
-                if not line.startswith("data:"):
-                    continue
-                encoded = line[5:].strip()
-                if not encoded or encoded == "[DONE]":
-                    if encoded == "[DONE]":
-                        break
-                    continue
-                chunk = json.loads(encoded)
-                if not isinstance(chunk, dict):
-                    continue
-                response_id = str(chunk.get("id") or response_id)
-                response_model = str(chunk.get("model") or response_model)
-                chunk_usage = chunk.get("usage")
-                if isinstance(chunk_usage, dict):
-                    usage = chunk_usage
-                choices = chunk.get("choices")
-                if not isinstance(choices, list) or not choices:
-                    continue
-                first = choices[0]
-                if not isinstance(first, dict):
-                    continue
-                delta = first.get("delta")
-                if not isinstance(delta, dict):
-                    continue
-                reasoning = delta.get("reasoning_content")
-                if isinstance(reasoning, str):
-                    reasoning_char_count += len(reasoning)
-                visible = delta.get("content")
-                if isinstance(visible, str) and visible:
-                    content_parts.append(visible)
-                    on_delta(EngineStreamDelta(channel="content", text=visible))
-
-        content = "".join(content_parts)
-        if not content.strip():
-            raise ValueError("LLM stream contains no visible JSON content")
-        return (
-            {
-                "id": response_id,
-                "model": response_model,
-                "usage": usage,
-                "reasoning_char_count": reasoning_char_count,
-            },
-            content,
-        )
-
     @staticmethod
     def _resolve_request_profile(profile: str, endpoint: str, model: str) -> str:
         """Infer PA_Agent's WorkBuddy route without coupling it to one key."""
@@ -454,12 +323,12 @@ class OpenAICompatibleTwoStageEngine:
             return normalized[len(prefix):].strip() or "auto"
         return "auto" if normalized.casefold() == "openclaw_wb" else normalized
 
-    @staticmethod
-    def _transport_detail(error: Exception) -> str:
+    def _transport_detail(self, error: Exception) -> str:
         """Expose a bounded, secret-free upstream diagnosis to the operator."""
-        if isinstance(error, HTTPError):
+        if isinstance(error, (HTTPError, ModelHttpResponseError)):
+            code = error.status if isinstance(error, ModelHttpResponseError) else error.code
             try:
-                body = error.read().decode("utf-8", errors="replace").strip()
+                body = error.body if isinstance(error, ModelHttpResponseError) else error.read(16384).decode("utf-8", errors="replace").strip()
             except OSError:
                 body = ""
             if body:
@@ -468,11 +337,11 @@ class OpenAICompatibleTwoStageEngine:
                     if isinstance(parsed, dict):
                         message = parsed.get("message") or parsed.get("msg") or parsed.get("error")
                         if isinstance(message, str):
-                            return f"HTTP {error.code}: {message[:240]}"
+                            return f"HTTP {code}: {message.replace(self._api_key, '<redacted>')[:240]}"
                 except json.JSONDecodeError:
                     pass
-            return f"HTTP {error.code}"
-        return f"{type(error).__name__}: {str(error)[:240]}"
+            return f"HTTP {code}"
+        return f"{type(error).__name__}: {str(error).replace(self._api_key, '<redacted>')[:240]}"
 
     @staticmethod
     def _parse_object(content: str) -> dict[str, Any]:
@@ -481,7 +350,7 @@ class OpenAICompatibleTwoStageEngine:
             cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else ""
             if cleaned.endswith("```"):
                 cleaned = cleaned[:-3]
-        parsed = json.loads(cleaned)
+        parsed = decode_json_object(cleaned)
         if not isinstance(parsed, dict):
             raise ValueError("LLM response must be a JSON object")
         return parsed

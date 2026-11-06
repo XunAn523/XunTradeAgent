@@ -2,13 +2,15 @@
 
 目标是让 API、工作进程、测试和前端构建使用明确的环境，并能在没有本机注册表、历史依赖和真实账户配置的机器上重复验证。
 
-## 现状与影响
+## 初始现状与影响
 
 `backend/pyproject.toml` 要求 Python ≥3.11，本机默认 `python` 实际为 3.10，而已有测试在显式指定 Python 3.11 时通过。`start_local_api.ps1` 和 `start_local_workers.ps1` 直接调用 `python`，可能选到不满足项目要求的解释器。
 
 前端已有 `pnpm-lock.yaml`。本次首次构建因本地 TypeScript 入口缺失而失败，按锁文件重建 `node_modules` 后恢复。后端目前没有依赖锁文件，`dev` 依赖也没有显式声明 API 测试使用的 `httpx`。`.github/workflows` 目前只有占位文件。
 
 配置加载会读取 `backend/.env.local` 以及 Windows 用户环境。测试如果没有显式隔离，就可能继承 PostgreSQL、ClickHouse 或外部模型配置。
+
+当前环境已使用 `uv.lock`、统一解释器、隔离配置和强制真实服务 CI；详见本步验收。G08 模型传输使用可取消的异步 HTTP 后，`httpx` 从 dev 组移至运行依赖，锁定版本仍为 0.28.1，其他解析包版本不变。基础安装就包含模型客户端，不再依赖安装测试 extras 才能运行该适配；运行时仍默认使用 deterministic，安装依赖不会启用或调用远程模型。
 
 ## 涉及代码
 
