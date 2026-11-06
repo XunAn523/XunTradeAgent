@@ -17,6 +17,9 @@ import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.streaming.api.CheckpointingMode;
 import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
+import org.apache.flink.streaming.api.datastream.CustomSinkOperatorUidHashes;
+import org.apache.flink.streaming.api.environment.CheckpointConfig;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.streaming.api.functions.sink.RichSinkFunction;
@@ -55,29 +58,39 @@ public final class MarketBarNormalizer {
 
     public static void main(String[] args) throws Exception {
         ParameterTool parameters = ParameterTool.fromArgs(args);
+        StreamExecutionEnvironment environment = StreamExecutionEnvironment.getExecutionEnvironment();
+        build(environment, parameters);
+        environment.execute("xuntradeagent-market-bar-normalizer-v1");
+    }
+
+    static void build(StreamExecutionEnvironment environment, ParameterTool parameters) {
         String bootstrap = parameters.get("bootstrap-servers", "kafka:19092");
         String clickHouse = parameters.get("clickhouse-http-url", "http://clickhouse:8123");
         String clickHouseUser = parameters.get("clickhouse-user", "xuntradeagent");
         String clickHousePassword = parameters.get("clickhouse-password", "xuntradeagent_dev_only");
         String groupId = parameters.get("group-id", "xuntrade-flink-normalize-bars-v2");
 
-        StreamExecutionEnvironment environment = StreamExecutionEnvironment.getExecutionEnvironment();
-        environment.enableCheckpointing(30_000L, CheckpointingMode.EXACTLY_ONCE);
-        environment.getCheckpointConfig().setMinPauseBetweenCheckpoints(5_000L);
+        long checkpointInterval=parameters.getLong("checkpoint-interval-ms",30_000L);
+        if(checkpointInterval<200 || checkpointInterval>300_000)throw new IllegalArgumentException("checkpoint interval must be 200..300000 ms");
+        environment.enableCheckpointing(checkpointInterval, CheckpointingMode.EXACTLY_ONCE);
+        environment.getCheckpointConfig().setMinPauseBetweenCheckpoints(Math.min(5_000L,checkpointInterval/2));
+        if(parameters.getBoolean("retain-checkpoints",false))
+            environment.getCheckpointConfig().enableExternalizedCheckpoints(CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION);
 
         KafkaSource<String> source = KafkaSource.<String>builder()
                 .setBootstrapServers(bootstrap)
                 .setTopics("market.raw.normalized.v1")
                 .setGroupId(groupId)
                 .setStartingOffsets(OffsetsInitializer.earliest())
-                .setValueOnlyDeserializer(new SimpleStringSchema())
+                .setValueOnlyDeserializer(new CanonicalInput.WireSchema())
                 .build();
 
-        DataStream<NormalizedBar> accepted = environment
+        SingleOutputStreamOperator<NormalizedBar> parsed = environment
                 .fromSource(source, WatermarkStrategy.noWatermarks(), "market.raw.normalized.source")
-                .map(MarketBarNormalizer::parse)
+                .process(new CanonicalInput.Parser())
                 .returns(TypeInformation.of(NormalizedBar.class))
-                .name("validate-canonical-market-bar-v1")
+                .name("validate-canonical-market-bar-v1");
+        SingleOutputStreamOperator<NormalizedBar> accepted = parsed
                 // Forming observations remain in the gateway cache. They cannot
                 // become immutable closed facts under an unchanged revision.
                 .filter(bar -> bar.closed)
@@ -101,14 +114,28 @@ public final class MarketBarNormalizer {
         accepted
                 .map(MarketBarNormalizer::closedBarEnvelope)
                 .returns(Types.STRING)
-                .sinkTo(closedBarSink)
+                // These are the original v2 generated IDs, captured before adding
+                // rejection branches. Keep Kafka writer/committer state restorable.
+                .sinkTo(closedBarSink,CustomSinkOperatorUidHashes.builder()
+                    .setWriterUidHash("b8b3fcd71e6de6106d4dfc79b5f242da")
+                    .setCommitterUidHash("ff82e2e15040454bb46a44b2f9184b80").build())
                 .name("publish-market-bar-closed-v1");
 
-        environment.execute("xuntradeagent-market-bar-normalizer-v1");
+        KafkaSink<String> rejectedSink=KafkaSink.<String>builder().setBootstrapServers(bootstrap)
+            .setRecordSerializer(KafkaRecordSerializationSchema.<String>builder().setTopic("market.raw.rejected.v1")
+                .setKeySerializationSchema(value -> {
+                    try{return CanonicalInput.JSON.readTree(value).path("dedup_key").asText().getBytes(StandardCharsets.UTF_8);}
+                    catch(Exception invalid){throw new IllegalStateException("invalid internal rejection envelope",invalid);}
+                }).setValueSerializationSchema(new SimpleStringSchema()).build())
+            .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE).build();
+        parsed.getSideOutput(CanonicalInput.REJECTED).union(accepted.getSideOutput(CanonicalInput.REJECTED))
+            .sinkTo(rejectedSink).uid("normalizer-rejections-v1").name("publish-market-raw-rejected-v1");
+
     }
 
     static NormalizedBar parse(String serializedEnvelope) throws Exception {
         JsonNode envelope = JSON.readTree(serializedEnvelope);
+        CanonicalInput.validate(envelope);
         if (!"market.raw.normalized.v1".equals(envelope.path("event_type").asText())) {
             throw new IllegalArgumentException("unexpected input event type");
         }
@@ -127,7 +154,7 @@ public final class MarketBarNormalizer {
         JsonNode source = bar.path("source");
         requireText(source, "provider_id"); requireText(source, "provider_schema_version");
         requireText(source, "mapping_version"); requireText(source, "transformer_version");
-        return new NormalizedBar(
+        NormalizedBar normalized=new NormalizedBar(
                 requireText(envelope, "event_id"),
                 requireText(envelope, "tenant_id"),
                 requireText(payload, "asset_class"),
@@ -136,6 +163,8 @@ public final class MarketBarNormalizer {
                 requireText(bar, "open_time"), requireText(bar, "close_time"), bar.path("revision").asInt(),
                 bar.path("is_closed").asBoolean(), JSON.writeValueAsString(bar)
         );
+        normalized.inputEvidence=CanonicalInput.evidence(serializedEnvelope.getBytes(StandardCharsets.UTF_8));
+        return normalized;
     }
 
     private static String requireText(JsonNode node, String field) {
@@ -199,7 +228,7 @@ public final class MarketBarNormalizer {
     }
 
     // RFC 9562 UUIDv7 layout: 48 bits of Unix milliseconds, version 7, random tail.
-    private static UUID uuidV7() {
+    static UUID uuidV7() {
         long epochMillis = System.currentTimeMillis();
         long high = (epochMillis << 16) | 0x7000L | ThreadLocalRandom.current().nextLong(0x1000L);
         long low = ThreadLocalRandom.current().nextLong();
@@ -211,6 +240,7 @@ public final class MarketBarNormalizer {
         public String eventId; public String tenantId; public String assetClass; public String providerId; public String instrumentId;
         public String timeframe; public String openTime; public String closeTime; public int revision;
         public boolean closed; public String barJson;
+        public String inputEvidence;
         public NormalizedBar() { }
         public NormalizedBar(String eventId, String tenantId, String assetClass, String providerId, String instrumentId, String timeframe,
                              String openTime, String closeTime, int revision, boolean closed, String barJson) {
@@ -234,7 +264,7 @@ public final class MarketBarNormalizer {
                 seenRevisions.put(identity, hash);
                 out.collect(bar);
             } else if (!previous.equals(hash)) {
-                throw new IllegalStateException("conflicting canonical payload for an existing revision");
+                context.output(CanonicalInput.REJECTED,CanonicalInput.rejection(bar.inputEvidence,"REVISION_CONFLICT",bar));
             }
             // Equal revision + hash is an idempotent Kafka replay and is ignored.
         }
@@ -261,8 +291,8 @@ public final class MarketBarNormalizer {
             // a small subset of records as zero during replay.
             row.put("open", decimal(bar, "open")); row.put("high", decimal(bar, "high"));
             row.put("low", decimal(bar, "low")); row.put("close", decimal(bar, "close"));
-            if (bar.path("volume").isNull()) row.putNull("volume"); else row.put("volume", decimal(bar, "volume"));
-            if (bar.path("turnover").isNull()) row.putNull("turnover"); else row.put("turnover", decimal(bar, "turnover"));
+            if (!bar.hasNonNull("volume")) row.putNull("volume"); else row.put("volume", decimal(bar, "volume"));
+            if (!bar.hasNonNull("turnover")) row.putNull("turnover"); else row.put("turnover", decimal(bar, "turnover"));
             row.put("price_currency", bar.path("price_currency").asText()); row.put("price_basis", bar.path("price_basis").asText());
             row.put("volume_unit", bar.path("volume_unit").asText()); row.put("is_closed", normalized.closed ? 1 : 0);
             row.put("quality_status", bar.path("quality_status").asText()); row.put("source_hash", sha256(normalized.barJson)); row.put("ingested_at", CLICKHOUSE_TIME.format(Instant.now()));
@@ -273,22 +303,20 @@ public final class MarketBarNormalizer {
             connection.setRequestProperty("Content-Type", "application/json");
             String credentials = java.util.Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
             connection.setRequestProperty("Authorization", "Basic " + credentials);
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(JSON.writeValueAsBytes(row)); output.write('\n');
-            }
-            int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) {
-                String detail = "";
-                try (InputStream error = connection.getErrorStream()) {
-                    if (error != null) detail = new String(error.readNBytes(512), StandardCharsets.UTF_8).replaceAll("[\\r\\n]+", " ");
+            try {
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(JSON.writeValueAsBytes(row)); output.write('\n');
                 }
-                throw new IllegalStateException("ClickHouse returned HTTP " + status + ": " + detail);
-            }
-            connection.disconnect();
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    try (InputStream error = connection.getErrorStream()) {if(error!=null)error.readNBytes(512);}
+                    throw new IllegalStateException("ClickHouse returned HTTP " + status);
+                }
+            } finally {connection.disconnect();}
         }
 
         private static BigDecimal decimal(JsonNode row, String field) {
-            return new BigDecimal(requireText(row, field));
+            return new BigDecimal(requireText(row, field)).stripTrailingZeros().setScale(10,java.math.RoundingMode.UNNECESSARY);
         }
     }
 }

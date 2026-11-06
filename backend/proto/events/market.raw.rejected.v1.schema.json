@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/market.raw.rejected.v1.schema.json",
+  "title": "Durable normalizer input rejection v1",
+  "allOf": [{ "$ref": "event-envelope.v1.schema.json" }],
+  "properties": {
+    "event_type": { "const": "market.raw.rejected.v1" },
+    "schema_version": { "const": 1 },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason_code", "source_topic", "input_encoding", "input_bytes", "input_sha256", "input_retained", "input_base64"],
+      "properties": {
+        "reason_code": { "enum": ["TOMBSTONE", "INPUT_TOO_LARGE", "INVALID_UTF8", "INVALID_EVENT", "UNSUPPORTED_STORAGE_VALUE", "REVISION_CONFLICT"] },
+        "source_topic": { "const": "market.raw.normalized.v1" },
+        "input_encoding": { "const": "BASE64_RAW" },
+        "input_bytes": { "type": "integer", "minimum": 0 },
+        "input_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "input_retained": { "type": "boolean" },
+        "input_base64": { "type": ["string", "null"], "maxLength": 349528 }
+      },
+      "allOf": [{
+        "if": { "properties": { "input_retained": { "const": true } } },
+        "then": { "properties": { "input_base64": { "type": "string" }, "input_bytes": { "maximum": 262144 } } },
+        "else": { "properties": { "input_base64": { "type": "null" } } }
+      }]
+    }
+  }
+}

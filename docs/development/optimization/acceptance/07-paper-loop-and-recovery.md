@@ -198,3 +198,13 @@ Flink 切换提交 `66e5050` 的 [Actions 42141190692](https://github.com/XunAn5
 最终完整非浏览器回归 `502 passed, 1 skipped, 6 deselected`，354.09 秒，包含实际 Kafka 只读积压及全部 PG 路由/恢复。唯一跳过为本机独立 ClickHouse，六项浏览器由 CI 执行，本地本批新增浏览器已单独通过。差异检查通过；本批代码为本记录所在提交，远端结果推送后登记。
 
 管理与观测提交 `b520c34` 的 [Actions 42163674818](https://github.com/XunAn523/XunTradeAgent/actions/runs/42163674818) 八个任务全部成功，包括 Kafka 实际积压、全部六项浏览器和两平台 Java 状态测试。
+
+## P07-A08 前置：Flink 原始输入隔离
+
+新增有界原文字节捕获、严格 Canonical 校验和 `market.raw.rejected.v1`，无效输入及修订冲突不会覆盖既有事实或阻塞下一条有效记录。下游写入异常仍使作业失败，不能误作坏输入跳过。修复原始 Schema 缺少 DTO 实际字段 `derived_from_timeframe`。部署顺序、存储精度边界、证据和回退限制见[输入隔离合同](../../normalizer-input.md)。
+
+本地 Java 17 / 校验后的 Maven 3.10.0：`mvn -B -ntp verify` 七项通过（6.991 秒），包含真实 keyed state 快照恢复、原始字节/空值/超限、后续有效输入、存储越界、下游失败传播及原 v2 四个有状态 operator 的最终 JobGraph 身份。首次拓扑检查发现新分支改变了原 committer 自动 ID，已显式固定原 writer/committer hash 后通过，没有通过丢弃状态规避。
+
+Python Schema/事件合同十项通过（0.21 秒）；真实 PG/Kafka 消费、因子传输、策略路由和成交观测相关二十一项通过（39.67 秒）。原文未知 tenant 在隔离 envelope 中省略，未放宽公共 envelope 的租户类型。新 Schema 已加入 CI 合同路径，compose 显式创建隔离主题。
+
+本批为组件前置验收，尚不把 P07-A08 或 S07 主步骤标为通过；实际 Flink/Kafka 隔离输出、旧集群 savepoint 升级及 P07-A01 至 A10 联合故障基线继续实施。原应用数据库和既有服务未更改。本批代码为本记录所在提交，远端结果推送后登记。

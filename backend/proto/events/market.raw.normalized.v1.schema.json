@@ -28,6 +28,7 @@
                 "price_currency": { "type": "string" }, "price_basis": { "type": "string" },
                 "volume_unit": { "type": "string" }, "is_closed": { "type": "boolean" },
                 "revision": { "type": "integer", "minimum": 1 }, "quality_status": { "type": "string" },
+                "derived_from_timeframe": { "type": ["string", "null"] },
                 "source": {
                   "type": "object",
                   "required": ["provider_id", "provider_schema_version", "mapping_version", "transformer_version"],

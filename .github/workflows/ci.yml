@@ -232,4 +232,4 @@ jobs:
           version: "0.13.7"
       - run: uv sync --locked --extra dev --extra events --extra storage
       - run: uv run --no-sync python -m scripts.migrate
-      - run: uv run --no-sync python -m pytest -q tests/integration/test_kafka_consumption.py tests/integration/test_factor_events_transport.py tests/integration/test_paper_strategy_routing.py tests/integration/test_paper_observations.py tests/contract/test_factor_event_contracts.py
+      - run: uv run --no-sync python -m pytest -q tests/integration/test_kafka_consumption.py tests/integration/test_factor_events_transport.py tests/integration/test_paper_strategy_routing.py tests/integration/test_paper_observations.py tests/contract/test_factor_event_contracts.py tests/contract/test_normalizer_event_contracts.py
