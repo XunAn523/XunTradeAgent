@@ -244,3 +244,9 @@ CI 新增必需的 `Real Flink and Paper pipeline`，独立 PG 16、Kafka 3.8、
 新增真实 API/PG/Edge 浏览器场景通过（13.25 秒），展示真实 HTTP 探测的检查点摘要，作业失败后刷新清除旧摘要；其他依赖不可用时整体仍未就绪，没有以一项 Flink UP 掩盖其他故障。1440×1100 与 390×844 截图核对，路径不泄露，段落窄屏换行。TypeScript、生产构建和十路由预算通过，最大冷路由 95629 字节，低于原 132750 字节。整条财务基线与故障矩阵尚未通过，不以这批健康组件代替。本批为本记录所在提交，基础回归和远端结果随后登记。
 
 最终基础后端 `344 passed, 201 deselected`（20.35 秒），差异检查通过。无需新增数据库迁移，默认演示开关仍关闭。联合任务同时保留失败时的小型业务状态和其独立 worker 日志，金融标准不变；远端随后复验。
+
+### HTTP 响应完成后的跨平台生命周期修复
+
+`d8ef679` 的 [Actions 42178724319](https://github.com/XunAn523/XunTradeAgent/actions/runs/42178724319) Linux 基础任务暴露 HTTP/1.0 响应完成后 socket 已关闭的差异：下一轮读取前继续 settimeout 导致 Bad file descriptor；Windows 矩阵因此自动取消，本轮不能记为通过。现先检查 response.isclosed，完成后不再操作 transport，原一秒/1 MiB 及慢速读取期限不变。
+
+新增真实本地 HTTP 场景，显式模拟完成 Content-Length 后立即释放 socket 的 Linux 行为。隔离加载原 `d8ef679` 时，新回归确实以同一 Bad file descriptor 失败（0.18 秒），当前十四项 Flink 合同通过（1.33 秒）；健康及真实 PG 相关二十六项通过（16.84 秒）。独立修复后 push，再由两个平台复验。联合财务任务本轮在前置的全分区提交观察处超时，尚未产生新财务诊断；空闲分区和真实历史精度继续独立排查，不放宽金额或消费规则。

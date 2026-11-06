@@ -38,6 +38,7 @@ def read_json(base_url,path):
             raise FlinkResponseInvalid('Flink REST response exceeds the observation budget')
         chunks=[];size=0
         while True:
+            if response.isclosed():break
             remaining=deadline-time.monotonic()
             if remaining<=0:raise TimeoutError('Flink REST observation deadline expired')
             transport.settimeout(min(1,remaining))

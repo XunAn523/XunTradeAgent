@@ -82,6 +82,33 @@ async def test_response_size_and_absolute_deadline_are_bounded(flink_rest):
         with pytest.raises(TimeoutError):await observe_flink(flink_rest.url)
 
 
+async def test_completed_http10_response_may_release_its_socket_immediately(flink_rest,monkeypatch):
+    from apps.operations_service import flink_observation as observation
+    original=observation.http.client.HTTPConnection
+    class Transport:
+        def __init__(self,socket):self.socket=socket;self.finished=False
+        def __getattr__(self,name):return getattr(self.socket,name)
+        def settimeout(self,value):
+            if self.finished:raise OSError(9,'Bad file descriptor')
+            self.socket.settimeout(value)
+    class ImmediateClose(original):
+        def connect(self):
+            super().connect();self.sock=Transport(self.sock)
+        def getresponse(self):
+            transport=self.sock
+            response=super().getresponse()
+            read=response.read1
+            def finish(*args,**kwargs):
+                result=read(*args,**kwargs)
+                if response.length==0 or response.isclosed():
+                    response.close();transport.finished=True
+                return result
+            response.read1=finish
+            return response
+    monkeypatch.setattr(observation.http.client,'HTTPConnection',ImmediateClose)
+    assert (await observe_flink(flink_rest.url))['state']=='RUNNING'
+
+
 async def test_runtime_exposes_only_job_summary_and_safe_error_class(flink_rest,tmp_path):
     from apps.operations_service.bootstrap import RuntimeOperations
     from apps.market_gateway.config import MarketGatewaySettings
