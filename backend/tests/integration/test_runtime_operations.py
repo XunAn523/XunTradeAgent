@@ -219,10 +219,10 @@ async def test_fresh_workers_cannot_hide_a_dead_or_stale_flink_job(fresh_databas
             assert 'xuntrade_runtime_flink_checkpoint_age_seconds' not in runtime_metrics(dead).decode()
             flink_rest.jobs[0]['state']='RUNNING'
             completed=flink_rest.checkpoints['latest']['completed']
-            completed['end_timestamp']=int((time.time()-121)*1000)
+            completed['latest_ack_timestamp']=int((time.time()-121)*1000)
             stale=await service.status()
             assert stale['status']=='not_ready'
             assert next(row for row in stale['dependencies'] if row['dependency']=='flink')['error_class']=='FlinkCheckpointStale'
-            completed['end_timestamp']=int(time.time()*1000)
+            completed['latest_ack_timestamp']=int(time.time()*1000)
             assert (await ready())['status']=='ready'
     finally:await service.close()

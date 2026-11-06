@@ -1,0 +1,26 @@
+{
+  "counts": {"restored": 0, "total": 52, "in_progress": 0, "completed": 51, "failed": 1},
+  "latest": {
+    "completed": {
+      "className": "completed",
+      "id": 51,
+      "status": "COMPLETED",
+      "is_savepoint": false,
+      "savepointFormat": null,
+      "trigger_timestamp": 1793950111928,
+      "latest_ack_timestamp": 1793950111940,
+      "checkpointed_size": 6024,
+      "state_size": 6024,
+      "end_to_end_duration": 12,
+      "alignment_buffered": 0,
+      "processed_data": 0,
+      "persisted_data": 0,
+      "num_subtasks": 3,
+      "num_acknowledged_subtasks": 3,
+      "checkpoint_type": "CHECKPOINT",
+      "tasks": {},
+      "discarded": false,
+      "external_path": "PRIVATE_CHECKPOINT_PATH"
+    }
+  }
+}

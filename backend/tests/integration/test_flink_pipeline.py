@@ -243,6 +243,7 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
             await asyncio.to_thread(launcher.start,row['component'],row['module'],settings_hash())
         async def ready():
             state=await health.status()
+            (flink.directory/'paper-readiness-observations.json').write_text(json.dumps(state,indent=2))
             return state if state['status']=='ready' else None
         initial=await wait_until(ready,seconds=40)
         assert all(row['state']=='READY' for row in initial['workers'] if row['required'])

@@ -68,7 +68,7 @@ async def observe_flink(base_url,*,now=None):
     if (not isinstance(counts,dict) or type(counts.get('completed')) is not int or counts['completed']<1
             or not isinstance(completed,dict) or completed.get('status')!='COMPLETED'):
         raise FlinkCheckpointUnavailable('A completed checkpoint is required')
-    timestamp=completed.get('end_timestamp')
+    timestamp=completed.get('latest_ack_timestamp')
     if type(timestamp) is not int or not 0<timestamp<253402300800000:
         raise FlinkResponseInvalid('Invalid checkpoint observation time')
     age=(time.time() if now is None else now)-timestamp/1000

@@ -16,7 +16,7 @@ from apps.operations_service.flink_observation import (
 def flink_rest():
     state=SimpleNamespace(jobs=[{'jid':'a'*32,'name':JOB_NAME,'state':'RUNNING'}],
         checkpoints={'counts':{'completed':2},'latest':{'completed':{
-            'status':'COMPLETED','end_timestamp':int(time.time()*1000),'external_path':'PRIVATE_CHECKPOINT_PATH'}}},
+            'status':'COMPLETED','latest_ack_timestamp':int(time.time()*1000),'external_path':'PRIVATE_CHECKPOINT_PATH'}}},
         mode='normal',requests=[])
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -66,9 +66,9 @@ async def test_incomplete_or_invalid_checkpoints_never_report_ready(flink_rest,s
     if state=='MISSING':flink_rest.checkpoints['latest']['completed']=None
     elif state=='IN_PROGRESS':completed['status']='IN_PROGRESS'
     elif state in {'STALE','FUTURE'}:
-        completed['end_timestamp']=int((time.time()+(-121 if state=='STALE' else 6))*1000)
+        completed['latest_ack_timestamp']=int((time.time()+(-121 if state=='STALE' else 6))*1000)
         expected=FlinkCheckpointStale
-    elif state=='BAD_TIMESTAMP':completed['end_timestamp']='private-incorrect-clock';expected=FlinkResponseInvalid
+    elif state=='BAD_TIMESTAMP':completed['latest_ack_timestamp']='private-incorrect-clock';expected=FlinkResponseInvalid
     else:flink_rest.checkpoints['counts']['completed']=True
     with pytest.raises(expected):await observe_flink(flink_rest.url)
 
@@ -126,3 +126,14 @@ async def test_runtime_exposes_only_job_summary_and_safe_error_class(flink_rest,
         invalid=await service._probe('flink')
         assert invalid['error_class']=='ValueError' and 'PRIVATE_' not in json.dumps(invalid)
     finally:await service.close()
+
+
+async def test_captured_flink_120_checkpoint_response_uses_native_ack_timestamp(flink_rest):
+    from pathlib import Path
+    captured=json.loads((Path(__file__).resolve().parents[1]/'fixtures/flink-1.20-completed-checkpoint.json').read_text())
+    flink_rest.checkpoints=captured
+    timestamp=captured['latest']['completed']['latest_ack_timestamp']
+    result=await observe_flink(flink_rest.url,now=timestamp/1000+3)
+    assert result['checkpoints_completed']==51 and result['checkpoint_age_seconds']==3
+    assert result['last_checkpoint_at']=='2026-11-06T07:28:31.940000+00:00'
+    assert 'PRIVATE_CHECKPOINT_PATH' not in json.dumps(result)

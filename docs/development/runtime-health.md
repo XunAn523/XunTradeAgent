@@ -68,6 +68,8 @@ python -m apps.trading_service.replay_market_worker
 
 必须恰有一个非终态的 `xuntradeagent-market-bar-normalizer-v1`，且为 RUNNING；同名作业重复运行、RESTARTING、缺失或已失败均未就绪。历史已停止/失败的作业不冒充当前实例。当前作业至少有一次 COMPLETED 检查点，完成时间距今不超过 120 秒，未来偏移不超过 5 秒；无检查点和陈旧检查点分别报告明确的异常类。首次启动等待第一份成功检查点后才可能 ready。
 
+完成时点读取原生 `latest.completed.latest_ack_timestamp`（epoch 毫秒），不能使用触发时点或不存在的 `end_timestamp`。定义见 [Flink 1.20 REST 检查点协议](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/rest_api/#jobs-jobid-checkpoints)；回归固定保留隔离 CI 的脱敏真实响应投影，历史一次 checkpoint 失败不抹去随后已完成的检查点。
+
 每个 REST 请求限制一秒和 1 MiB，逐段读取按绝对期限约束，持续慢速返回字节也不能无限续期；全部探测仍有原 2.5 秒总预算。公开 job 摘要只含作业身份、运行状态、成功次数及最后完成时点/年龄，不含 savepoint/checkpoint 文件路径。状态页展示已确认的检查点，失败后不保留旧摘要冒充当前状态。指标增加 `xuntrade_runtime_flink_checkpoint_age_seconds` 和 `xuntrade_runtime_flink_checkpoints_completed`，不可用时省略数值；原 dependency_up 的 flink 项为零。
 
 Kafka 探测同时要求 `market.raw.rejected.v1` 存在且分区 leader 可读；缺失时只报告不可用，metadata 明确禁止自动创建，也不会用新消费者组产生偏移。详细输入隔离与部署顺序见[原始输入合同](normalizer-input.md)。此处没有把隔离主题的保留条数称为未处理积压，也没有把健康失败当作自动撤销既有订单的指令。
