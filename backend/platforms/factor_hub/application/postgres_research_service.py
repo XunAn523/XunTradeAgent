@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import io
 import json
 import os
 import subprocess
@@ -31,6 +30,7 @@ from platforms.factor_hub.application.mvp_research_service import (
     ResearchDataPendingError,
     ResearchEngineUnavailableError,
 )
+from platforms.factor_hub.adapters.legacy_research_artifacts import LegacyResearchArtifacts
 from platforms.factor_hub.domain.legacy_research import deterministic_run_from_snapshot, replay_ohlc_backtest
 from platforms.factor_hub.adapters.alpha_master_runtime import alpha_master_root, profile as alpha_master_profile
 from platforms.factor_hub.application.strategy_runtime import (
@@ -40,7 +40,6 @@ from platforms.factor_hub.application.strategy_runtime import (
     positions_for_strategy,
     strategy_signal,
 )
-from platforms.shared.adapters.postgres.artifact_repository import PostgresArtifactRepository
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
 from platforms.shared.kernel.events import EventEnvelope
 from platforms.shared.kernel.ids import new_uuid7
@@ -75,12 +74,11 @@ class PostgresResearchService:
         snapshots: DatasetSnapshotService,
     ) -> None:
         self._database_url = database_url
-        self._artifact_store = artifact_store
         self._snapshots = snapshots
-        self._artifacts = PostgresArtifactRepository(database_url)
         self._outbox = PostgresOutboxRepository(database_url)
         self._pool: Any | None = None
         self._guard = asyncio.Lock()
+        self._artifact_io = LegacyResearchArtifacts(database_url, artifact_store, self._get_pool)
         self._alpha_jobs: dict[str, _AlphaRunJob] = {}
         self._alpha_jobs_guard = asyncio.Lock()
         self._alpha_finalize_guard = asyncio.Lock()
@@ -832,9 +830,9 @@ class PostgresResearchService:
             artifact_id = signal_row["signal_artifact_id"]
             if artifact_id is None:
                 continue
-            artifact = await self._artifacts.find(str(artifact_id))
-            if artifact is not None:
-                signals.append(json.loads((await self._artifact_store.open_verified(artifact)).decode("utf-8")))
+            signal = await self._artifact_io.read_json_id(str(artifact_id))
+            if signal is not None:
+                signals.append(signal)
         return {
             "strategy_id": str(row["strategy_id"]), "revision": row["current_revision"], "name": row["name"],
             "state": row["strategy_state"], "revision_state": row["revision_state"], "deployment_channel": "RESEARCH",
@@ -1157,7 +1155,7 @@ class PostgresResearchService:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self._snapshots.close()
-        await self._artifacts.close()
+        await self._artifact_io.close()
         await self._outbox.close()
         if self._pool is not None:
             await self._pool.close()
@@ -1445,68 +1443,25 @@ class PostgresResearchService:
     async def _store_parquet_artifact(
         self, aggregate_type: str, aggregate_id: str, role: str, rows: tuple[dict[str, Any], ...]
     ) -> StoredArtifact:
-        import pyarrow as pa
-        import pyarrow.parquet as pq
-
-        buffer = io.BytesIO()
-        pq.write_table(pa.Table.from_pylist(list(rows)), buffer, compression="zstd")
-        return await self._store_artifact(aggregate_type, aggregate_id, role, buffer.getvalue(), "application/x-parquet")
+        return await self._artifact_io.store_parquet(aggregate_type, aggregate_id, role, rows)
 
     async def _store_json_artifact(
         self, aggregate_type: str, aggregate_id: str, role: str, payload: dict[str, Any]
     ) -> StoredArtifact:
-        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return await self._store_artifact(aggregate_type, aggregate_id, role, raw, "application/json")
+        return await self._artifact_io.store_json(aggregate_type, aggregate_id, role, payload)
 
     async def _store_artifact(
         self, aggregate_type: str, aggregate_id: str, role: str, content: bytes, content_type: str
     ) -> StoredArtifact:
-        artifact = await self._artifact_store.put_immutable(
-            content,
-            tenant_id=LOCAL_TENANT_ID,
-            artifact_id=new_uuid7(),
-            kind=f"{aggregate_type}.{role}",
-            content_type=content_type,
-            retention_class="research-audit",
-        )
-        artifact = await self._artifacts.register(
-            artifact,
-            metadata={"aggregate_type": aggregate_type, "aggregate_id": aggregate_id, "role": role},
-        )
-        await self._link_artifact(aggregate_type, aggregate_id, role, artifact.artifact_id)
-        return artifact
+        return await self._artifact_io.store(aggregate_type, aggregate_id, role, content, content_type)
 
     async def _link_artifact(self, aggregate_type: str, aggregate_id: str, role: str, artifact_id: str) -> None:
-        pool = await self._get_pool()
-        await pool.execute(
-            """
-            insert into core.artifact_links (tenant_id, aggregate_type, aggregate_id, role, artifact_id)
-            values ($1::uuid, $2, $3, $4, $5::uuid)
-            on conflict (tenant_id, aggregate_type, aggregate_id, role) do update
-                set artifact_id = excluded.artifact_id, created_at = now()
-            """,
-            LOCAL_TENANT_ID, aggregate_type, aggregate_id, role, artifact_id,
-        )
+        await self._artifact_io.link(aggregate_type, aggregate_id, role, artifact_id)
 
     async def _read_json_artifact(
         self, aggregate_type: str, aggregate_id: str | None, role: str
     ) -> dict[str, Any] | None:
-        if not aggregate_id:
-            return None
-        pool = await self._get_pool()
-        artifact_id = await pool.fetchval(
-            """
-            select artifact_id from core.artifact_links
-             where tenant_id = $1::uuid and aggregate_type = $2 and aggregate_id = $3 and role = $4
-            """,
-            LOCAL_TENANT_ID, aggregate_type, aggregate_id, role,
-        )
-        if artifact_id is None:
-            return None
-        artifact = await self._artifacts.find(str(artifact_id))
-        if artifact is None:
-            return None
-        return json.loads((await self._artifact_store.open_verified(artifact)).decode("utf-8"))
+        return await self._artifact_io.read_json(aggregate_type, aggregate_id, role)
 
     async def _read_factor_revision_artifact(self, factor_id: str, revision: int) -> dict[str, Any] | None:
         value = await self._read_json_artifact("factor_revision", f"{factor_id}:{revision}", "result")
@@ -1520,17 +1475,7 @@ class PostgresResearchService:
             raise ValueError("legacy baseline cannot re-evaluate a different factor engine; retain its original report")
 
     async def _read_parquet_rows(self, artifact_id: str) -> tuple[dict[str, Any], ...]:
-        """Read only an artifact registered in PG and verified by its SHA-256."""
-        import pyarrow.parquet as pq
-
-        artifact = await self._artifacts.find(artifact_id)
-        if artifact is None:
-            raise ValueError("dataset snapshot Parquet artifact is unavailable")
-        raw = await self._artifact_store.open_verified(artifact)
-        rows = tuple(pq.read_table(io.BytesIO(raw)).to_pylist())
-        if not rows:
-            raise ValueError("dataset snapshot contains no bars")
-        return rows
+        return await self._artifact_io.read_parquet(artifact_id)
 
     async def _replay_backtest(
         self,

@@ -12,6 +12,8 @@ XunTradeAgent 的因子挖掘功能负责从已冻结的研究数据中搜索公
 
 `MvpResearchService` 负责内存生命周期与原展示标签，`PostgresResearchService` 负责已验证 Parquet 输入、持久化流程和事务；两者使用相同数值实现。原静态计算入口和 `replay_ohlc_backtest` 导入继续兼容。旧指标及回放语义保持原样，输出仍为 LEGACY / NOT_RUN，不提供正式发布资格；正式 F1 和含市场成本的版本回测不调用这些旧函数。持久化候选、事件和 outbox 的事务边界保持不变。训练兼容和产物适配的后续整理见 S08 验收进度。
 
+旧研究的 JSON/Parquet 序列化、不可变产物注册、aggregate/role 链接和 SHA-256 验证读取由 `adapters/legacy_research_artifacts.py` 承担，复用原 ArtifactStore 和 PG 元数据仓库。门面保留原兼容方法，按 role 或 artifact ID 读取均经过已注册元数据及校验和验证。缺失/退役 JSON 保持原空结果，缺失 Parquet 或损坏内容明确失败。适配器不创建候选、发布报告或提交 outbox；这些事务仍由门面在原连接中编排。
+
 ## 初始实现与改造目标
 
 下表保留本轮优化开始时的基线，当前实现和验收状态以以上合同及记录为准。
