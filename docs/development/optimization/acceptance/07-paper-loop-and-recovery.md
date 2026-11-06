@@ -370,3 +370,5 @@ SQL 故障在 consumer_market_effects 插入前的独立测试库触发器中暂
 `6a14853` 的 [Actions 42198510665](https://github.com/XunAn523/XunTradeAgent/actions/runs/42198510665) 其余八任务成功，联合任务 `9 passed, 1 failed`（595.55 秒）：新增真实提交前硬退出和十次事件/并发路由均已通过完整财务比较；提前通知在构造时遗漏 EventEnvelope.create 必需 dedup_key，尚未进入等待测试。为此及随后加入的受控错误输入明确填写各自事件身份，不修改生产事件合同。
 
 `89f268e` 的 [Actions 42199666835](https://github.com/XunAn523/XunTradeAgent/actions/runs/42199666835) 在 workflow 求值阶段失败，未创建任何任务。将 service ID 表达式从 job env 移至实际测试 step env；[GitHub 官方上下文表](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability) 明确 job env 不提供 job 上下文，step env 提供。服务归属校验保持原强度。两项修正独立提交并 push 后复验，未将未运行的中断测试记为通过。
+
+策略/输入提交 `7bd6e71` 的 [Actions 42199221889](https://github.com/XunAn523/XunTradeAgent/actions/runs/42199221889) 其余八任务成功，联合 `13 passed, 2 failed`（809.56 秒）。两处失败都是已由 `9ee040e` 修正的测试事件 dedup_key 遗漏。新增暂停策略、暂停绑定、撤销研究用途和发布独立因子新修订四种完整场景均通过严格财务比较，原一号修订继续执行且没有行情触发训练。P07-A09 在当前范围通过；A04、A08、A10 继续按修正后的必需任务验收。

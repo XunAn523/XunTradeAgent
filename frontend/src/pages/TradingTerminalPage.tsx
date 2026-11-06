@@ -27,6 +27,8 @@ import { getRealtimePollingState, IDLE_MARKET_POLL_INTERVAL_MS, LIVE_MARKET_POLL
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentAutocomplete';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
+import { useRequestScope } from '../hooks/useRequestScope';
+import { useSerialPolling } from '../hooks/useSerialPolling';
 
 const timeframeOptions: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
 
@@ -205,9 +207,11 @@ export default function TradingTerminalPage() {
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
   const [connections, setConnections] = useState<TradingConnection[]>([]);
   const [accounts, setAccounts] = useState<TradingAccountBinding[]>([]);
+  const [accountsConnectionId, setAccountsConnectionId] = useState('');
   const [connectionId, setConnectionId] = useState('');
   const [accountBindingId, setAccountBindingId] = useState('');
   const [orders, setOrders] = useState<TradingOrder[]>([]);
+  const [ordersKey, setOrdersKey] = useState<string | null>(null);
   const [sourceId, setSourceId] = useState('');
   const [selected, setSelected] = useState<TerminalInstrument | null>(null);
   const [bars, setBars] = useState<CanonicalMarketBar[]>([]);
@@ -231,17 +235,22 @@ export default function TradingTerminalPage() {
   const [submitting, setSubmitting] = useState(false);
   const [marketMeta, setMarketMeta] = useState<{ observedAt: string; fetchedAt: string; cacheStatus: string; freshness: string } | null>(null);
   const [notice, setNotice] = useState('正在连接行情与交易服务…');
-  const marketRequestId = useRef(0);
-  const orderBookRequestId = useRef(0);
+  const requests = useRequestScope();
   const instrumentSearchRequestId = useRef(0);
   const selectedInstrumentKeyRef = useRef<string | null>(null);
+  const barsSelectionRef = useRef<string | null>(null);
+  const accountSelectionRef = useRef<string | null>(null);
 
   const source = providers.find((provider) => provider.provider_id === sourceId) ?? null;
   const activeConnection = connections.find((connection) => connection.connection_id === connectionId) ?? null;
-  const activeAccount = accounts.find((account) => account.account_binding_id === accountBindingId) ?? null;
+  const activeAccount = accountsConnectionId === connectionId ? accounts.find((account) => account.account_binding_id === accountBindingId) ?? null : null;
+  const accountKey = activeAccount ? `${connectionId}:${accountBindingId}` : null;
+  accountSelectionRef.current = accountKey;
+  const activeOrders = ordersKey === accountKey ? orders : [];
   const availableTimeframes = useMemo(() => supportedTimeframes(selected), [selected]);
   const selectedInstrumentKey = selected ? terminalInstrumentKey(selected) : null;
   const activeBarsKey = selected ? terminalBarsKey(selected, timeframe) : null;
+  barsSelectionRef.current = activeBarsKey;
   const activeBars = barsKey === activeBarsKey ? bars : [];
   const activeMarketMeta = barsKey === activeBarsKey ? marketMeta : null;
   const activeOrderBook = orderBookKey === selectedInstrumentKey ? orderBook : null;
@@ -260,23 +269,28 @@ export default function TradingTerminalPage() {
   const liveSession = selectedSessionOpen && activeMarketMeta?.freshness === 'FRESH';
 
   const loadOrders = useCallback(async (nextConnectionId: string, nextAccountBindingId: string) => {
-    if (!nextConnectionId || !nextAccountBindingId) {
-      setOrders([]);
-      return;
-    }
-    const result = await listTradingOrders(nextConnectionId, nextAccountBindingId);
-    setOrders(result.orders);
-  }, []);
+    const key = `${nextConnectionId}:${nextAccountBindingId}`;
+    if (accountSelectionRef.current !== key) return;
+    const request = requests.begin('orders');
+    try {
+      const result = await listTradingOrders(nextConnectionId, nextAccountBindingId, request.signal);
+      if (!request.current() || accountSelectionRef.current !== key) return;
+      setOrders(result.orders); setOrdersKey(key);
+    } catch (error) {
+      if (request.current() && accountSelectionRef.current === key) setNotice(errorMessage(error));
+    } finally { request.finish(); }
+  }, [requests]);
 
-  const loadBars = useCallback(async (target: TerminalInstrument, nextTimeframe: CanonicalTimeframe, refresh = false) => {
-    const requestId = ++marketRequestId.current;
-    const targetKey = terminalInstrumentKey(target);
+  const loadBars = useCallback(async (target: TerminalInstrument, nextTimeframe: CanonicalTimeframe, refresh = false, signal?: AbortSignal) => {
     const dataKey = terminalBarsKey(target, nextTimeframe);
-    const isCurrentTarget = () => requestId === marketRequestId.current && selectedInstrumentKeyRef.current === targetKey;
+    if (barsSelectionRef.current !== dataKey) return;
+    const request = requests.begin('bars', signal);
+    const isCurrentTarget = () => request.current() && barsSelectionRef.current === dataKey;
     setLoadingBars(true);
     try {
       const result = await getMarketBars(target.provider.provider_id, target.instrument.instrument_id, nextTimeframe, {
         cachePolicy: refresh ? 'REFRESH' : 'CACHE_FIRST',
+        signal: request.signal,
       });
       if (!isCurrentTarget()) return;
       if (isMarketCollectionPending(result)) {
@@ -298,21 +312,24 @@ export default function TradingTerminalPage() {
       setBarsKey(null);
       setMarketMeta(null);
       setNotice(errorMessage(error));
+      return false;
     } finally {
-      if (isCurrentTarget()) setLoadingBars(false);
+      if (request.finish() && barsSelectionRef.current === dataKey) setLoadingBars(false);
     }
-  }, []);
+  }, [requests]);
 
-  const loadOrderBook = useCallback(async (target: TerminalInstrument) => {
-    const requestId = ++orderBookRequestId.current;
+  const loadOrderBook = useCallback(async (target: TerminalInstrument, signal?: AbortSignal) => {
     const targetKey = terminalInstrumentKey(target);
-    const isCurrentTarget = () => requestId === orderBookRequestId.current && selectedInstrumentKeyRef.current === targetKey;
+    if (selectedInstrumentKeyRef.current !== targetKey) return;
+    const request = requests.begin('book', signal);
+    const isCurrentTarget = () => request.current() && selectedInstrumentKeyRef.current === targetKey;
     if (!target.provider.supported_data_kinds.includes('ORDER_BOOK')) {
       if (!isCurrentTarget()) return;
       setOrderBook(null);
       setOrderBookKey(null);
       setLoadingOrderBook(false);
       setOrderBookMessage('当前数据源暂未接入盘口；A 股东方财富公开行情已支持五档。');
+      request.finish();
       return;
     }
     setLoadingOrderBook(true);
@@ -320,6 +337,7 @@ export default function TradingTerminalPage() {
       const result = await getMarketOrderBook(
         target.provider.provider_id,
         target.instrument.instrument_id,
+        request.signal,
       );
       if (!isCurrentTarget()) return;
       if (isMarketCollectionPending(result)) {
@@ -340,14 +358,14 @@ export default function TradingTerminalPage() {
       setOrderBook(null);
       setOrderBookKey(null);
       setOrderBookMessage(errorMessage(error));
+      return false;
     } finally {
-      if (isCurrentTarget()) setLoadingOrderBook(false);
+      if (request.finish() && selectedInstrumentKeyRef.current === targetKey) setLoadingOrderBook(false);
     }
-  }, []);
+  }, [requests]);
 
   const activateInstrument = useCallback((target: TerminalInstrument) => {
-    marketRequestId.current += 1;
-    orderBookRequestId.current += 1;
+    requests.cancel('bars'); requests.cancel('book');
     selectedInstrumentKeyRef.current = terminalInstrumentKey(target);
     setSelected(target);
     setBars([]);
@@ -363,30 +381,33 @@ export default function TradingTerminalPage() {
       setLoadingOrderBook(false);
       setOrderBookMessage('当前数据源暂未接入盘口；A 股东方财富公开行情已支持五档。');
     }
-  }, []);
+  }, [requests]);
 
-  const refreshWatchlist = useCallback(async (manual = false) => {
+  const refreshWatchlist = useCallback(async (manual = false, signal?: AbortSignal) => {
+    const request = requests.begin('watchlist', signal);
     setRefreshingWatchlist(true);
     try {
-      const result = await listWatchlistItems();
+      const result = await listWatchlistItems(request.signal);
+      if (!request.current()) return;
       setWatchlist(result.items);
       if (manual) setNotice('Market Watch 已刷新为服务端最新行情快照。');
     } catch {
       // Keep the last verified server response visible if a public quote source is transiently unavailable.
-      if (manual) setNotice('Market Watch 刷新失败；保留最后一次服务端验证的快照。');
+      if (request.current() && manual) setNotice('Market Watch 刷新失败；保留最后一次服务端验证的快照。');
+      return false;
     } finally {
-      setRefreshingWatchlist(false);
+      if (request.finish()) setRefreshingWatchlist(false);
     }
-  }, []);
+  }, [requests]);
 
   useEffect(() => {
-    let active = true;
+    const request = requests.begin('bootstrap');
     void (async () => {
       try {
         const [providerResult, watchlistResult, connectionResult] = await Promise.all([
-          listMarketProviders(), listWatchlistItems(), listTradingConnections(),
+          listMarketProviders(request.signal), listWatchlistItems(request.signal), listTradingConnections(request.signal),
         ]);
-        if (!active) return;
+        if (!request.current()) return;
         const enabled = providerResult.providers.filter((provider) => provider.status === 'ENABLED');
         const initialSource = enabled.find((provider) => provider.provider_id === 'eastmoney_public') ?? enabled[0];
         setProviders(enabled);
@@ -399,51 +420,57 @@ export default function TradingTerminalPage() {
         setSourceId(initialSource.provider_id);
         setNotice('已连接数据源。请搜索标的或从自选资产中选择品种。');
       } catch (error) {
-        if (active) setNotice(errorMessage(error));
+        if (request.current()) setNotice(errorMessage(error));
       } finally {
-        if (active) setLoading(false);
+        if (request.current()) setLoading(false);
+        request.finish();
       }
     })();
-    return () => { active = false; };
-  }, [activateInstrument, loadOrders]);
+    return () => requests.cancel('bootstrap');
+  }, [requests]);
 
   useEffect(() => {
-    let active = true;
+    const request = requests.begin('accounts');
     setAccounts([]);
+    setAccountsConnectionId('');
     setAccountBindingId('');
     setOrders([]);
-    if (!connectionId) return () => { active = false; };
+    if (!connectionId) { request.finish(); return () => requests.cancel('accounts'); }
     void (async () => {
       try {
-        const result = await listTradingConnectionAccounts(connectionId);
-        if (active) setAccounts(result.accounts);
+        const result = await listTradingConnectionAccounts(connectionId, request.signal);
+        if (request.current()) { setAccounts(result.accounts); setAccountsConnectionId(connectionId); }
       } catch (error) {
-        if (active) setNotice(errorMessage(error));
-      }
+        if (request.current()) setNotice(errorMessage(error));
+      } finally { request.finish(); }
     })();
-    return () => { active = false; };
-  }, [connectionId]);
+    return () => requests.cancel('accounts');
+  }, [connectionId, requests]);
 
   useEffect(() => {
-    if (!connectionId || !accountBindingId) {
-      setOrders([]);
+    requests.cancel('submit'); setSubmitting(false);
+    if (!accountKey) {
+      requests.cancel('orders'); setOrders([]); setOrdersKey(null);
       return;
     }
-    void loadOrders(connectionId, accountBindingId).catch((error) => setNotice(errorMessage(error)));
-  }, [accountBindingId, connectionId, loadOrders]);
+    void loadOrders(connectionId, accountBindingId);
+    return () => requests.cancel('orders');
+  }, [accountKey, accountBindingId, connectionId, loadOrders, requests]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected) { requests.cancel('bars'); setLoadingBars(false); return; }
     const nextTimeframe = availableTimeframes.includes(timeframe) ? timeframe : availableTimeframes[0] ?? '1d';
     if (nextTimeframe !== timeframe) {
       setTimeframe(nextTimeframe);
       return;
     }
     void loadBars(selected, nextTimeframe);
-  }, [availableTimeframes, loadBars, selected, timeframe]);
+    return () => requests.cancel('bars');
+  }, [availableTimeframes, loadBars, selected, timeframe, requests]);
 
   useEffect(() => {
     if (!selected) {
+      requests.cancel('book');
       setOrderBook(null);
       setOrderBookKey(null);
       setLoadingOrderBook(false);
@@ -451,29 +478,19 @@ export default function TradingTerminalPage() {
       return;
     }
     void loadOrderBook(selected);
-  }, [loadOrderBook, selected]);
+    return () => requests.cancel('book');
+  }, [loadOrderBook, selected, requests]);
 
-  useEffect(() => {
-    if (!selected) return undefined;
-    let disposed = false;
-    let timer: number | undefined;
-    const schedule = () => {
-      const polling = getRealtimePollingState({
-        providerId: selected.provider.provider_id,
-        assetClass: selected.instrument.asset_class,
-        venueId: selected.instrument.venue_id,
-      });
-      timer = window.setTimeout(() => {
-        if (!disposed && document.visibilityState === 'visible') {
-          void loadBars(selected, timeframe, true);
-          void loadOrderBook(selected);
-        }
-        if (!disposed) schedule();
-      }, polling.isTradingSession ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
-    };
-    schedule();
-    return () => { disposed = true; if (timer !== undefined) window.clearTimeout(timer); };
-  }, [loadBars, loadOrderBook, selected, timeframe]);
+  useSerialPolling(activeBarsKey, async (signal) => {
+    if (!selected) return;
+    const results = await Promise.all([
+      requests.pending('bars') ? undefined : loadBars(selected, timeframe, true, signal),
+      requests.pending('book') ? undefined : loadOrderBook(selected, signal),
+    ]);
+    return results.every((result) => result !== false);
+  }, () => selected && getRealtimePollingState({ providerId: selected.provider.provider_id,
+    assetClass: selected.instrument.asset_class, venueId: selected.instrument.venue_id }).isTradingSession
+    ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
 
   const marketWatch = useMemo(() => {
     const entries: Array<{ target: TerminalInstrument; last: number | null; changePercent: number | null; observedAt: string | null }> = [];
@@ -508,20 +525,9 @@ export default function TradingTerminalPage() {
     venueId: target.instrument.venue_id,
   }).isTradingSession), [marketWatch]);
 
-  useEffect(() => {
-    let disposed = false;
-    let timer: number | undefined;
-    const schedule = () => {
-      if (disposed) return;
-      if (document.visibilityState === 'visible') void refreshWatchlist();
-      timer = window.setTimeout(schedule, marketWatchSessionOpen ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
-    };
-    schedule();
-    return () => {
-      disposed = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [marketWatchSessionOpen, refreshWatchlist]);
+  useSerialPolling(loading ? null : 'terminal-watchlist', async (signal) => {
+    if (!requests.pending('watchlist')) return refreshWatchlist(false, signal);
+  }, () => marketWatchSessionOpen ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
 
   const selectMarketWatch = (target: TerminalInstrument) => {
     instrumentSearchRequestId.current += 1;
@@ -535,8 +541,7 @@ export default function TradingTerminalPage() {
   };
 
   const changeSource = (nextProviderId: string) => {
-    marketRequestId.current += 1;
-    orderBookRequestId.current += 1;
+    requests.cancel('bars'); requests.cancel('book');
     instrumentSearchRequestId.current += 1;
     selectedInstrumentKeyRef.current = null;
     setSourceId(nextProviderId);
@@ -567,6 +572,8 @@ export default function TradingTerminalPage() {
       setNotice('当前没有可用的真实行情快照，不能创建订单。');
       return;
     }
+    const key = accountKey;
+    const request = requests.begin('submit');
     setSubmitting(true);
     try {
       const result = await submitTradingOrder({
@@ -583,14 +590,18 @@ export default function TradingTerminalPage() {
         take_profit_price: takeProfit || null,
         time_in_force: 'DAY',
         quote_timeframe: timeframe,
-      });
-      setOrders((current) => [result.order, ...current.filter((order) => order.order_id !== result.order.order_id)]);
+      }, request.signal);
+      if (!request.current() || accountSelectionRef.current !== key) return;
+      requests.cancel('orders');
+      setOrders((current) => [result.order, ...(ordersKey === key ? current : []).filter((order) => order.order_id !== result.order.order_id)]);
+      setOrdersKey(key);
       setTab('orders');
       setNotice(`${result.order.status} · 已使用服务器行情 ${result.order.quote.price} 创建订单 ${result.order.order_id.slice(0, 8)}。`);
     } catch (error) {
-      setNotice(errorMessage(error));
+      if (request.current() && accountSelectionRef.current === key) setNotice(errorMessage(error));
     } finally {
-      setSubmitting(false);
+      if (request.current()) setSubmitting(false);
+      request.finish();
     }
   };
 
@@ -627,6 +638,6 @@ export default function TradingTerminalPage() {
       <main className="terminal-chart-panel"><div className="terminal-chart-panel__header"><div><strong>{selected ? selected.instrument.display_name : '请选择交易标的'}</strong><span>{selected ? `${formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id)} · ${selected.instrument.venue_id} · ${providerLabel(selected.provider)}` : '等待市场数据连接'}</span></div><div className="terminal-timeframes">{availableTimeframes.map((item) => <button key={item} type="button" className={timeframe === item ? 'is-active' : ''} onClick={() => setTimeframe(item)}>{item}</button>)}</div></div><div className="terminal-quote-strip"><span>O <strong>{formatPrice(asNumber(latestBar?.open))}</strong></span><span>H <strong>{formatPrice(asNumber(latestBar?.high))}</strong></span><span>L <strong>{formatPrice(asNumber(latestBar?.low))}</strong></span><span>C <strong>{formatPrice(lastPrice)}</strong></span><span className={quoteClass}>{change === null ? '—' : `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`}</span></div>{activeBars.length && selected ? <InteractiveCandlestickChart bars={activeBars} name={selected.instrument.display_name} symbol={formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id)} timeframe={timeframe} quoteCurrency={selected.instrument.quote_currency} /> : <div className="terminal-chart-empty">{loadingBars ? <><LoaderCircle className="is-spinning" size={19} /> 正在读取服务端 K 线…</> : <><TriangleAlert size={19} /> {notice}</>}</div>}<div className="terminal-chart-panel__footer"><span><i /> EMA(6) 与成交量均基于服务端返回 K 线</span><span><i className="is-stop" /> 止损字段可空；提交时由后端重新取价并校验</span><span>服务端观测 {activeMarketMeta ? timestampLabel(activeMarketMeta.observedAt) : '—'} · {activeMarketMeta ? `${activeMarketMeta.freshness} / ${activeMarketMeta.cacheStatus}` : '未获取'}</span></div></main>
       <aside className="terminal-panel terminal-ticket"><div className="terminal-panel__title"><span>Order ticket</span><span className={`status-chip${activeConnection?.execution_mode === 'PAPER' ? ' status-chip--warning' : ' status-chip--success'}`}>{activeConnection?.execution_mode ?? '未选择连接'}</span></div><label className="terminal-field"><span>交易连接 <small>必须明确选择</small></span><select value={connectionId} onChange={(event) => setConnectionId(event.target.value)} aria-label="选择交易连接"><option value="">选择交易连接</option>{connections.map((connection) => <option key={connection.connection_id} value={connection.connection_id} disabled={connection.state !== 'ENABLED'}>{connection.display_name} · {connection.execution_mode} · {connection.state}</option>)}</select></label><label className="terminal-field"><span>交易账户 <small>连接下的账户绑定</small></span><select value={accountBindingId} onChange={(event) => setAccountBindingId(event.target.value)} disabled={!connectionId} aria-label="选择交易账户"><option value="">选择交易账户</option>{accounts.map((account) => <option key={account.account_binding_id} value={account.account_binding_id} disabled={account.state !== 'ENABLED'}>{account.account_alias} · {account.state}</option>)}</select></label><div className="terminal-ticket__symbol"><strong>{selected ? formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id) : '—'}</strong><label className="terminal-symbol-switch"><select value={orderType} onChange={(event) => setOrderType(event.target.value as 'MARKET' | 'LIMIT')} aria-label="选择订单类型"><option value="MARKET">市价</option><option value="LIMIT">限价</option></select><ChevronDown size={14} /></label></div><div className="terminal-ticket__quote"><span>服务器参考价 <strong>{formatPrice(lastPrice)}</strong></span><span>行情状态 <strong>{liveSession ? '实时' : '缓存'}</strong></span></div><OrderBookPanel snapshot={activeOrderBook} loading={loadingOrderBook} message={orderBookMessage} /><label className="terminal-field"><span>数量（{selected?.instrument.volume_unit ?? '单位'}）</span><div className="terminal-stepper"><button type="button" onClick={() => adjustQuantity(-1)} aria-label="减少数量"><Minus size={14} /></button><input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" aria-label="订单数量" /><button type="button" onClick={() => adjustQuantity(1)} aria-label="增加数量"><Plus size={14} /></button></div></label>{orderType === 'LIMIT' && <label className="terminal-field"><span>限价 <b>必填</b></span><input value={limitPrice} onChange={(event) => setLimitPrice(event.target.value)} inputMode="decimal" aria-label="限价" /></label>}<label className="terminal-field"><span>止损价格 <small>字段必传 · 可为空</small></span><input value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} inputMode="decimal" aria-label="止损价格" /></label><label className="terminal-field"><span>止盈价格 <small>可选</small></span><input value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} inputMode="decimal" aria-label="止盈价格" /></label><div className="terminal-risk"><span>按服务器参考价估算的止损风险</span><strong>{risk === null ? '未设置止损' : formatPrice(risk)}</strong><small>{activeConnection?.execution_mode === 'PAPER' ? 'Paper Broker 会在后端重新取价与校验。' : '创建前会经统一 Adapter 工厂和服务器行情校验。'}</small></div><p className="terminal-ticket__disclaimer">{selected && !selected.provider.data_use?.allowed_uses.includes('ORDER_INTENT') ? '当前来源仅供观察和研究，未获 Paper 订单授权。' : '订单创建时将再次核对当前数据用途授权。'}</p><div className="terminal-ticket__actions"><button type="button" className="terminal-order terminal-order--sell" disabled={submitting || !selected?.provider.data_use?.allowed_uses.includes('ORDER_INTENT') || !lastPrice || !activeConnection || !activeAccount} onClick={() => void submitOrder('SELL')}>{submitting && side === 'SELL' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowDown size={16} />} SELL</button><button type="button" className="terminal-order terminal-order--buy" disabled={submitting || !selected?.provider.data_use?.allowed_uses.includes('ORDER_INTENT') || !lastPrice || !activeConnection || !activeAccount} onClick={() => void submitOrder('BUY')}>{submitting && side === 'BUY' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowUp size={16} />} BUY</button></div><p className="terminal-ticket__disclaimer"><X size={13} /> {activeConnection?.execution_mode === 'PAPER' ? '已接入 Local Paper Broker；不会发送到外部券商。' : activeConnection ? '外部连接尚未启用，只有 ENABLED 连接可受理订单。' : '先选择明确的交易连接与账户；不会自动选择券商。'}</p></aside>
     </div>
-    <section className="terminal-dock"><div className="terminal-dock__tabs"><button type="button" className={tab === 'orders' ? 'is-active' : ''} onClick={() => setTab('orders')}>订单<span>{orders.length}</span></button><button type="button" className={tab === 'events' ? 'is-active' : ''} onClick={() => setTab('events')}>事件<span>{orders.length}</span></button></div><div className="terminal-dock__notice"><Check size={14} /> {notice}</div><div className="terminal-table-wrap">{tab === 'orders' ? <table className="terminal-table"><thead><tr><th>订单</th><th>标的</th><th>方向</th><th>类型</th><th>数量</th><th>服务器参考价</th><th>止损 / 止盈</th><th>状态</th></tr></thead><tbody>{orders.length ? orders.map((order) => <tr key={order.order_id}><td title={order.order_id}>{order.order_id.slice(0, 8)}</td><td>{order.instrument_id}</td><td className={order.side === 'BUY' ? 'is-positive' : 'is-negative'}>{order.side}</td><td>{order.order_type}</td><td>{order.quantity}</td><td>{order.quote.price}</td><td>{order.stop_loss_price ?? '—'} / {order.take_profit_price ?? '—'}</td><td><span className="terminal-state">{order.status}</span></td></tr>) : <tr><td colSpan={8} className="terminal-table__empty">尚无已受理订单。提交后会由后端 Broker Adapter 返回结果。</td></tr>}</tbody></table> : <table className="terminal-table"><thead><tr><th>时间</th><th>事件</th><th>订单</th><th>行情来源</th><th>行情快照</th><th>说明</th><th>状态</th></tr></thead><tbody>{orders.length ? orders.map((order) => <tr key={`event-${order.order_id}`}><td>{timestampLabel(order.submitted_at)}</td><td>trading.order.accepted</td><td>{order.order_id.slice(0, 8)}</td><td>{order.quote.provider_id}</td><td>{order.quote.source_hash}</td><td>{order.message}</td><td><span className="terminal-state">{order.status}</span></td></tr>) : <tr><td colSpan={7} className="terminal-table__empty">暂无后端交易事件。</td></tr>}</tbody></table>}</div></section>
+    <section className="terminal-dock"><div className="terminal-dock__tabs"><button type="button" className={tab === 'orders' ? 'is-active' : ''} onClick={() => setTab('orders')}>订单<span>{activeOrders.length}</span></button><button type="button" className={tab === 'events' ? 'is-active' : ''} onClick={() => setTab('events')}>事件<span>{activeOrders.length}</span></button></div><div className="terminal-dock__notice"><Check size={14} /> {notice}</div><div className="terminal-table-wrap">{tab === 'orders' ? <table className="terminal-table"><thead><tr><th>订单</th><th>标的</th><th>方向</th><th>类型</th><th>数量</th><th>服务器参考价</th><th>止损 / 止盈</th><th>状态</th></tr></thead><tbody>{activeOrders.length ? activeOrders.map((order) => <tr key={order.order_id}><td title={order.order_id}>{order.order_id.slice(0, 8)}</td><td>{order.instrument_id}</td><td className={order.side === 'BUY' ? 'is-positive' : 'is-negative'}>{order.side}</td><td>{order.order_type}</td><td>{order.quantity}</td><td>{order.quote.price}</td><td>{order.stop_loss_price ?? '—'} / {order.take_profit_price ?? '—'}</td><td><span className="terminal-state">{order.status}</span></td></tr>) : <tr><td colSpan={8} className="terminal-table__empty">尚无已受理订单。提交后会由后端 Broker Adapter 返回结果。</td></tr>}</tbody></table> : <table className="terminal-table"><thead><tr><th>时间</th><th>事件</th><th>订单</th><th>行情来源</th><th>行情快照</th><th>说明</th><th>状态</th></tr></thead><tbody>{activeOrders.length ? activeOrders.map((order) => <tr key={`event-${order.order_id}`}><td>{timestampLabel(order.submitted_at)}</td><td>trading.order.accepted</td><td>{order.order_id.slice(0, 8)}</td><td>{order.quote.provider_id}</td><td>{order.quote.source_hash}</td><td>{order.message}</td><td><span className="terminal-state">{order.status}</span></td></tr>) : <tr><td colSpan={7} className="terminal-table__empty">暂无后端交易事件。</td></tr>}</tbody></table>}</div></section>
   </section>;
 }

@@ -91,6 +91,7 @@ export function isMarketCollectionPending(
 }
 
 export type MarketBarsRequestOptions = {
+  signal?: AbortSignal;
   cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
   /** Render a bounded current window first; complete history can be requested explicitly. */
   limit?: number;
@@ -200,24 +201,25 @@ async function request<T>(
   return requestJson<T>(path + (params.size ? '?' + params.toString() : ''), init);
 }
 
-export function listMarketProviders(): Promise<{ providers: MarketProvider[] }> {
-  return request('/v1/market/providers');
+export function listMarketProviders(signal?: AbortSignal): Promise<{ providers: MarketProvider[] }> {
+  return request('/v1/market/providers', {}, { signal });
 }
 
 export function searchMarketInstruments(
   providerId: string,
   searchQuery: string,
   assetClass?: AssetClass,
+  signal?: AbortSignal,
 ): Promise<{ instruments: CatalogInstrument[] }> {
   return request('/v1/market/instruments', {
     provider_id: providerId,
     query: searchQuery,
     asset_class: assetClass,
-  });
+  }, { signal });
 }
 
-export function listWatchlistItems(): Promise<{ items: WatchlistItem[] }> {
-  return request('/v1/watchlist/items');
+export function listWatchlistItems(signal?: AbortSignal): Promise<{ items: WatchlistItem[] }> {
+  return request('/v1/watchlist/items', {}, { signal });
 }
 
 export function addWatchlistItem(
@@ -291,27 +293,29 @@ export function getMarketBars(
     include_forming: 'true',
     cache_policy: options.cachePolicy ?? 'CACHE_FIRST',
     collection_priority: options.collectionPriority ?? 'INTERACTIVE',
-  });
+  }, { signal: options.signal });
 }
 
 export function getMarketOrderBook(
   providerId: string,
   instrumentId: string,
+  signal?: AbortSignal,
 ): Promise<MarketOrderBook | MarketCollectionPending> {
   return request<MarketOrderBook | MarketCollectionPending>('/v1/market/order-book', {
     provider_id: providerId,
     instrument_id: instrumentId,
-  });
+  }, { signal });
 }
 
 export function getMarketTradeTape(
   providerId: string,
   instrumentId: string,
   limit = 10_000,
+  signal?: AbortSignal,
 ): Promise<MarketTradeTape | MarketCollectionPending> {
   return request<MarketTradeTape | MarketCollectionPending>('/v1/market/trade-tape', {
     provider_id: providerId,
     instrument_id: instrumentId,
     limit,
-  });
+  }, { signal });
 }

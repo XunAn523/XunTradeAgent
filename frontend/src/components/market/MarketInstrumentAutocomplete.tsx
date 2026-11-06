@@ -53,10 +53,11 @@ export default function MarketInstrumentAutocomplete({
       return undefined;
     }
     let active = true;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const version = ++requestVersion.current;
       setLoading(true);
-      void searchMarketInstruments(provider.provider_id, keyword, assetClass)
+      void searchMarketInstruments(provider.provider_id, keyword, assetClass, controller.signal)
         .then((result) => {
           if (active && version === requestVersion.current) setSuggestions(result.instruments);
         })
@@ -69,6 +70,7 @@ export default function MarketInstrumentAutocomplete({
     }, 220);
     return () => {
       active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [assetClass, provider, searchable, value]);
