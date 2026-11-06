@@ -28,9 +28,31 @@ def binding_service(services=Depends(get_strategy_authoring_services)):
     return services.paper_bindings
 
 
+@router.get('/capabilities')
+async def capabilities(services=Depends(get_strategy_authoring_services)):
+    service=services.paper_bindings
+    return {'enabled':bool(service and service.enabled),'persistent':service is not None,'channel':'PAPER',
+        'market':'CN_MAIN_BOARD_DAILY','account_alias':'Paper 默认账户','history_limit':10000}
+
+
+@router.get('/signals/{signal_id}')
+async def signal_detail(signal_id:UUID,service=Depends(binding_service)):
+    return {'signal':await service.signals.get(str(signal_id))}
+
+
+@router.get('/{binding_id}/signals')
+async def signal_list(binding_id:UUID,offset:int=Query(0,ge=0,le=1000000),limit:int=Query(20,ge=1,le=100),service=Depends(binding_service)):
+    return await service.signals.list(str(binding_id),offset=offset,limit=limit)
+
+
 @router.get('')
 async def list_bindings(offset:int=Query(0,ge=0,le=1000000),limit:int=Query(20,ge=1,le=100),service=Depends(binding_service)):
     return await service.list(offset=offset,limit=limit)
+
+
+@router.get('/{binding_id}')
+async def binding_detail(binding_id:UUID,service=Depends(binding_service)):
+    return {'binding':await service.get(str(binding_id))}
 
 
 @router.post('',status_code=201)

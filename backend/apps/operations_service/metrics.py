@@ -15,7 +15,7 @@ def runtime_metrics(snapshot):
                 if item['required']:
                     workers.add_metric([item['component']],int(item['state']=='READY'))
             yield workers
-            for name in ('outbox','consumption','replays'):
+            for name in ('outbox','consumption','replays','strategies'):
                 values=snapshot['queues'][name]
                 if values is None:
                     continue
@@ -24,10 +24,18 @@ def runtime_metrics(snapshot):
                     if type(value) is int:
                         metric.add_metric([key],value)
                 yield metric
-                for field in ('oldest_pending_seconds','oldest_wait_seconds'):
-                    if field in values:
+                for field in ('oldest_pending_seconds','oldest_wait_seconds','processing_latency_p95_seconds','fill_latency_p95_seconds'):
+                    if field in values and values[field] is not None:
                         age=GaugeMetricFamily('xuntrade_runtime_'+name+'_'+field,'Age from the database authority')
                         age.add_metric([],values[field])
                         yield age
+            streams=snapshot.get('streams')
+            if streams is not None:
+                known=GaugeMetricFamily('xuntrade_runtime_kafka_lag_known','Whether every partition has a valid committed position',labels=['component'])
+                lag=GaugeMetricFamily('xuntrade_runtime_kafka_lag_records','End minus committed offset; unknown positions are omitted',labels=['component'])
+                for stream in streams:
+                    known.add_metric([stream['component']],int(stream['state']=='KNOWN'))
+                    if stream['lag_records'] is not None:lag.add_metric([stream['component']],stream['lag_records'])
+                yield known;yield lag
     registry=CollectorRegistry();registry.register(SnapshotCollector())
     return generate_latest(registry)

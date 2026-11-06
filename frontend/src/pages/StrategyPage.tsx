@@ -22,6 +22,7 @@ import {
 import './pages.css';
 import './strategy.css';
 import UserStrategyEvaluationPanel from '../components/strategy/UserStrategyEvaluationPanel';
+import { Link } from 'react-router-dom';
 
 type Channel = 'RESEARCH' | 'PAPER' | 'LIVE';
 const assetClasses: AssetClass[] = ['EQUITY', 'FUND', 'INDEX', 'BOND', 'FUTURE', 'OPTION', 'FX_SPOT', 'FX_FORWARD', 'CFD', 'COMMODITY'];
@@ -265,6 +266,7 @@ export default function StrategyPage() {
 
       <aside className="strategy-authoring-route">
         <header><span>运行与交易路由</span><small>必须显式绑定</small></header>
+        {selected && <p>通道预览与自动执行分别启用。<Link to={`/paper?strategy=${selected.strategy_id}&revision=${currentRevision ?? ''}`}>管理 Paper 自动执行</Link></p>}
         <label><span>运行通道</span><select value={channel} onChange={(event) => setChannel(event.target.value as Channel)} disabled={!selected}><option value="RESEARCH">RESEARCH · 只产出信号</option><option value="PAPER">PAPER · 模拟交易</option><option value="LIVE">LIVE · 实盘（需连接）</option></select></label>
         {channel !== 'RESEARCH' && <><label><span>交易连接</span><select value={connectionId} onChange={(event) => setConnectionId(event.target.value)} disabled={!selected}><option value="">选择交易连接</option>{connections.map((connection) => <option key={connection.connection_id} value={connection.connection_id} disabled={connection.state !== 'ENABLED'}>{connection.display_name} · {connection.execution_mode} · {connection.state}</option>)}</select></label><label><span>交易账户</span><select value={accountBindingId} onChange={(event) => setAccountBindingId(event.target.value)} disabled={!connectionId}><option value="">选择交易账户</option>{accounts.map((account) => <option key={account.account_binding_id} value={account.account_binding_id} disabled={account.state !== 'ENABLED'}>{account.account_alias} · {account.state}</option>)}</select></label></>}
         <div className="strategy-authoring-route__scope"><span>策略市场范围</span><strong>{sourceScopeAssetClass ?? '校验 Python scope.asset_class 后显示'}</strong><small>{activeConnection ? `${activeConnection.display_name} · ${activeAccount?.account_alias ?? '请选择账户'}` : '未选择交易连接'}</small></div>

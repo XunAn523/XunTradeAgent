@@ -260,6 +260,9 @@ class PostgresPaperLedger:
             market_revision,filled_at,execution_bar_open,execution_at,execution_timing) values($1::uuid,$2::uuid,$3,$4,$5,$6,
             'CNY',$7,$8,$9,$10,$11)""",fill_id,row['order_id'],bar.instrument_id,quantity,price,fees,bar.revision,bar.close_time,
             bar.open_time,bar.open_time if timing=='OPEN' else None,timing)
+        await connection.execute("""insert into trading.paper_fill_observations(fill_id,tenant_id,provider_id,instrument_id,timeframe,
+            bar_open_time,bar_close_time) values($1::uuid,$2::uuid,$3,$4,$5,$6,$7)""",fill_id,LOCAL_TENANT_ID,
+            bar.source.provider_id,bar.instrument_id,bar.timeframe.value,bar.open_time,bar.close_time)
         average=Decimal(position['average_open_price']) if position and position['average_open_price'] is not None else Decimal(0)
         if not average.is_finite() or abs(average)>Decimal('1e28') or len(average.as_tuple().digits)>128:
             raise ValueError('PAPER_AVERAGE_COST_OUT_OF_RANGE')

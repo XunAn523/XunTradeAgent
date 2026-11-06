@@ -14,6 +14,7 @@ os.environ.update({
     "EVENT_PUBLISHING_ENABLED": "0", "CONSUMER_REPLAY_ENABLED": "0",
     "PAPER_STRATEGY_ROUTING_ENABLED": "0",
     "PAPER_MATCHING_GROUP_ID": "xuntradeagent-paper-matching-v1",
+    "FLINK_NORMALIZER_GROUP_ID": "xuntrade-flink-normalize-bars-v2",
     "DATABASE_URL": "", "MIGRATION_DATABASE_URL": "", "MIGRATION_DATABASE_OWNER_ROLE": "",
     "AGENT_LLM_BASE_URL": "", "AGENT_LLM_API_KEY": "", "AGENT_LLM_MODEL": "",
     "AGENT_LLM_PROVIDERS_JSON": "[]", "AGENT_LLM_ACTIVE_PROVIDER": "",

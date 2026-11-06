@@ -61,13 +61,16 @@ class RuntimeOperations:
         if not self.required[name]:
             return {'dependency':name,'required':False,'state':'NOT_REQUIRED','latency_ms':None,'error_class':None}
         start=time.perf_counter()
+        observation=None
         try:
             async with asyncio.timeout(2.5):
-                await self.probes[name]()
+                observation=await self.probes[name]()
             state,error='UP',None
         except Exception as problem:
             state,error='UNAVAILABLE',type(problem).__name__
-        return {'dependency':name,'required':True,'state':state,'error_class':error,'latency_ms':round((time.perf_counter()-start)*1000,1)}
+        result={'dependency':name,'required':True,'state':state,'error_class':error,'latency_ms':round((time.perf_counter()-start)*1000,1)}
+        if name=='kafka':result['streams']=observation if state=='UP' and isinstance(observation,list) else None
+        return result
 
     async def status(self):
         async with self._lock:
@@ -104,7 +107,8 @@ class RuntimeOperations:
             ready=all(not item['required'] or item['state']=='UP' for item in dependencies) and all(not item['required'] or item['state']=='READY' for item in workers)
             result={'status':'ready' if ready else 'not_ready','mode':'PAPER' if self.paper else 'RESEARCH' if self.research_enabled else 'PERSISTENT' if self.pg else 'LOCAL_DEMO',
                 'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
-                'dependencies':dependencies,'workers':workers,'queues':{key:statistics[key] if statistics else None for key in ('outbox','consumption','replays')}}
+                'dependencies':dependencies,'workers':workers,'queues':{key:statistics[key] if statistics else None for key in ('outbox','consumption','replays','strategies')},
+                'streams':next(row for row in dependencies if row['dependency']=='kafka').get('streams')}
             self._cached,self._cached_at=result,time.monotonic()
             return deepcopy(result)
 
@@ -117,7 +121,7 @@ class RuntimeOperations:
         connection=await asyncpg.connect(self.research.database_url,timeout=1,command_timeout=1)
         try:
             if not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
-                array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands','strategy.paper_signal_runs']) name"""):
+                array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands','strategy.paper_signal_runs','trading.paper_fill_observations']) name"""):
                 raise RuntimeSchemaMissing('Apply the current runtime migrations')
             await connection.fetchval('select 1')
         finally:
@@ -132,13 +136,12 @@ class RuntimeOperations:
             await client.aclose()
 
     async def _kafka(self):
-        from aiokafka.admin import AIOKafkaAdminClient
-        client=AIOKafkaAdminClient(bootstrap_servers=os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),request_timeout_ms=1000)
-        try:
-            await client.start()
-            await client.describe_cluster()
-        finally:
-            await client.close()
+        from apps.operations_service.kafka_observation import observe_kafka
+        groups=[]
+        if self.paper or self.routing:groups.append(('paper-matching',self.consumer_name,'market.bar.closed.v1'))
+        if self.market.market_ingestion_backend=='postgres':
+            groups.append(('flink-normalizer',os.getenv('FLINK_NORMALIZER_GROUP_ID','xuntrade-flink-normalize-bars-v2'),'market.raw.normalized.v1'))
+        return await observe_kafka(os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),groups)
 
     async def _clickhouse(self):
         from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore

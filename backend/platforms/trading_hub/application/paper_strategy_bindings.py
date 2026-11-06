@@ -22,6 +22,7 @@ from platforms.trading_hub.application.paper_ledger import PostgresPaperLedger
 from platforms.trading_hub.application.paper_order_validation import validate_paper_order
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig,execution_hash
 from platforms.trading_hub.domain.models import OrderIntent,OrderSide,OrderType,QuoteSnapshot,TimeInForce
+from platforms.trading_hub.adapters.paper_signal_queries import PaperSignalQueries
 
 
 class PaperBindingConflict(DataHubError):
@@ -34,11 +35,17 @@ class PaperRoutingDisabled(DataHubError):
     status_code=503
 
 
+class PaperBindingNotFound(DataHubError):
+    code='PAPER_BINDING_NOT_FOUND'
+    status_code=404
+
+
 class PaperStrategyBindings:
     def __init__(self,database_url,*,authoring,snapshots,factor_library=None,enabled=False):
         self.database_url,self.authoring,self.snapshots=database_url,authoring,snapshots
         self.factor_library,self.enabled=factor_library,enabled
         self._pool=None;self._guard=asyncio.Lock()
+        self.signals=PaperSignalQueries(self.pool)
 
     async def pool(self):
         if self._pool is None:
@@ -227,8 +234,15 @@ class PaperStrategyBindings:
     async def list(self,*,offset=0,limit=20):
         if type(offset) is not int or type(limit) is not int or not 0<=offset<=1000000 or not 1<=limit<=100:
             raise PaperBindingConflict('Invalid binding pagination')
-        rows=await (await self.pool()).fetch('select * from strategy.paper_execution_bindings where tenant_id=$1::uuid order by created_at desc,binding_id limit $2 offset $3',LOCAL_TENANT_ID,limit,offset)
-        return {'enabled':self.enabled,'bindings':[self.public(row) for row in rows]}
+        pool=await self.pool()
+        rows=await pool.fetch('select b.*,s.name as strategy_name from strategy.paper_execution_bindings b join strategy.strategies s using(strategy_id) where b.tenant_id=$1::uuid order by b.created_at desc,b.binding_id limit $2 offset $3',LOCAL_TENANT_ID,limit,offset)
+        total=await pool.fetchval('select count(*) from strategy.paper_execution_bindings where tenant_id=$1::uuid',LOCAL_TENANT_ID)
+        return {'enabled':self.enabled,'bindings':[{**self.public(row),'strategy_name':row['strategy_name']} for row in rows],'total':total,'offset':offset,'limit':limit}
+
+    async def get(self,binding_id):
+        row=await (await self.pool()).fetchrow('select b.*,s.name as strategy_name from strategy.paper_execution_bindings b join strategy.strategies s using(strategy_id) where b.tenant_id=$1::uuid and b.binding_id=$2::uuid',LOCAL_TENANT_ID,str(UUID(binding_id)))
+        if not row:raise PaperBindingNotFound('Paper execution binding was not found')
+        return {**self.public(row),'strategy_name':row['strategy_name']}
 
     async def account_ready(self,connection,prepared,context):
         account=await connection.fetchrow("""select a.state,a.base_currency,c.state as connection_state,c.execution_mode,c.broker_id,

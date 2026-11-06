@@ -1,0 +1,12 @@
+.paper-page.research-workspace .order-reader { min-height: 0; align-content: start; }
+.paper-page .order-card { align-self: start; }
+.paper-page .order-card .research-facts { padding: 0 12px; }
+.paper-page .order-card > button { margin: 12px; }
+.paper-page .research-table table { min-width: 780px; table-layout: fixed; }
+.paper-page .research-table td { overflow-wrap: anywhere; }
+.paper-page .research-table th:first-child { width: 24%; }
+.paper-page .research-table th:last-child { width: 24%; }
+.paper-page .research-table .research-actions { margin-top: 0; }
+@media (max-width: 600px) {
+  .paper-page.research-workspace > .research-panel:last-child { margin-bottom: 72px; }
+}

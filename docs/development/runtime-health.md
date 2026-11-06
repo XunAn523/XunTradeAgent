@@ -4,7 +4,7 @@
 
 迁移 `0037` 后，`GET /healthz` 只证明 API 进程能响应，继续返回 200。`GET /readyz` 根据当前配置检查必要依赖及独立 worker，满足条件返回 200，否则返回 503。`GET /v1/runtime/status` 始终以 200 返回同一份状态，便于界面展示阻塞位置；读取失败仍遵守 HTTP 错误协议。
 
-当前应用还读取 `0038/0039` 的固定绑定、命令、信号和 worker 能力字段，就绪检查要求当前表存在；升级应执行全部迁移，不能只建心跳表便报告就绪。
+当前应用还读取 `0038/0039/0040` 的固定绑定、命令、信号、worker 能力及成交观测，就绪检查要求当前表存在；升级应执行全部迁移，不能只建心跳表便报告就绪。
 
 | 配置 | 必要依赖 / worker |
 | --- | --- |
@@ -54,4 +54,8 @@ python -m apps.trading_service.replay_market_worker
 
 `/metrics` 保留原业务指标，并增加 `xuntrade_runtime_dependency_up`、`xuntrade_runtime_worker_ready`、各类队列 count 和两项等待年龄。标签只含固定依赖、组件和状态。数据库未知时省略队列指标，不产生假的零。就绪失败可用于部署状态检查，队列死信与等待应配置独立告警，不能只看 HTTP 200。
 
-此批通过的是 API/独立进程健康与隔离恢复入口；Kafka 实际 offset 滞后、自动策略评估失败和撮合延迟仍需在自动路由及完整 Kafka/Flink/ClickHouse/Paper 故障矩阵中联合补齐。Flink 的存活和 checkpoint 不由这五类心跳代表。回退可保留新增表和索引并关闭恢复入口；`0036` 的消费写入兼容边界继续生效，不与旧消费程序混跑。
+`streams` 读取真实 Kafka 分区 beginning/end offset 与该组已提交位置，不创建消费者、不加入组、不提交或回退 offset。每个主题最多 64 分区，metadata 请求明确禁止自动创建主题。全部分区位置有效时为 KNOWN；无提交为 UNINITIALIZED，越过保留区间为 OUT_OF_RANGE，后两者 lag 为 null。连接或 ACL 错误使探测不可用；不能显示假的零。Paper 使用 `PAPER_MATCHING_GROUP_ID`；采集模式同时观察 `FLINK_NORMALIZER_GROUP_ID`（默认 `xuntrade-flink-normalize-bars-v2`）。后者须与 Flink 实际 `--group-id` 相同，该环境变量不会代替 Java 启动参数。
+
+策略观测统计最近 24 小时的信号、受阻、不可用、失败及新增委托数量；订单 ID 仍只出现在记录中。消费延迟为最近 1000 份业务效果的 PG 提交观测时间减行情闭合时间；成交延迟为最近 1000 份 `0040` 观测的数据库记录时间减闭合时间。均返回 p95 秒数，缺测为 null。这些是行情闭合至处理的总延迟，历史回放会包含历史时间差，不能解释为网络耗时或撮合 CPU 性能。旧成交不补造时间，新增观测与成交同事务。指标增加固定 component 的 Kafka lag/lag_known 和上述 p95，缺测时省略数值。
+
+健康、恢复、实际积压、信号与成交观测已经具备组件测试；完整 Kafka/Flink/ClickHouse/Paper 故障矩阵仍继续联合验证。Flink 的存活和 checkpoint 不由这五类心跳代表。回退可保留新增表和索引并暂停自动绑定；`0036` 的消费写入兼容边界继续生效，不与旧消费程序混跑。

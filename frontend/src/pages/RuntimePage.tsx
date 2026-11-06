@@ -5,11 +5,13 @@ import { createConsumerReplay, getConsumerReplay, getDeliveries, getRuntime, rep
 import './pages.css';
 import './research.css';
 
-const queueNames: Record<string, string> = { outbox: '事件发布', consumption: '行情处理', replays: '人工恢复' };
+const queueNames: Record<string, string> = { outbox: '事件发布', consumption: '行情处理', replays: '人工恢复', strategies: '策略与撮合观测' };
 const labels: Record<string, string> = { pending: '待发布', retrying: '重试中', dead: '死信', leased: '处理中', expired_leases: '过期租约',
   oldest_pending_seconds: '最老待发布（秒）', last_published_at: '最近发布', received: '已收取', waiting: '等待行情',
   unresolved_quarantine: '未恢复隔离', oldest_wait_seconds: '最久等待（秒）', last_processed_at: '最近处理',
-  queued: '等待恢复', running: '恢复中', failed: '恢复失败', quarantined: '再次隔离' };
+  queued: '等待恢复', running: '恢复中', failed: '恢复失败', quarantined: '再次隔离', processing_latency_p95_seconds: '行情处理延迟 p95（秒，最近1000次）',
+  decisions_24h: '24小时决策', succeeded_24h: '24小时求值成功', unavailable_24h: '24小时不可计算', blocked_24h: '24小时阻止执行', failed_24h: '24小时失败',
+  routed_orders_24h: '24小时新委托', last_decision_at: '最近策略决策', measured_fills: '有处理观测的成交（最多1000）', fill_latency_p95_seconds: '闭合至撮合处理 p95（秒）' };
 const workerNames: Record<string, string> = { 'outbox-publisher': '事件发布', 'paper-matching': 'Paper 撮合',
   'consumer-replay': '隔离恢复', 'factor-mining': '因子挖掘', 'versioned-backtest': '版本回测' };
 const neverEnds = () => false;
@@ -60,6 +62,11 @@ export default function RuntimePage() {
     {Object.entries(runtime.value?.queues ?? {}).map(([name, queue]) => <section className="research-panel" key={name}><h3>{queueNames[name]}</h3>
       {queue === null ? <p>状态未知，等待数据库恢复后读取。</p> : <dl className="research-facts">{Object.entries(queue).map(([key, value]) => <div key={key}><dt>{labels[key] ?? key}</dt><dd>{value ?? '—'}</dd></div>)}</dl>}
     </section>)}
+    <section className="research-panel"><h3>Kafka 消费进度</h3>
+      {runtime.value?.streams == null ? <p>尚无流观测；依赖不可用时不能当作零滞后。</p> : runtime.value.streams.length === 0 ? <p>当前模式不需要行情消费进度。</p> : runtime.value.streams.map((stream) => <section key={stream.component}><h4>{stream.component} · {stream.topic}</h4><p>{stream.state} · 待处理记录：{stream.lag_records ?? '未知'}</p>
+        <div className="research-table"><table><thead><tr><th>分区</th><th>状态</th><th>保留起点</th><th>末尾</th><th>已提交位置</th><th>滞后</th></tr></thead><tbody>{stream.partitions.map((partition) => <tr key={partition.partition}><td>{partition.partition}</td><td>{partition.state}</td><td>{partition.beginning_offset}</td><td>{partition.end_offset}</td><td>{partition.committed_offset ?? '未知'}</td><td>{partition.lag_records ?? '未知'}</td></tr>)}</tbody></table></div>
+      </section>)}
+    </section>
     <section className="research-panel"><h3>行情隔离记录</h3>
       {runtime.value?.mode === 'LOCAL_DEMO' ? <p>本地演示模式未启用持久化恢复。</p> : <>
         {deliveries.error && <p role="alert" className="research-error">{deliveries.error}</p>}

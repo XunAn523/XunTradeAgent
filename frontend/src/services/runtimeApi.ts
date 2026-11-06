@@ -4,7 +4,8 @@ export type RuntimeStatus = {
   status: string; mode: string; checked_at: string;
   dependencies: Array<{ dependency: string; required: boolean; state: string; latency_ms: number | null; error_class: string | null }>;
   workers: Array<{ component: string; required: boolean; state: string; age_seconds: number | null; error_class: string | null }>;
-  queues: Record<'outbox' | 'consumption' | 'replays', Record<string, number | string | null> | null>;
+  queues: Record<'outbox' | 'consumption' | 'replays' | 'strategies', Record<string, number | string | null> | null>;
+  streams: Array<{ component: string; topic: string; state: string; lag_records: number | null; partitions: Array<{ partition: number; state: string; beginning_offset: number; end_offset: number; committed_offset: number | null; lag_records: number | null }> }> | null;
 };
 export type Delivery = { delivery_id: string; state: string; reason: string; failure_reason: string | null; first_seen_at: string;
   kafka_partition: number; kafka_offset: number; raw_truncated: boolean; reference: Record<string, unknown> | null;

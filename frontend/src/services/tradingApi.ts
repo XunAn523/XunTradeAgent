@@ -17,7 +17,7 @@ export type BrokerCapability = {
 export type TradingOrder = {
   order_id: string;
   broker_id: string;
-  status: 'ACCEPTED' | 'REJECTED' | 'FILLED' | 'CANCELLED';
+  status: 'ACCEPTED' | 'PARTIALLY_FILLED' | 'REJECTED' | 'FILLED' | 'CANCELLED';
   instrument_id: string;
   asset_class: AssetClass;
   side: 'BUY' | 'SELL';
@@ -38,6 +38,10 @@ export type TradingOrder = {
   submitted_at: string;
   broker_order_id: string | null;
   message: string;
+  source_type?: 'MANUAL' | 'AGENT' | 'STRATEGY' | 'PROTECTION';
+  source_id?: string | null;
+  filled_quantity?: string | null;
+  total_fees?: string | null;
 };
 
 export type TradingConnection = {
