@@ -43,6 +43,8 @@ export default function MarketInstrumentAutocomplete({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const requestVersion = useRef(0);
+  const blurTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (blurTimer.current !== null) window.clearTimeout(blurTimer.current); }, []);
   const searchable = Boolean(provider?.supports_instrument_search);
 
   useEffect(() => {
@@ -87,8 +89,14 @@ export default function MarketInstrumentAutocomplete({
       <input
         className={inputClassName}
         value={value}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+        onFocus={() => {
+          if (blurTimer.current !== null) window.clearTimeout(blurTimer.current);
+          blurTimer.current = null; setOpen(true);
+        }}
+        onBlur={() => {
+          if (blurTimer.current !== null) window.clearTimeout(blurTimer.current);
+          blurTimer.current = window.setTimeout(() => { blurTimer.current = null; setOpen(false); }, 120);
+        }}
         onChange={(event) => {
           onChange(event.target.value);
           setOpen(true);

@@ -225,16 +225,18 @@ export function listWatchlistItems(signal?: AbortSignal): Promise<{ items: Watch
 export function addWatchlistItem(
   instrumentId: string,
   providerId: string,
+  signal?: AbortSignal,
 ): Promise<{ items: WatchlistItem[] }> {
   return request('/v1/watchlist/items', {}, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ instrument_id: instrumentId, provider_id: providerId }),
   });
 }
 
-export function removeWatchlistItem(instrumentId: string): Promise<{ items: WatchlistItem[] }> {
-  return request(`/v1/watchlist/items/${encodeURIComponent(instrumentId)}`, {}, { method: 'DELETE' });
+export function removeWatchlistItem(instrumentId: string, signal?: AbortSignal): Promise<{ items: WatchlistItem[] }> {
+  return request(`/v1/watchlist/items/${encodeURIComponent(instrumentId)}`, {}, { method: 'DELETE', signal });
 }
 
 export function setWatchlistItemGroup(

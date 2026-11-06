@@ -8,14 +8,10 @@ import {
   type WatchlistItem,
   addWatchlistItem,
   getMarketBars,
-  getMarketOrderBook,
-  getMarketTradeTape,
   isMarketCollectionPending,
   listMarketProviders,
   listWatchlistItems,
   type MarketBarsResult,
-  type MarketOrderBook,
-  type MarketTradeTape,
   MarketApiError,
   type MarketProvider,
   removeWatchlistItem,
@@ -24,6 +20,10 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import MarketDepthTapePanel from '../components/market/MarketDepthTapePanel';
+import { useMarketDetails } from '../hooks/useMarketDetails';
+import { useRequestScope } from '../hooks/useRequestScope';
+import { useSerialPolling } from '../hooks/useSerialPolling';
+import { requestDelay } from '../hooks/requestDelay';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import {
   getRealtimePollingState,
@@ -128,10 +128,10 @@ export default function MarketCanvasPage() {
   const requestedProviderId = searchParams.get('provider_id')?.trim() ?? '';
   const requestedSymbol = searchParams.get('symbol')?.trim() ?? '';
   const autoOpenRequestRef = useRef<string | null>(null);
+  const blurTimer = useRef<number | null>(null);
   const selectedInstrumentKeyRef = useRef<string | null>(null);
   const selectedBarsKeyRef = useRef<string | null>(null);
-  const pendingBarsRetryRef = useRef<number | null>(null);
-  const pendingBarsAttemptRef = useRef(0);
+  const requests = useRequestScope();
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [sourceId, setSourceId] = useState('');
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('A 股');
@@ -148,12 +148,8 @@ export default function MarketCanvasPage() {
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [loadingBars, setLoadingBars] = useState(false);
   const [loadingLiveBars, setLoadingLiveBars] = useState(false);
-  const [orderBook, setOrderBook] = useState<MarketOrderBook | null>(null);
-  const [tradeTape, setTradeTape] = useState<MarketTradeTape | null>(null);
-  const [loadingOrderBook, setLoadingOrderBook] = useState(false);
-  const [loadingTradeTape, setLoadingTradeTape] = useState(false);
-  const [orderBookMessage, setOrderBookMessage] = useState('请选择标的以读取真实盘口。');
-  const [tradeTapeMessage, setTradeTapeMessage] = useState('请选择标的以读取真实逐笔成交。');
+  const { orderBook, tradeTape, loadingOrderBook, loadingTradeTape, orderBookMessage, tradeTapeMessage,
+    loadMarketDetails, resetDetails } = useMarketDetails(selectedInstrumentKeyRef, apiErrorMessage);
   const [marketRealtimeActive, setMarketRealtimeActive] = useState(false);
   const [watchlistRealtimeActive, setWatchlistRealtimeActive] = useState(false);
 
@@ -182,157 +178,59 @@ export default function MarketCanvasPage() {
     () => (barsResult?.bars ?? []).some((bar) => bar.volume !== null),
     [barsResult],
   );
+  const openSuggestions = () => {
+    if (blurTimer.current !== null) window.clearTimeout(blurTimer.current);
+    blurTimer.current = null; setSuggestionsOpen(true);
+  };
+  const closeSuggestions = () => {
+    if (blurTimer.current !== null) window.clearTimeout(blurTimer.current);
+    blurTimer.current = window.setTimeout(() => { blurTimer.current = null; setSuggestionsOpen(false); }, 120);
+  };
+  useEffect(() => () => { if (blurTimer.current !== null) window.clearTimeout(blurTimer.current); }, []);
 
   const loadBars = useCallback(async (
-    providerId: string,
-    instrument: CatalogInstrument,
-    timeframe: CanonicalTimeframe,
-    options: { live?: boolean } = {},
+    providerId: string, instrument: CatalogInstrument, timeframe: CanonicalTimeframe,
+    options: { live?: boolean; signal?: AbortSignal } = {},
   ) => {
     const instrumentKey = `${providerId}:${instrument.instrument_id}`;
     const targetKey = `${instrumentKey}:${timeframe}`;
-    const isCurrentTarget = () => selectedInstrumentKeyRef.current === instrumentKey && selectedBarsKeyRef.current === targetKey;
-    let waitingForCache = false;
-    if (options.live) {
-      setLoadingLiveBars(true);
-    } else {
-      setLoadingBars(true);
-      setBarsResult(null);
-    }
+    if (selectedInstrumentKeyRef.current !== instrumentKey || selectedBarsKeyRef.current !== targetKey) return;
+    const request = requests.begin('bars', options.signal);
+    const current = () => request.current() && selectedBarsKeyRef.current === targetKey && selectedInstrumentKeyRef.current === instrumentKey;
+    setLoadingBars(!options.live); setLoadingLiveBars(Boolean(options.live));
+    if (!options.live) setBarsResult(null);
     try {
-      const result = await getMarketBars(providerId, instrument.instrument_id, timeframe, {
-        cachePolicy: options.live ? 'REFRESH' : 'CACHE_FIRST',
-      });
-      if (isMarketCollectionPending(result)) {
-        if (!isCurrentTarget()) return;
-        waitingForCache = true;
-        const attempt = pendingBarsAttemptRef.current + 1;
-        pendingBarsAttemptRef.current = attempt;
-        if (!options.live) {
-          setSearchMessage(`${result.message} 正在自动重试（第 ${attempt} 次）；无需再次点击搜索。`);
-        }
-        if (pendingBarsRetryRef.current !== null) window.clearTimeout(pendingBarsRetryRef.current);
-        pendingBarsRetryRef.current = window.setTimeout(() => {
-          pendingBarsRetryRef.current = null;
-          if (isCurrentTarget()) void loadBars(providerId, instrument, timeframe, options);
-        }, Math.min(4_000, Math.max(result.retry_after_ms, 500) * Math.min(4, 1 + Math.floor(attempt / 3))));
-        return;
-      }
-      if (!isCurrentTarget()) return;
-      if (pendingBarsRetryRef.current !== null) {
-        window.clearTimeout(pendingBarsRetryRef.current);
-        pendingBarsRetryRef.current = null;
-      }
-      pendingBarsAttemptRef.current = 0;
-      setBarsResult(result);
-      if (!options.live) {
-        setSearchMessage(result.bars.length ? `已显示 ${result.bars.length} 根规范 K 线；交易时段内会自动刷新形成中的 K 线。` : '当前查询没有可展示的 K 线。');
-      }
-    } catch (error) {
-      if (!isCurrentTarget()) return;
-      if (!options.live) setSearchMessage(apiErrorMessage(error));
-    } finally {
-      if (options.live) setLoadingLiveBars(false);
-      else if (!waitingForCache) setLoadingBars(false);
-    }
-  }, []);
-
-  const loadOrderBook = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument) => {
-    const targetKey = `${provider.provider_id}:${instrument.instrument_id}`;
-    const isCurrentTarget = () => selectedInstrumentKeyRef.current === targetKey;
-    if (!provider.supported_data_kinds.includes('ORDER_BOOK')) {
-      if (isCurrentTarget()) {
-        setOrderBook(null);
-        setOrderBookMessage('当前数据源未声明盘口能力，未展示模拟数据。');
-      }
-      return;
-    }
-
-    setLoadingOrderBook(true);
-    try {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const result = await getMarketOrderBook(provider.provider_id, instrument.instrument_id);
-        if (!isCurrentTarget()) return;
+      for (let attempt = 0; attempt < 24; attempt += 1) {
+        const result = await getMarketBars(providerId, instrument.instrument_id, timeframe, {
+          cachePolicy: options.live ? 'REFRESH' : 'CACHE_FIRST', signal: request.signal,
+        });
+        if (!current()) return;
         if (!isMarketCollectionPending(result)) {
-          setOrderBook(result);
-          setOrderBookMessage(result.bids.length || result.asks.length ? '' : '当前来源未返回可展示的盘口档位。');
+          setBarsResult(result);
+          if (!options.live) setSearchMessage(result.bars.length ? `已显示 ${result.bars.length} 根规范 K 线；交易时段内会自动刷新形成中的 K 线。` : '当前查询没有可展示的 K 线。');
           return;
         }
-        setOrderBookMessage(result.message);
-        if (attempt < 4) await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(result.retry_after_ms, 250)));
+        if (!options.live) setSearchMessage(`${result.message} 正在自动重试（${attempt + 1}/24）；无需再次点击搜索。`);
+        if (attempt < 23) await requestDelay(Math.min(4000, Math.max(result.retry_after_ms, 500)), request.signal);
       }
-      if (isCurrentTarget()) setOrderBookMessage('盘口采集仍在等待缓存快照；将随下一次刷新继续读取。');
+      if (current() && !options.live) setSearchMessage('行情采集仍未完成；请稍后刷新或重新选择标的。');
+      return false;
     } catch (error) {
-      if (isCurrentTarget()) {
-        setOrderBook(null);
-        setOrderBookMessage(apiErrorMessage(error));
-      }
+      if (current() && !options.live) setSearchMessage(apiErrorMessage(error));
+      return false;
     } finally {
-      if (isCurrentTarget()) setLoadingOrderBook(false);
+      if (request.finish() && selectedBarsKeyRef.current === targetKey) { setLoadingBars(false); setLoadingLiveBars(false); }
     }
-  }, []);
-
-  const loadTradeTape = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument) => {
-    const targetKey = `${provider.provider_id}:${instrument.instrument_id}`;
-    const isCurrentTarget = () => selectedInstrumentKeyRef.current === targetKey;
-    if (!provider.supported_data_kinds.includes('TICK')) {
-      if (isCurrentTarget()) {
-        setTradeTape(null);
-        setTradeTapeMessage('当前数据源未声明逐笔成交能力，未展示模拟成交。');
-      }
-      return;
-    }
-
-    setLoadingTradeTape(true);
-    try {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const result = await getMarketTradeTape(provider.provider_id, instrument.instrument_id);
-        if (!isCurrentTarget()) return;
-        if (!isMarketCollectionPending(result)) {
-          setTradeTape(result);
-          setTradeTapeMessage(result.trades.length ? '' : '当前来源未返回可展示的逐笔成交。');
-          return;
-        }
-        setTradeTapeMessage(result.message);
-        if (attempt < 4) await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(result.retry_after_ms, 250)));
-      }
-      if (isCurrentTarget()) setTradeTapeMessage('逐笔成交采集仍在等待缓存快照；将随下一次刷新继续读取。');
-    } catch (error) {
-      if (isCurrentTarget()) {
-        setTradeTape(null);
-        setTradeTapeMessage(apiErrorMessage(error));
-      }
-    } finally {
-      if (isCurrentTarget()) setLoadingTradeTape(false);
-    }
-  }, []);
-
-  const loadMarketDetails = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument) => {
-    await Promise.all([
-      loadOrderBook(provider, instrument),
-      loadTradeTape(provider, instrument),
-    ]);
-  }, [loadOrderBook, loadTradeTape]);
-
-  useEffect(() => () => {
-    if (pendingBarsRetryRef.current !== null) {
-      window.clearTimeout(pendingBarsRetryRef.current);
-      pendingBarsRetryRef.current = null;
-    }
-  }, []);
+  }, [requests]);
 
   const openInstrument = async (instrument: CatalogInstrument) => {
     if (!source) return;
-    if (pendingBarsRetryRef.current !== null) {
-      window.clearTimeout(pendingBarsRetryRef.current);
-      pendingBarsRetryRef.current = null;
-    }
+    requests.cancel('search'); requests.cancel('auto-search'); requests.cancel('suggestions');
     const instrumentKey = `${source.provider_id}:${instrument.instrument_id}`;
     const providerTimeframes = new Set([...instrument.native_timeframes, ...instrument.derived_timeframes]);
     const nextTimeframe = providerTimeframes.has(interval) ? interval : instrument.native_timeframes.includes('1d') ? '1d' : instrument.native_timeframes[0];
     selectedInstrumentKeyRef.current = instrumentKey;
     selectedBarsKeyRef.current = `${instrumentKey}:${nextTimeframe}`;
-    pendingBarsAttemptRef.current = 0;
     setSelected(instrument);
     setInterval(nextTimeframe);
     await Promise.all([
@@ -342,36 +240,43 @@ export default function MarketCanvasPage() {
   };
 
   const reloadWatchlist = useCallback(async () => {
+    const request = requests.begin('watchlist');
     setLoadingWatchlist(true);
     try {
-      const result = await listWatchlistItems();
-      setWatchlistItems(result.items);
+      const result = await listWatchlistItems(request.signal);
+      if (request.current()) setWatchlistItems(result.items);
     } catch {
-      setWatchlistItems([]);
+      if (request.current()) setWatchlistItems([]);
     } finally {
-      setLoadingWatchlist(false);
+      if (request.finish()) setLoadingWatchlist(false);
     }
-  }, []);
+  }, [requests]);
 
-  const refreshWatchlistQuotes = useCallback(async () => {
+  const refreshWatchlistQuotes = useCallback(async (signal?: AbortSignal) => {
+    const request = requests.begin('watchlist', signal);
     try {
-      const result = await listWatchlistItems();
-      setWatchlistItems(result.items);
+      const result = await listWatchlistItems(request.signal);
+      if (request.current()) setWatchlistItems(result.items);
     } catch {
       // Keep the last valid quote snapshot visible while a public Provider is transiently unavailable.
-    }
-  }, []);
+      return false;
+    } finally { request.finish(); }
+  }, [requests]);
 
   useEffect(() => {
-    let active = true;
-    void listMarketProviders().then((result) => {
-      if (!active) return;
+    const request = requests.begin('providers');
+    setLoadingProviders(true);
+    void listMarketProviders(request.signal).then((result) => {
+      if (!request.current()) return;
       const enabled = result.providers.filter((provider) => provider.status === 'ENABLED');
       setProviders(enabled);
       const requestedProvider = enabled.find((provider) => provider.provider_id === requestedProviderId);
       const initialMarket = requestedProvider ? defaultMarketFilter(requestedProvider) : 'A 股';
       const initial = requestedProvider ?? preferredProviderForMarket(enabled, initialMarket);
       if (initial) {
+        if (selectedInstrumentKeyRef.current && !selectedInstrumentKeyRef.current.startsWith(initial.provider_id + ':')) {
+          clearSelection('数据来源已切换，正在准备当前来源的行情。');
+        }
         setMarketFilter(initialMarket);
         setSourceId(initial.provider_id);
         setInterval(initial.native_timeframes.includes('1d') ? '1d' : initial.native_timeframes[0] ?? '1m');
@@ -380,120 +285,66 @@ export default function MarketCanvasPage() {
         setSearchMessage('后端没有返回已启用的数据来源。');
       }
     }).catch((error: unknown) => {
-      if (active) setSearchMessage(apiErrorMessage(error));
+      if (request.current()) setSearchMessage(apiErrorMessage(error));
     }).finally(() => {
-      if (active) setLoadingProviders(false);
+      if (request.current()) setLoadingProviders(false);
+      request.finish();
     });
-    return () => { active = false; };
-  }, [requestedProviderId]);
+    return () => requests.cancel('providers');
+  }, [requestedProviderId, requests]);
 
   useEffect(() => {
     void reloadWatchlist();
   }, [reloadWatchlist]);
 
-  useEffect(() => {
-    let disposed = false;
-    let timer: number | undefined;
-    let refreshing = false;
-
-    const schedule = async (refreshNow: boolean) => {
-      if (!source || !selected) {
-        if (!disposed) setMarketRealtimeActive(false);
-        return;
-      }
-      const polling = getRealtimePollingState({
-        providerId: source.provider_id,
-        assetClass: selected.asset_class,
-        venueId: selected.venue_id,
-      });
-      if (!disposed) setMarketRealtimeActive(polling.isTradingSession);
-      if (refreshNow && polling.isTradingSession && document.visibilityState === 'visible' && !refreshing) {
-        refreshing = true;
-        try {
-          await Promise.all([
-            loadBars(source.provider_id, selected, interval, { live: true }),
-            loadMarketDetails(source, selected),
-          ]);
-        } finally {
-          refreshing = false;
-        }
-      }
-      if (!disposed) timer = window.setTimeout(() => { void schedule(true); }, polling.pollIntervalMs);
-    };
-    const refreshOnFocus = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (timer !== undefined) window.clearTimeout(timer);
-      void schedule(true);
-    };
-
-    void schedule(false);
-    document.addEventListener('visibilitychange', refreshOnFocus);
-    return () => {
-      disposed = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refreshOnFocus);
-    };
-  }, [interval, loadBars, loadMarketDetails, selected, source]);
-
-  const watchlistHasLiveSession = useMemo(() => watchlistItems.some((item) => getRealtimePollingState({
-    providerId: item.provider_id,
-    assetClass: item.asset_class,
-    venueId: item.venue_id,
-  }).isTradingSession), [watchlistItems]);
-
-  useEffect(() => {
-    let disposed = false;
-    let timer: number | undefined;
-    let refreshing = false;
-    const schedule = async (refreshNow: boolean) => {
-      if (!disposed) setWatchlistRealtimeActive(watchlistHasLiveSession);
-      if (refreshNow && watchlistHasLiveSession && document.visibilityState === 'visible' && !refreshing) {
-        refreshing = true;
-        try {
-          await refreshWatchlistQuotes();
-        } finally {
-          refreshing = false;
-        }
-      }
-      const waitMs = watchlistHasLiveSession ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS;
-      if (!disposed) timer = window.setTimeout(() => { void schedule(true); }, waitMs);
-    };
-    const refreshOnFocus = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (timer !== undefined) window.clearTimeout(timer);
-      void schedule(true);
-    };
-
-    void schedule(false);
-    document.addEventListener('visibilitychange', refreshOnFocus);
-    return () => {
-      disposed = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refreshOnFocus);
-    };
-  }, [refreshWatchlistQuotes, watchlistHasLiveSession]);
+  const marketPolling = () => source && selected ? getRealtimePollingState({
+    providerId: source.provider_id, assetClass: selected.asset_class, venueId: selected.venue_id,
+  }) : null;
+  useEffect(() => { setMarketRealtimeActive(Boolean(marketPolling()?.isTradingSession)); }, [source, selected]);
+  useSerialPolling(source && selected ? `${source.provider_id}:${selected.instrument_id}:${interval}` : null, async (signal) => {
+    if (!source || !selected) return;
+    setMarketRealtimeActive(Boolean(marketPolling()?.isTradingSession));
+    const results = await Promise.all([
+      requests.pending('bars') ? undefined : loadBars(source.provider_id, selected, interval, { live: true, signal }),
+      loadMarketDetails(source, selected, signal, true),
+    ]);
+    return results.every((result) => result !== false);
+  }, () => marketPolling()?.pollIntervalMs ?? IDLE_MARKET_POLL_INTERVAL_MS);
+  const quotesOpen = () => watchlistItems.some((item) => getRealtimePollingState({
+    providerId: item.provider_id, assetClass: item.asset_class, venueId: item.venue_id,
+  }).isTradingSession);
+  useEffect(() => { setWatchlistRealtimeActive(quotesOpen()); }, [watchlistItems]);
+  useSerialPolling(loadingWatchlist ? null : 'market-watchlist', async (signal) => {
+    const live = quotesOpen(); setWatchlistRealtimeActive(live);
+    if (live && !requests.pending('watchlist') && !requests.pending('watchlist-mutation')) return refreshWatchlistQuotes(signal);
+  }, () => quotesOpen() ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
 
   useEffect(() => {
     const keyword = query.trim();
-    if (!keyword || !source || !instrumentAutocompleteEnabled) {
+    const awaitingUrlProvider = requestedProviderId && requestedInstrumentId
+      && autoOpenRequestRef.current !== `${requestedProviderId}:${requestedInstrumentId}`
+      && source?.provider_id !== requestedProviderId;
+    if (!keyword || !source || !instrumentAutocompleteEnabled || awaitingUrlProvider) {
+      requests.cancel('suggestions');
       setSuggestions([]);
       setLoadingSuggestions(false);
       return undefined;
     }
-    let active = true;
+    const request = requests.begin('suggestions');
     const timer = window.setTimeout(() => {
       setLoadingSuggestions(true);
-      void searchMarketInstruments(source.provider_id, keyword, assetClassForFilter(marketFilter)).then((result) => {
-        if (!active) return;
+      void searchMarketInstruments(source.provider_id, keyword, assetClassForFilter(marketFilter), request.signal).then((result) => {
+        if (!request.current()) return;
         setSuggestions(result.instruments.filter((instrument) => marketFilter === '全部' || marketForInstrument(instrument) === marketFilter));
       }).catch(() => {
-        if (active) setSuggestions([]);
+        if (request.current()) setSuggestions([]);
       }).finally(() => {
-        if (active) setLoadingSuggestions(false);
+        if (request.current()) setLoadingSuggestions(false);
+        request.finish();
       });
     }, 220);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [instrumentAutocompleteEnabled, marketFilter, query, source]);
+    return () => { requests.cancel('suggestions'); window.clearTimeout(timer); };
+  }, [instrumentAutocompleteEnabled, marketFilter, query, source, requests, requestedProviderId, requestedInstrumentId]);
 
   useEffect(() => {
     const requestKey = requestedInstrumentId ? `${requestedProviderId}:${requestedInstrumentId}` : '';
@@ -501,10 +352,10 @@ export default function MarketCanvasPage() {
       autoOpenRequestRef.current = null;
       return;
     }
-    if (!source || autoOpenRequestRef.current === requestKey) return;
+    if (!source || (requestedProviderId && source.provider_id !== requestedProviderId) || autoOpenRequestRef.current === requestKey) return;
 
     autoOpenRequestRef.current = requestKey;
-    let active = true;
+    const request = requests.begin('auto-search');
     const candidates = [requestedInstrumentId, requestedSymbol].filter((candidate, index, values) => candidate && values.indexOf(candidate) === index);
     setQuery(requestedSymbol || requestedInstrumentId);
     setSuggestionsOpen(false);
@@ -514,11 +365,12 @@ export default function MarketCanvasPage() {
       try {
         let instrument: CatalogInstrument | undefined;
         for (const candidate of candidates) {
-          const result = await searchMarketInstruments(source.provider_id, candidate);
+          const result = await searchMarketInstruments(source.provider_id, candidate, undefined, request.signal);
+          if (!request.current()) return;
           instrument = result.instruments.find((item) => item.instrument_id === requestedInstrumentId) ?? result.instruments[0];
           if (instrument) break;
         }
-        if (!active) return;
+        if (!request.current()) return;
         if (!instrument) {
           setSearchMessage(`当前数据来源未找到自选标的“${requestedSymbol || requestedInstrumentId}”。`);
           return;
@@ -529,30 +381,22 @@ export default function MarketCanvasPage() {
         setQuery(instrument.symbol);
         await openInstrument(instrument);
       } catch (error) {
-        if (active) setSearchMessage(apiErrorMessage(error));
-      }
+        if (request.current()) setSearchMessage(apiErrorMessage(error));
+      } finally { request.finish(); }
     })();
 
-    return () => { active = false; };
-  }, [loadBars, requestedInstrumentId, requestedProviderId, requestedSymbol, source]);
+    return () => requests.cancel('auto-search');
+  }, [loadBars, requestedInstrumentId, requestedProviderId, requestedSymbol, source, requests]);
 
   const clearSelection = (message: string) => {
+    requests.cancel('bars'); requests.cancel('search'); requests.cancel('auto-search'); requests.cancel('suggestions');
     selectedInstrumentKeyRef.current = null;
     selectedBarsKeyRef.current = null;
-    pendingBarsAttemptRef.current = 0;
-    if (pendingBarsRetryRef.current !== null) {
-      window.clearTimeout(pendingBarsRetryRef.current);
-      pendingBarsRetryRef.current = null;
-    }
     setSelected(null);
     setBarsResult(null);
     setLoadingBars(false);
-    setOrderBook(null);
-    setTradeTape(null);
-    setLoadingOrderBook(false);
-    setLoadingTradeTape(false);
-    setOrderBookMessage('请选择标的以读取真实盘口。');
-    setTradeTapeMessage('请选择标的以读取真实逐笔成交。');
+    setLoadingLiveBars(false);
+    resetDetails();
     setSuggestions([]);
     setSearchMessage(message);
   };
@@ -588,8 +432,10 @@ export default function MarketCanvasPage() {
       return;
     }
     clearSelection('正在查询已审核的标的目录…');
+    const request = requests.begin('search');
     try {
-      const result = await searchMarketInstruments(source.provider_id, keyword, assetClassForFilter(marketFilter));
+      const result = await searchMarketInstruments(source.provider_id, keyword, assetClassForFilter(marketFilter), request.signal);
+      if (!request.current()) return;
       const instrument = result.instruments.find((item) => marketFilter === '全部' || marketForInstrument(item) === marketFilter);
       if (!instrument) {
         setSearchMessage(`当前来源与市场范围内未找到“${keyword}”。请检查代码、名称或数据来源。`);
@@ -598,24 +444,26 @@ export default function MarketCanvasPage() {
       setSuggestionsOpen(false);
       await openInstrument(instrument);
     } catch (error) {
-      setSearchMessage(apiErrorMessage(error));
-    }
+      if (request.current()) setSearchMessage(apiErrorMessage(error));
+    } finally { request.finish(); }
   };
 
   const toggleSelectedWatchlist = async () => {
     if (!selected || !source) return;
+    const request = requests.begin('watchlist-mutation');
     try {
       const existing = watchlistItems.some((item) => item.instrument_id === selected.instrument_id);
       const result = existing
-        ? await removeWatchlistItem(selected.instrument_id)
-        : await addWatchlistItem(selected.instrument_id, source.provider_id);
-      setWatchlistItems(result.items);
+        ? await removeWatchlistItem(selected.instrument_id, request.signal)
+        : await addWatchlistItem(selected.instrument_id, source.provider_id, request.signal);
+      if (request.current()) { requests.cancel('watchlist'); setWatchlistItems(result.items); setLoadingWatchlist(false); }
     } catch (error) {
-      setSearchMessage(apiErrorMessage(error));
-    }
+      if (request.current()) setSearchMessage(apiErrorMessage(error));
+    } finally { request.finish(); }
   };
 
   const openWatchlistItem = async (item: WatchlistItem) => {
+    requests.cancel('search'); requests.cancel('auto-search'); requests.cancel('suggestions');
     const provider = providers.find((candidate) => candidate.provider_id === item.provider_id && candidate.status === 'ENABLED');
     if (!provider) {
       setSearchMessage(`自选标的“${item.symbol}”的数据来源当前不可用。`);
@@ -638,13 +486,8 @@ export default function MarketCanvasPage() {
     setMarketFilter(marketForInstrument(instrument));
     setQuery(item.symbol);
     setSuggestionsOpen(false);
-    if (pendingBarsRetryRef.current !== null) {
-      window.clearTimeout(pendingBarsRetryRef.current);
-      pendingBarsRetryRef.current = null;
-    }
     selectedInstrumentKeyRef.current = `${provider.provider_id}:${instrument.instrument_id}`;
     selectedBarsKeyRef.current = `${provider.provider_id}:${instrument.instrument_id}:${nextTimeframe}`;
-    pendingBarsAttemptRef.current = 0;
     setSelected(instrument);
     setInterval(nextTimeframe);
     await Promise.all([
@@ -656,7 +499,6 @@ export default function MarketCanvasPage() {
   const selectTimeframe = (timeframe: CanonicalTimeframe) => {
     if (!source || !selected || timeframe === interval) return;
     selectedBarsKeyRef.current = `${source.provider_id}:${selected.instrument_id}:${timeframe}`;
-    pendingBarsAttemptRef.current = 0;
     setInterval(timeframe);
     void loadBars(source.provider_id, selected, timeframe);
   };
@@ -674,7 +516,7 @@ export default function MarketCanvasPage() {
     <section className="market-query-panel" aria-label="市场行情查询">
       <div className="market-scope-switch" aria-label="先选择市场分区">{availableMarketFilters.map((item) => <button key={item} type="button" className={marketFilter === item ? 'is-active' : ''} onClick={() => selectMarket(item)}>{item}</button>)}</div>
       <label className="market-source-picker"><span><Database size={15} /> 数据源</span><select value={sourceId} disabled={loadingProviders || !availableSources.length} onChange={(event) => selectSource(event.target.value)} aria-label="选择当前市场分区兼容的数据源">{availableSources.map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{displayProvider(provider)} · {provider.quality_tier}</option>)}</select></label>
-      <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><div className="market-search-field"><label><Search size={17} /><input value={query} onFocus={() => setSuggestionsOpen(true)} onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 120)} onChange={(event) => { setQuery(event.target.value); setSuggestionsOpen(true); }} placeholder={searchPlaceholder(source, marketFilter)} aria-label="搜索市场标的" aria-autocomplete="list" aria-expanded={suggestionsOpen && instrumentAutocompleteEnabled} /></label>{suggestionsOpen && instrumentAutocompleteEnabled && query.trim() && <div className="market-search-suggestions" role="listbox" aria-label="市场标的模糊查询结果">{loadingSuggestions ? <p>正在查询当前来源的公开标的目录…</p> : suggestions.length ? suggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(instrument.symbol); setSuggestionsOpen(false); void openInstrument(instrument); }}><strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small></button>) : <p>未找到当前来源可用的匹配标的</p>}</div>}</div><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索</button></form>
+      <form className="market-search-bar" onSubmit={(event) => { event.preventDefault(); void searchInstrument(); }}><div className="market-search-field"><label><Search size={17} /><input value={query} onFocus={openSuggestions} onBlur={closeSuggestions} onChange={(event) => { setQuery(event.target.value); setSuggestionsOpen(true); }} placeholder={searchPlaceholder(source, marketFilter)} aria-label="搜索市场标的" aria-autocomplete="list" aria-expanded={suggestionsOpen && instrumentAutocompleteEnabled} /></label>{suggestionsOpen && instrumentAutocompleteEnabled && query.trim() && <div className="market-search-suggestions" role="listbox" aria-label="市场标的模糊查询结果">{loadingSuggestions ? <p>正在查询当前来源的公开标的目录…</p> : suggestions.length ? suggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuery(instrument.symbol); setSuggestionsOpen(false); void openInstrument(instrument); }}><strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small></button>) : <p>未找到当前来源可用的匹配标的</p>}</div>}</div><button className="primary-button" type="submit" disabled={!source || loadingProviders}><Search size={15} /> 搜索</button></form>
     </section>
 
     <div className="market-workspace">
