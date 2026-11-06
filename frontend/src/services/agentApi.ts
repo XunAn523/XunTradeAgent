@@ -3,6 +3,7 @@ import type { CanonicalMarketBar, CanonicalTimeframe } from './marketApi';
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
 import { ApiError as AgentApiError, requestJson as request } from './http';
+import { AgentEventParser } from './agentEventStream';
 export { AgentApiError };
 
 export type AgentSourceProfile = {
@@ -134,21 +135,22 @@ export function createAnalysisSnapshot(payload: {
   bar_limit: number;
   include_forming_context: boolean;
   refresh: boolean;
-}): Promise<{ snapshot: AnalysisSnapshot }> {
+}, signal?: AbortSignal): Promise<{ snapshot: AnalysisSnapshot }> {
   return request('/v1/data/snapshots', {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
 }
 
-export function getAnalysisSnapshotBars(snapshotId: string): Promise<{
+export function getAnalysisSnapshotBars(snapshotId: string, signal?: AbortSignal): Promise<{
   snapshot_id: string;
   bars: CanonicalMarketBar[];
   closed_bar_count: number;
   has_forming_context: boolean;
 }> {
-  return request(`/v1/data/snapshots/${encodeURIComponent(snapshotId)}/bars`);
+  return request(`/v1/data/snapshots/${encodeURIComponent(snapshotId)}/bars`, { signal });
 }
 
 export function createAgentRun(workspaceId: string, payload: {
@@ -160,88 +162,77 @@ export function createAgentRun(workspaceId: string, payload: {
   parent_run_id?: string | null;
   model_provider_id?: string;
   idempotency_key: string;
-}): Promise<{ created: boolean; run: AgentRun }> {
+}, signal?: AbortSignal): Promise<{ created: boolean; run: AgentRun }> {
   return request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/runs`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
 }
 
-export function getAgentRun(runId: string): Promise<{ run: AgentRun }> {
-  return request(`/v1/runs/${encodeURIComponent(runId)}`);
+export function getAgentRun(runId: string, signal?: AbortSignal): Promise<{ run: AgentRun }> {
+  return request(`/v1/runs/${encodeURIComponent(runId)}`, { signal });
 }
 
-export function getAgentCapabilities(): Promise<{
+export function getAgentCapabilities(signal?: AbortSignal): Promise<{
   sources: AgentSourceProfile[];
   model_providers?: AgentModelProvider[];
   active_model_provider_id?: string;
   skills: AgentCapability[];
   mcp: AgentCapability[];
 }> {
-  return request('/v1/capabilities');
+  return request('/v1/capabilities', { signal });
 }
 
-export async function listAgentRunEvents(runId: string, afterEventId?: string): Promise<AgentRunEvent[]> {
-  let response: Response;
-  try {
-    const after = afterEventId ? `?after=${encodeURIComponent(afterEventId)}` : '';
-    response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events${after}`, {
-      headers: { Accept: 'text/event-stream' },
-    });
-  } catch {
-    throw new AgentApiError('无法连接 Agent 事件流。', 0);
-  }
-  if (!response.ok) {
-    throw new AgentApiError(`Agent 事件流请求失败（HTTP ${response.status}）`, response.status);
-  }
-  const text = await response.text();
-  return text
-    .split(/\r?\n\r?\n/)
-    .map((block) => block.split(/\r?\n/).find((line) => line.startsWith('data: '))?.slice(6))
-    .filter((data): data is string => Boolean(data))
-    .map((data) => JSON.parse(data) as AgentRunEvent);
+export async function listAgentRunEvents(runId: string, afterEventId?: string, signal?: AbortSignal): Promise<AgentRunEvent[]> {
+  const events: AgentRunEvent[] = [];
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  await streamAgentRunEvents(runId, { afterEventId, signal, onEvent: (event) => {
+    bytes += encoder.encode(JSON.stringify(event)).byteLength;
+    if (events.length >= 2000 || bytes > 4 * 1024 * 1024) throw new AgentApiError('事件历史超过单次读取范围，请使用游标分段读取。', 0, 'AGENT_EVENT_HISTORY_LIMIT');
+    events.push(event);
+  } });
+  return events;
 }
 
-/** Read the live SSE response incrementally instead of waiting for a replay. */
+/** One bounded connection; callers own resume cursors and reconnection policy. */
 export async function streamAgentRunEvents(runId: string, options: AgentEventStreamOptions): Promise<void> {
-  let response: Response;
+  const controller = new AbortController();
+  const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  let timeoutKind = '';
+  const timeout = (kind: string) => { timeoutKind = kind; controller.abort(); };
+  let idle = setTimeout(() => timeout('连接'), 10000);
+  const lifetime = setTimeout(() => timeout('会话'), 60000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const after = options.afterEventId ? `?after=${encodeURIComponent(options.afterEventId)}` : '';
-    response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events${after}`, {
-      headers: { Accept: 'text/event-stream' },
-      signal: options.signal,
+    const response = await fetch(`${apiBaseUrl}/v1/runs/${encodeURIComponent(runId)}/events${after}`, {
+      headers: { Accept: 'text/event-stream', 'X-Request-ID': crypto.randomUUID() }, signal, cache: 'no-store',
     });
-  } catch (error) {
-    if (options.signal?.aborted) return;
-    throw new AgentApiError(error instanceof Error ? error.message : '无法连接 Agent 事件流。', 0);
-  }
-  if (!response.ok) {
-    throw new AgentApiError(`Agent 事件流请求失败（HTTP ${response.status}）`, response.status);
-  }
-  if (!response.body) return;
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
+    if (response.status === 204) throw new AgentApiError('Agent 事件流已关闭。', 204, 'AGENT_EVENT_STREAM_CLOSED');
+    if (!response.ok) throw new AgentApiError(`Agent 事件流请求失败（HTTP ${response.status}）`, response.status);
+    if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'text/event-stream' || !response.body) {
+      throw new AgentApiError('Agent 返回了无效的事件流响应。', 0, 'AGENT_EVENT_STREAM_INVALID');
+    }
+    const parser = new AgentEventParser(runId, options.onEvent);
+    reader = response.body.getReader();
+    const arm = () => { clearTimeout(idle); idle = setTimeout(() => timeout('读取'), 15000); };
+    arm();
     while (true) {
       const { done, value } = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary >= 0) {
-        const block = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const data = block.split('\n').find((line) => line.startsWith('data: '))?.slice(6);
-        if (data) options.onEvent(JSON.parse(data) as AgentRunEvent);
-        boundary = buffer.indexOf('\n\n');
-      }
+      if (done) { parser.push(undefined, true); return; }
+      if (value.byteLength) arm();
+      parser.push(value);
     }
   } catch (error) {
     if (options.signal?.aborted) return;
-    throw error;
+    if (timeoutKind) throw new AgentApiError(`Agent 事件流${timeoutKind}超时。`, 0, 'AGENT_EVENT_STREAM_TIMEOUT');
+    if (error instanceof AgentApiError) throw error;
+    throw new AgentApiError('无法读取 Agent 事件流。', 0, 'AGENT_EVENT_STREAM_INTERRUPTED');
   } finally {
-    reader.releaseLock();
+    clearTimeout(idle); clearTimeout(lifetime); controller.abort();
+    if (reader) { void reader.cancel().catch(() => {}); reader.releaseLock(); }
   }
 }
