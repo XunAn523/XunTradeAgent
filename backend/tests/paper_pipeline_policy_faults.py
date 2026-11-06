@@ -131,12 +131,15 @@ class PaperPolicyFault:
                 events.append(hashlib.sha256(raw).hexdigest())
             async with asyncio.timeout(15):
                 while True:
-                    rows=await self.connection.fetch('select state,reason from core.consumer_deliveries where raw_sha=any($1::text[])',events)
+                    rows=await self.connection.fetch('select state,reason,failure_reason from core.consumer_deliveries where raw_sha=any($1::text[])',events)
                     if len(rows)==3 and all(row['state']=='QUARANTINED' for row in rows):break
                     await asyncio.sleep(.05)
-            assert {row['reason'] for row in rows}=={'DATA_USE_DENIED','EXACT_FACT_NOT_READY','EVENT_SCHEMA_REJECTED'}
+            assert {row['reason'] for row in rows}=={'DATA_USE_DENIED','PROCESSING_RETRY_LIMIT','EVENT_SCHEMA_REJECTED'}
+            exhausted=next(row for row in rows if row['reason']=='PROCESSING_RETRY_LIMIT')
+            assert exhausted['failure_reason']=='EXACT_FACT_NOT_READY'
             assert await financial_state(self.connection)==before
             (self.directory/'fault-boundary-observation.json').write_text(json.dumps({
                 'point':'INVALID_RAW_AND_CLOSED_INPUTS','raw_reason':'REVISION_CONFLICT','raw_original_retained':True,
-                'closed_reasons':sorted(row['reason'] for row in rows),'quarantine_retained':3,'financial_unchanged':True},indent=2))
+                'closed_reasons':sorted(row['reason'] for row in rows),'retry_failure_reason':exhausted['failure_reason'],
+                'quarantine_retained':3,'financial_unchanged':True},indent=2))
         finally:await producer.stop();await rejected.stop()

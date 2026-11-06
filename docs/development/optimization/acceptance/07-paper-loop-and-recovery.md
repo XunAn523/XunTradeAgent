@@ -372,3 +372,11 @@ SQL 故障在 consumer_market_effects 插入前的独立测试库触发器中暂
 `89f268e` 的 [Actions 42199666835](https://github.com/XunAn523/XunTradeAgent/actions/runs/42199666835) 在 workflow 求值阶段失败，未创建任何任务。将 service ID 表达式从 job env 移至实际测试 step env；[GitHub 官方上下文表](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability) 明确 job env 不提供 job 上下文，step env 提供。服务归属校验保持原强度。两项修正独立提交并 push 后复验，未将未运行的中断测试记为通过。
 
 策略/输入提交 `7bd6e71` 的 [Actions 42199221889](https://github.com/XunAn523/XunTradeAgent/actions/runs/42199221889) 其余八任务成功，联合 `13 passed, 2 failed`（809.56 秒）。两处失败都是已由 `9ee040e` 修正的测试事件 dedup_key 遗漏。新增暂停策略、暂停绑定、撤销研究用途和发布独立因子新修订四种完整场景均通过严格财务比较，原一号修订继续执行且没有行情触发训练。P07-A09 在当前范围通过；A04、A08、A10 继续按修正后的必需任务验收。
+
+### 实际中断通过及终态/失败原因区分
+
+协议/CI 修正 `9ee040e` 的 [Actions 42200721244](https://github.com/XunAn523/XunTradeAgent/actions/runs/42200721244) 其余八任务成功，联合 `17 passed, 1 failed`（855.60 秒）。下载十六份完整财务比较，均等于原 `fb1ca5…086e44d`；提前通知等待与 Kafka、ClickHouse、PostgreSQL 实际中断全部通过。三份产物分别记录暂停 3.055、3.069、3.061 秒、独立 HTTP not_ready 以及恢复后原金融状态。P07-A04、A10 在当前范围通过。
+
+唯一剩余失败是 A08 对耗尽后的原因断言有误：三份实际收取记录全部 QUARANTINED；错误修订的 reason=PROCESSING_RETRY_LIMIT，failure_reason=EXACT_FACT_NOT_READY，原终态与具体失败分别保存，其他两份为 DATA_USE_DENIED / EVENT_SCHEMA_REJECTED。实际 Flink 冲突隔离、原字节摘要和未覆盖事实均已验证。修正测试同时核对两字段，保留三份隔离记录，不改生产重试或隔离规则；A08 后续有效序列的完整财务仍待本批 push 后完成。
+
+修正前检查既有消费合同已明确区分这两个字段；实际 PG 消费与集群保护、基线合同共同 `25 passed`（12.03 秒）。差异检查通过，本批为本记录所在提交，独立提交 push 后复验。
