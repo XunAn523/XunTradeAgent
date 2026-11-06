@@ -14,6 +14,8 @@ XunTradeAgent 的因子挖掘功能负责从已冻结的研究数据中搜索公
 
 旧研究的 JSON/Parquet 序列化、不可变产物注册、aggregate/role 链接和 SHA-256 验证读取由 `adapters/legacy_research_artifacts.py` 承担，复用原 ArtifactStore 和 PG 元数据仓库。门面保留原兼容方法，按 role 或 artifact ID 读取均经过已注册元数据及校验和验证。缺失/退役 JSON 保持原空结果，缺失 Parquet 或损坏内容明确失败。适配器不创建候选、发布报告或提交 outbox；这些事务仍由门面在原连接中编排。
 
+旧 AlphaMaster 的启动、进程监控和结果自动收尾已从研究门面移除，原新搜索接口继续返回 NOT_ENABLED。`adapters/legacy_alpha_history.py` 仅投影历史进度：完整已结束报告原样读取；未完成记录保留持久化状态并注明 UNMANAGED、不可恢复/取消，不从旧 `result.json` 导入候选或升级验证。进度 JSON 最多读取 256 KiB，日志最多尾部 64 KiB/80 行，损坏及非有限进度视为不可用。原取消接口对未接管历史只返回该明确状态，不执行按旧 PID 停进程。正式 F1 继续由已有 guardian、持久化租约和工作进程管理，不经过旧 Alpha 路径。
+
 ## 初始实现与改造目标
 
 下表保留本轮优化开始时的基线，当前实现和验收状态以以上合同及记录为准。

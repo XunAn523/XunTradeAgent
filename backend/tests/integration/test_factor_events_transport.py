@@ -2,7 +2,6 @@
 import asyncio
 import json
 from uuid import uuid4
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -39,10 +38,9 @@ async def test_actual_factor_notifications_match_schema_and_legacy_cannot_publis
         pool=await library.repository.pool()
         assert await pool.fetchval("select count(*) from factor.factor_revisions where validation_origin='LEGACY' and validation_state='PASSED'")==0
         assert await pool.fetchval("select count(*) from factor.factor_validation_reports where report_scope='LEGACY' and passed")==0
-        finalizer=AsyncMock(side_effect=AssertionError('historical GET must not finalize'))
-        monkeypatch.setattr(legacy,'_finalize_alpha_run_if_ready',finalizer)
+        revisions_before=await pool.fetchval('select count(*) from factor.factor_revisions')
         assert await legacy.get_run(baseline['run_id'])==baseline
-        finalizer.assert_not_awaited()
+        assert await pool.fetchval('select count(*) from factor.factor_revisions')==revisions_before
         with pytest.raises(ResearchEngineUnavailableError,match='NOT_ENABLED'):
             await legacy.create_factor_run('parquet_replay',f1_fixture.bars[0].instrument_id,CanonicalTimeframe.D1,300,
                 engine_id='alpha_master_rl_v1',idempotency_key='disabled-alpha-new-request')

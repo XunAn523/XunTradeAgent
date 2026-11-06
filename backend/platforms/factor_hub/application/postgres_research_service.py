@@ -11,13 +11,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
-import subprocess
-import sys
 import uuid
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from platforms.data_hub.application.market_data_collector import MarketDataCollector
@@ -30,9 +25,9 @@ from platforms.factor_hub.application.mvp_research_service import (
     ResearchDataPendingError,
     ResearchEngineUnavailableError,
 )
+from platforms.factor_hub.adapters.legacy_alpha_history import LegacyAlphaHistory
 from platforms.factor_hub.adapters.legacy_research_artifacts import LegacyResearchArtifacts
 from platforms.factor_hub.domain.legacy_research import deterministic_run_from_snapshot, replay_ohlc_backtest
-from platforms.factor_hub.adapters.alpha_master_runtime import alpha_master_root, profile as alpha_master_profile
 from platforms.factor_hub.application.strategy_runtime import (
     default_entry_rules,
     default_exit_rules,
@@ -48,17 +43,6 @@ from platforms.shared.ports.artifact_store import ArtifactStore, StoredArtifact
 
 _LOCAL_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000002"
 _SEARCH_PROFILE_ID = "00000000-0000-0000-0000-000000000020"
-_ALPHA_SEARCH_PROFILE_ID = "00000000-0000-0000-0000-000000000021"
-
-
-@dataclass(slots=True)
-class _AlphaRunJob:
-    run: dict[str, Any]
-    workspace: Path
-    process: Any
-    log_tail: list[str] = field(default_factory=list)
-    task: asyncio.Task[None] | None = None
-    cancelled: bool = False
 
 
 class PostgresResearchService:
@@ -79,10 +63,7 @@ class PostgresResearchService:
         self._pool: Any | None = None
         self._guard = asyncio.Lock()
         self._artifact_io = LegacyResearchArtifacts(database_url, artifact_store, self._get_pool)
-        self._alpha_jobs: dict[str, _AlphaRunJob] = {}
-        self._alpha_jobs_guard = asyncio.Lock()
-        self._alpha_finalize_guard = asyncio.Lock()
-        self._runtime_root = Path(os.getenv("ALPHA_MASTER_RUNTIME_DIR", str(Path(__file__).resolve().parents[3] / "var" / "alpha_master_runs"))).resolve()
+        self._legacy_history = LegacyAlphaHistory(self._get_pool)
 
     async def create_factor_run(
         self,
@@ -113,16 +94,6 @@ class PostgresResearchService:
             idempotency_key=f"factor-input:{key}",
         )
         bars = await self._read_parquet_rows(snapshot["parquet_artifact_id"])
-        if engine_id == "alpha_master_rl_v1":
-            return await self._queue_alpha_master_run(
-                provider_id=provider_id,
-                instrument_id=instrument_id,
-                timeframe=timeframe,
-                snapshot=snapshot,
-                bars=bars,
-                train_steps=train_steps,
-                idempotency_key=key,
-            )
         result = deterministic_run_from_snapshot(
             run_id=new_uuid7(),
             provider_id=provider_id,
@@ -157,310 +128,6 @@ class PostgresResearchService:
             report["reasons"].append("F1_DAILY_CALENDAR_REQUIRED")
         return {"snapshot_id": snapshot_id, "snapshot_hash": snapshot["snapshot_hash"], **report}
 
-    async def _queue_alpha_master_run(
-        self,
-        *,
-        provider_id: str,
-        instrument_id: str,
-        timeframe: CanonicalTimeframe,
-        snapshot: dict[str, Any],
-        bars: tuple[dict[str, Any], ...],
-        train_steps: int,
-        idempotency_key: str,
-    ) -> dict[str, Any]:
-        """Start AlphaMaster in a separate process over one immutable snapshot."""
-        run_id = new_uuid7()
-        created_at = datetime.now(timezone.utc).isoformat()
-        workspace = self._runtime_root / run_id
-        await asyncio.to_thread(workspace.mkdir, parents=True, exist_ok=True)
-        run = {
-            "run_id": run_id,
-            "state": "RUNNING",
-            "engine_id": "alpha_master_rl_v1",
-            "provider_id": provider_id,
-            "instrument_id": instrument_id,
-            "timeframe": timeframe.value,
-            "snapshot_id": snapshot["snapshot_id"],
-            "snapshot_hash": snapshot["snapshot_hash"],
-            "created_at": created_at,
-            "train_steps": train_steps,
-            "training": {
-                "state": "QUEUED",
-                "phase": "SNAPSHOT_FROZEN",
-                "current_step": 0,
-                "train_steps": train_steps,
-                "progress_pct": 0.0,
-                "history": {"step": [], "best_score": [], "val_score": []},
-                "message": "已冻结数据中台快照；正在启动 AlphaMaster 独立训练工作进程。",
-                "log_tail": [],
-            },
-            "candidates": [],
-            "events": [
-                {"sequence": 1, "type": "snapshot_resolved", "message": f"已冻结 {len(bars)} 根已收盘规范 K 线，用于 AlphaMaster 训练。"},
-                {"sequence": 2, "type": "training_queued", "message": f"AlphaGPT 受约束强化学习已排队：{train_steps} 步、3 折滚动样本外验证。"},
-            ],
-        }
-        initial_artifact = await self._store_json_artifact("factor_run", run_id, "result", run)
-        await self._insert_alpha_run_pending(run, idempotency_key=idempotency_key, workspace=workspace, checkpoint_artifact_id=initial_artifact.artifact_id)
-        worker_input = {
-            "run_id": run_id,
-            "alpha_master_root": str(alpha_master_root()),
-            "train_steps": train_steps,
-            # The reference default is intentionally expensive (192 x 9000).
-            # MVP changes only this explicit per-run budget, preserving the
-            # same constrained sampling, RL update and validation logic.
-            "batch_size": 64,
-            "bars": list(bars),
-        }
-        input_path = workspace / "input.json"
-        await asyncio.to_thread(
-            input_path.write_text,
-            json.dumps(worker_input, ensure_ascii=False, default=self._json_default),
-            "utf-8",
-        )
-        try:
-            env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-            process = subprocess.Popen(
-                [sys.executable, "-u", "-m", "platforms.factor_hub.adapters.alpha_master_worker", "--input", str(input_path)],
-                cwd=str(Path(__file__).resolve().parents[3]),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-            )
-        except Exception as exc:  # noqa: BLE001
-            await self._mark_alpha_run_failed(run, f"无法启动 AlphaMaster 工作进程：{type(exc).__name__}: {exc}")
-            return await self.get_run(run_id) or run
-        job = _AlphaRunJob(run=run, workspace=workspace, process=process)
-        async with self._alpha_jobs_guard:
-            self._alpha_jobs[run_id] = job
-        job.task = asyncio.create_task(self._monitor_alpha_worker(job), name=f"alpha-master:{run_id}")
-        return run
-
-    async def _insert_alpha_run_pending(
-        self,
-        run: dict[str, Any],
-        *,
-        idempotency_key: str,
-        workspace: Path,
-        checkpoint_artifact_id: str,
-    ) -> None:
-        pool = await self._get_pool()
-        async with pool.acquire() as connection:
-            async with connection.transaction():
-                profile_id = await self._ensure_search_profile(connection, "alpha_master_rl_v1")
-                await connection.execute(
-                    """
-                    insert into factor.factor_runs (
-                        factor_run_id, tenant_id, idempotency_key, dataset_snapshot_id, search_profile_id,
-                        search_profile_revision, engine_id, state, worker_ref, checkpoint_artifact_id, started_at
-                    ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, 1, 'alpha_master_rl_v1',
-                              'RUNNING', $6, $7::uuid, now())
-                    """,
-                    run["run_id"], LOCAL_TENANT_ID, idempotency_key, run["snapshot_id"], profile_id,
-                    str(workspace), checkpoint_artifact_id,
-                )
-                for event in run["events"]:
-                    await connection.execute(
-                        """
-                        insert into factor.factor_run_events (factor_run_id, sequence, event_id, event_type, payload)
-                        values ($1::uuid, $2, $3::uuid, $4, $5::jsonb)
-                        """,
-                        run["run_id"], event["sequence"], new_uuid7(), event["type"], json.dumps({"message": event["message"]}),
-                    )
-
-    async def _monitor_alpha_worker(self, job: _AlphaRunJob) -> None:
-        log_path = job.workspace / "worker.log"
-        try:
-            while True:
-                line = await asyncio.to_thread(job.process.stdout.readline) if job.process.stdout else ""
-                if not line:
-                    break
-                clean = line.rstrip()
-                if clean:
-                    job.log_tail.append(clean)
-                    del job.log_tail[:-80]
-                    await asyncio.to_thread(self._append_worker_log, log_path, clean)
-            code = await asyncio.to_thread(job.process.wait)
-            if job.cancelled:
-                await self._mark_alpha_run_cancelled(job.run)
-            elif code == 0:
-                await self._finalize_alpha_run_if_ready(job.run["run_id"])
-            else:
-                progress = await self._read_json_file(job.workspace / "progress.json")
-                message = str((progress or {}).get("message") or f"AlphaMaster 工作进程异常退出（exit={code}）。")
-                await self._mark_alpha_run_failed(job.run, message)
-        except asyncio.CancelledError:
-            # Uvicorn reload must not kill a detached training process.  A new
-            # service instance can finish the job from its workspace result.
-            raise
-        except Exception as exc:  # noqa: BLE001
-            await self._mark_alpha_run_failed(job.run, f"训练监控失败：{type(exc).__name__}: {exc}")
-        finally:
-            async with self._alpha_jobs_guard:
-                self._alpha_jobs.pop(job.run["run_id"], None)
-
-    async def _finalize_alpha_run_if_ready(self, run_id: str) -> None:
-        value = await self._read_json_artifact("factor_run", run_id, "result")
-        if value is None or value.get("engine_id") != "alpha_master_rl_v1" or value.get("state") != "RUNNING":
-            return
-        workspace = await self._alpha_workspace_for(run_id)
-        if workspace is None:
-            return
-        result = await self._read_json_file(workspace / "result.json")
-        if result is None or result.get("state") != "SUCCEEDED":
-            return
-        async with self._alpha_finalize_guard:
-            current = await self._read_json_artifact("factor_run", run_id, "result")
-            if current is None or current.get("state") != "RUNNING":
-                return
-            await self._complete_alpha_run(current, result)
-
-    async def _complete_alpha_run(self, run: dict[str, Any], worker_result: dict[str, Any]) -> None:
-        raw_candidates: list[dict[str, Any]] = []
-        for raw in worker_result.get("candidates", []):
-            formula = str(raw.get("formula") or "")
-            if not formula:
-                continue
-            raw_candidates.append({
-                **raw,
-                "engine_id": "alpha_master_rl_v1",
-                "state": "VALIDATED",
-                "snapshot_id": run["snapshot_id"],
-                "snapshot_hash": run["snapshot_hash"],
-            })
-        candidates = await self._prepare_factor_candidates(raw_candidates)
-        if not candidates:
-            await self._mark_alpha_run_failed(run, "AlphaMaster 未返回可持久化候选公式。")
-            return
-        factor_artifacts: dict[str, StoredArtifact] = {}
-        for candidate in candidates:
-            factor_artifacts[candidate["factor_id"]] = await self._store_factor_result_artifact(candidate)
-        completed = {
-            **run,
-            "state": "COMPLETED",
-            "training": worker_result.get("training", run.get("training", {})),
-            "candidates": candidates,
-            "events": [
-                *run["events"],
-                {"sequence": 3, "type": "training_completed", "message": f"AlphaMaster 训练完成，已通过样本外门控并保留 {len(candidates)} 个去重候选公式。"},
-            ],
-        }
-        run_artifact = await self._store_json_artifact("factor_run", run["run_id"], "result", completed)
-        pool = await self._get_pool()
-        async with pool.acquire() as connection:
-            async with connection.transaction():
-                profile_id = await self._ensure_search_profile(connection, "alpha_master_rl_v1")
-                await connection.execute(
-                    """
-                    update factor.factor_runs
-                       set state = 'SUCCEEDED', checkpoint_artifact_id = $2::uuid, finished_at = now(), error = null
-                     where factor_run_id = $1::uuid and state = 'RUNNING'
-                    """,
-                    run["run_id"], run_artifact.artifact_id,
-                )
-                for candidate in candidates:
-                    await self._write_factor_candidate(
-                        connection, run["run_id"], run["snapshot_id"], candidate,
-                        factor_artifacts[candidate["factor_id"]], profile_id=profile_id,
-                    )
-                await connection.execute(
-                    """
-                    insert into factor.factor_run_events (factor_run_id, sequence, event_id, event_type, payload)
-                    values ($1::uuid, 3, $2::uuid, 'factor.run.completed', $3::jsonb)
-                    on conflict (factor_run_id, sequence) do nothing
-                    """,
-                    run["run_id"], new_uuid7(), json.dumps({"candidate_count": len(candidates), "engine_id": "alpha_master_rl_v1"}),
-                )
-                event = EventEnvelope.create(
-                    "factor.run.completed.v1",
-                    {"factor_run_id": run["run_id"], "snapshot_id": run["snapshot_id"], "engine_id": "alpha_master_rl_v1"},
-                    dedup_key=run["run_id"], tenant_id=LOCAL_TENANT_ID,
-                )
-                await self._outbox.append(event, aggregate_type="factor_run", aggregate_id=run["run_id"], connection=connection)
-
-    async def _mark_alpha_run_failed(self, run: dict[str, Any], message: str) -> None:
-        failed = {
-            **run,
-            "state": "FAILED",
-            "training": {**run.get("training", {}), "state": "FAILED", "message": message},
-            "events": [*run.get("events", []), {"sequence": 3, "type": "training_failed", "message": message}],
-        }
-        artifact = await self._store_json_artifact("factor_run", run["run_id"], "result", failed)
-        pool = await self._get_pool()
-        await pool.execute(
-            """
-            update factor.factor_runs
-               set state = 'FAILED', checkpoint_artifact_id = $2::uuid, error = $3::jsonb, finished_at = now()
-             where factor_run_id = $1::uuid and state in ('PENDING', 'RUNNING')
-            """,
-            run["run_id"], artifact.artifact_id, json.dumps({"message": message}),
-        )
-
-    async def _mark_alpha_run_cancelled(self, run: dict[str, Any]) -> None:
-        cancelled = {
-            **run,
-            "state": "CANCELLED",
-            "training": {**run.get("training", {}), "state": "CANCELLED", "message": "已由用户停止 AlphaMaster 训练。"},
-            "events": [*run.get("events", []), {"sequence": 3, "type": "training_cancelled", "message": "已由用户停止 AlphaMaster 训练。"}],
-        }
-        artifact = await self._store_json_artifact("factor_run", run["run_id"], "result", cancelled)
-        pool = await self._get_pool()
-        await pool.execute(
-            """
-            update factor.factor_runs
-               set state = 'CANCELLED', checkpoint_artifact_id = $2::uuid, finished_at = now()
-             where factor_run_id = $1::uuid and state in ('PENDING', 'RUNNING')
-            """,
-            run["run_id"], artifact.artifact_id,
-        )
-
-    async def _alpha_runtime_status(self, run_id: str, run: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        async with self._alpha_jobs_guard:
-            job = self._alpha_jobs.get(run_id)
-        workspace = job.workspace if job is not None else await self._alpha_workspace_for(run_id)
-        if workspace is None:
-            return None, []
-        progress = await self._read_json_file(workspace / "progress.json")
-        if job is not None:
-            return progress, list(job.log_tail)
-        log_tail = await asyncio.to_thread(self._tail_worker_log, workspace / "worker.log")
-        return progress, log_tail
-
-    async def _alpha_workspace_for(self, run_id: str) -> Path | None:
-        pool = await self._get_pool()
-        value = await pool.fetchval("select worker_ref from factor.factor_runs where factor_run_id = $1::uuid", run_id)
-        return Path(str(value)) if value else None
-
-    @staticmethod
-    def _append_worker_log(path: Path, line: str) -> None:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(f"{line}\n")
-
-    @staticmethod
-    def _tail_worker_log(path: Path, limit: int = 80) -> list[str]:
-        if not path.exists():
-            return []
-        return path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
-
-    @staticmethod
-    async def _read_json_file(path: Path) -> dict[str, Any] | None:
-        def read() -> dict[str, Any] | None:
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                return raw if isinstance(raw, dict) else None
-            except (FileNotFoundError, json.JSONDecodeError, OSError):
-                return None
-        return await asyncio.to_thread(read)
-
-    @staticmethod
-    def _json_default(value: Any) -> str:
-        if isinstance(value, (datetime,)):
-            return value.isoformat()
-        return str(value)
-
     async def list_runs(self) -> list[dict[str, Any]]:
         pool = await self._get_pool()
         rows = await pool.fetch(
@@ -477,8 +144,8 @@ class PostgresResearchService:
     async def get_active_factor_run(self) -> dict[str, Any] | None:
         """Return the newest unfinished run without loading historical candidates.
 
-        The browser uses this small recovery projection after a route refresh so
-        that a durable AlphaMaster worker remains visible while it is running.
+        Old unfinished runs stay visible as unmanaged history. This service
+        does not recover or claim ownership of an old AlphaMaster process.
         """
         pool = await self._get_pool()
         value = await pool.fetchval(
@@ -494,32 +161,14 @@ class PostgresResearchService:
         return await self.get_run(str(value)) if value is not None else None
 
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
-        # Historical GETs never register new revisions or interpret old scores as independent validation.
+        # A historical GET never imports worker output or changes validation.
         value = await self._read_json_artifact("factor_run", run_id, "result")
-        if value is None or value.get("engine_id") != "alpha_master_rl_v1":
-            return value
-        if value.get("state") != "RUNNING":
-            return value
-        progress, log_tail = await self._alpha_runtime_status(run_id, value)
-        if progress is not None:
-            value["training"] = {**progress, "log_tail": log_tail}
-            state = str(progress.get("state", "")).upper()
-            if state == "RUNNING":
-                value["state"] = "RUNNING"
-            elif state == "FAILED":
-                value["state"] = "FAILED"
-        return value
+        return await self._legacy_history.project(value) if value is not None else None
 
     async def cancel_factor_run(self, run_id: str) -> dict[str, Any] | None:
-        """Stop an active AlphaMaster worker without touching completed research."""
-        async with self._alpha_jobs_guard:
-            job = self._alpha_jobs.get(run_id)
-        if job is None:
-            return await self.get_run(run_id)
-        if job.process.poll() is None:
-            job.cancelled = True
-            job.process.terminate()
-        return {**job.run, "state": "CANCELLING", "training": {**job.run.get("training", {}), "state": "CANCELLING", "message": "正在请求停止 AlphaMaster 训练工作进程。"}}
+        # No new Alpha worker can be created, so this API owns no old process.
+        # Keep the historical response, with explicit unmanaged diagnostics.
+        return await self.get_run(run_id)
 
     async def list_factors(self) -> list[dict[str, Any]]:
         pool = await self._get_pool()
@@ -1145,15 +794,6 @@ class PostgresResearchService:
         return MvpResearchService.engine_catalog()
 
     async def close(self) -> None:
-        # Do not terminate independent AlphaMaster workers during a development
-        # reload.  Stop only this process's log monitors; a new API instance
-        # finalises the persisted workspace result on the next status request.
-        async with self._alpha_jobs_guard:
-            tasks = [job.task for job in self._alpha_jobs.values() if job.task is not None]
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
         await self._snapshots.close()
         await self._artifact_io.close()
         await self._outbox.close()
@@ -1351,44 +991,8 @@ class PostgresResearchService:
         return {key: str(row[key]) if key in {"snapshot_id", "data_profile_id"} else row[key] for key in row.keys()}
 
     async def _ensure_search_profile(self, connection: Any, engine_id: str = "deterministic_baseline_v1") -> str:
-        if engine_id == "alpha_master_rl_v1":
-            feature_hash = hashlib.sha256(b"alpha-master-features-authorised-runtime-v1").hexdigest()
-            operator_hash = hashlib.sha256(b"alpha-master-stackvm-operators-authorised-runtime-v1").hexdigest()
-            await connection.execute(
-                """
-                insert into factor.feature_registry_versions (registry_id, version, features_json, source_ref, compatibility_hash)
-                values ('alpha_master_features', 'v1', $1::jsonb, 'AlphaMaster/model_core/features.py', $2)
-                on conflict do nothing
-                """,
-                json.dumps({"registry": "AlphaMaster", "feature_count": 65, "execution": "authorised_runtime"}), feature_hash,
-            )
-            await connection.execute(
-                """
-                insert into factor.operator_registry_versions (
-                    registry_id, version, operators_json, max_stack_depth, compatibility_hash
-                ) values ('alpha_master_stackvm', 'v1', $1::jsonb, 8, $2)
-                on conflict do nothing
-                """,
-                json.dumps({"registry": "AlphaMaster StackVM", "execution": "constrained_rpn"}), operator_hash,
-            )
-            await connection.execute(
-                """
-                insert into factor.search_profiles (
-                    search_profile_id, revision, tenant_id, engine_id,
-                    feature_registry_id, feature_registry_version, operator_registry_id, operator_registry_version,
-                    hyperparameters, cost_model, walk_forward_config, profile_hash
-                ) values ($1::uuid, 1, $2::uuid, 'alpha_master_rl_v1',
-                          'alpha_master_features', 'v1', 'alpha_master_stackvm', 'v1',
-                          $3::jsonb, $4::jsonb, $5::jsonb, $6)
-                on conflict do nothing
-                """,
-                _ALPHA_SEARCH_PROFILE_ID, LOCAL_TENANT_ID,
-                json.dumps({"algorithm": "AlphaGPT constrained RL", "batch_size": 64, "formula_max_length": 8}),
-                json.dumps({"position_mapping": "tanh(factor)", "source": "AlphaMaster MT5Backtest"}),
-                json.dumps({"folds": 3, "selection": "out_of_sample", "de_correlation": True}),
-                hashlib.sha256(b"alpha-master-rl-search-profile-v1").hexdigest(),
-            )
-            return _ALPHA_SEARCH_PROFILE_ID
+        if engine_id != "deterministic_baseline_v1":
+            raise ResearchEngineUnavailableError("Only legacy baseline profiles can be created here")
         feature_hash = hashlib.sha256(b"deterministic-features-v1").hexdigest()
         operator_hash = hashlib.sha256(b"deterministic-operators-v1").hexdigest()
         await connection.execute(
