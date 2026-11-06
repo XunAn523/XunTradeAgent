@@ -7,12 +7,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from contextlib import AsyncExitStack
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
 
-from tests.flink_pipeline_support import BACKEND,FlinkCluster,source_has_checkpointed_records
+from tests.flink_pipeline_support import BACKEND,FlinkCluster,source_has_checkpointed_records,paper_api
+from tests.paper_pipeline_evidence import financial_state
 from tests.integration.test_kafka_consumption import broker,receiver
 from tests.integration.test_paper_strategy_bindings import bindings,publish
 from tests.integration.test_factor_library import mined
@@ -236,10 +238,16 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
     health=RuntimeOperations(cache_seconds=0)
     ingestion=PostgresMarketIngestionRepository(fresh_database_url)
     facts=ClickHouseMarketFactStore('http://127.0.0.1:18123','default','test-only')
+    cleanup=AsyncExitStack()
+    cleanup.push_async_callback(cancel_job,flink,job)
+    cleanup.push_async_callback(facts.close)
+    cleanup.push_async_callback(ingestion.close)
+    cleanup.push_async_callback(health.close)
     started=[]
     try:
         for row in plan['workers']:
             started.append(row)
+            cleanup.push_async_callback(asyncio.to_thread,launcher.stop,row['component'],row['module'])
             await asyncio.to_thread(launcher.start,row['component'],row['module'],settings_hash())
         async def ready():
             state=await health.status()
@@ -247,6 +255,13 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
             return state if state['status']=='ready' else None
         initial=await wait_until(ready,seconds=40)
         assert all(row['state']=='READY' for row in initial['workers'] if row['required'])
+        api=await cleanup.enter_async_context(paper_api(flink.directory))
+        async def http_ready(expected_decisions=None):
+            response=await api.get('/readyz')
+            result=response.json()
+            return result if response.status_code==200 and result['status']=='ready' and (
+                expected_decisions is None or result['queues']['strategies']['decisions_24h']==expected_decisions) else None
+        api_initial=await wait_until(http_ready,seconds=40)
         await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=tuple(f1_fixture.bars))
         async def seed_processed():
             return await b.connection.fetchval('select count(*) from trading.paper_market_bars')==300
@@ -279,8 +294,29 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         final=await wait_until(ready)
         assert final['queues']['consumption']['unresolved_quarantine']==0
         assert final['queues']['strategies']['decisions_24h']==4
+        api_final=await wait_until(lambda:http_ready(4))
+        api_orders=await api.get('/v1/trading/orders',params={'connection_id':'paper_local','account_binding_id':'paper_default'})
+        api_signals=await api.get('/v1/paper-strategies/'+binding['binding_id']+'/signals',params={'limit':20,'offset':0})
+        assert api_orders.status_code==api_signals.status_code==200
+        assert len(api_orders.json()['orders'])==2 and len(api_signals.json()['signals'])==4
+        (flink.directory/'paper-api-observations.json').write_text(json.dumps({
+            'initial_readiness':api_initial,'final_readiness':api_final,'orders':2,'signals':4},indent=2))
         await wait_until(caught_up)
         checkpoint=await wait_until(lambda:completed_checkpoint(flink,job))
+        financial=await financial_state(b.connection)
+        factor,_=await library.load_reference(str(publication.factor_id),publication.revision)
+        canonical=(await b.authoring.get(strategy))['revisions'][0]['canonical_definition']
+        canonical=json.loads(json.dumps(canonical))
+        canonical['scope']['data_profile_id']='<controlled source profile>'
+        canonical['inputs']['factors']['momentum']['factor_id']='formula:'+factor['formula_hash']
+        definition=factor['execution_definition']
+        if isinstance(definition,str):definition=json.loads(definition)
+        economic_input={'bars':[bar.to_dict() for bar in (*f1_fixture.bars,*bars)],'factor_definition':definition,
+            'formula_hash':factor['formula_hash'],'factor_revision':publication.revision,'strategy':canonical,
+            'execution_config':financial['orders'][0]['execution_config'],'account':'paper_default'}
+        (flink.directory/'paper-financial-baseline.json').write_text(json.dumps({
+            'economic_input':economic_input,'input_hash':execution_hash(economic_input),
+            'financial_state':financial,'financial_hash':execution_hash(financial)},indent=2))
         (flink.directory/'paper-baseline.json').write_text(json.dumps({
             'input_kind':'CONTROLLED_F1_FIXTURE','seed_bars':300,'decision_bars':4,'facts':304,
             'factor_run_id':study['run_id'],'factor_id':str(publication.factor_id),'factor_revision':publication.revision,
@@ -299,9 +335,4 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
             }
         except Exception as error:evidence={'evidence_error_class':type(error).__name__}
         (flink.directory/'paper-database-observations.json').write_text(json.dumps(evidence,default=str,indent=2))
-        try:
-            for row in reversed(started):
-                await asyncio.to_thread(launcher.stop,row['component'],row['module'])
-        finally:
-            await health.close();await ingestion.close();await facts.close()
-            await cancel_job(flink,job)
+        await cleanup.aclose()

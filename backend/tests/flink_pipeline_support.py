@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import httpx
@@ -14,6 +15,24 @@ import httpx
 BACKEND = Path(__file__).resolve().parents[1]
 IMAGE = 'flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e'
 LEGACY_COMMIT = '6faf29c0461d16f7eeefa4b609c735347be16317'
+
+
+@asynccontextmanager
+async def paper_api(directory):
+    import asyncio
+    import socket
+    from tests.browser_runtime import ApiProcess,ready,stop
+    listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen(128)
+    base_url='http://127.0.0.1:'+str(listener.getsockname()[1])
+    process=None
+    try:
+        process=ApiProcess(listener,dict(os.environ),Path(directory)/'paper-api.log','apps.api.src.main:app')
+        await asyncio.to_thread(ready,base_url+'/healthz',process)
+        async with httpx.AsyncClient(base_url=base_url,timeout=5,trust_env=False) as client:
+            yield client
+    finally:
+        if process is not None:await asyncio.to_thread(stop,process)
+        listener.close()
 
 
 def source_has_checkpointed_records(stream):
