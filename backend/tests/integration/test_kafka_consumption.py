@@ -25,22 +25,23 @@ async def broker():
     admin=AIOKafkaAdminClient(bootstrap_servers=address,request_timeout_ms=5000)
     await admin.start()
     try:
-        try:
-            await admin.create_topics([NewTopic('market.bar.closed.v1',num_partitions=3,replication_factor=1)])
-        except TopicAlreadyExistsError:
-            pass
+        for topic in ('market.bar.closed.v1','market.raw.normalized.v1'):
+            try:
+                await admin.create_topics([NewTopic(topic,num_partitions=3,replication_factor=1)])
+            except TopicAlreadyExistsError:
+                pass
         yield address
     finally:
         await admin.close()
 
 
-async def receiver(address,group):
+async def receiver(address,group,topic='market.bar.closed.v1'):
     from aiokafka import AIOKafkaConsumer
     from aiokafka.structs import TopicPartition
     consumer=AIOKafkaConsumer(bootstrap_servers=address,group_id=group,enable_auto_commit=False,
         auto_offset_reset='earliest',request_timeout_ms=5000)
     await consumer.start()
-    keys=[TopicPartition('market.bar.closed.v1',index) for index in range(3)]
+    keys=[TopicPartition(topic,index) for index in range(3)]
     consumer.assign(keys)
     await consumer.seek_to_end(*keys)
     return consumer,keys
@@ -86,6 +87,38 @@ async def test_real_broker_fact_late_and_partition_specific_ack(consumption,brok
 
 class SimulatedCrash(BaseException):
     pass
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
+async def test_two_publishers_keep_adjacent_market_bars_in_one_ordered_partition(fresh_database_url,broker):
+    from tests.integration.test_ordered_market_publication import append
+    from platforms.shared.kernel.market_stream import market_stream_key
+    consumer,keys=await receiver(broker,'xun-validation-'+uuid4().hex,topic='market.raw.normalized.v1')
+    first=KafkaOutboxPublisher(PublisherSettings(fresh_database_url,broker))
+    second=KafkaOutboxPublisher(PublisherSettings(fresh_database_url,broker))
+    await first.start(); await second.start()
+    try:
+        series=[await append(first._outbox,index) for index in range(3)]
+        separate=await append(first._outbox,0,provider='controlled-other-source')
+        published=0
+        for _ in range(4):
+            published+=sum(await asyncio.gather(first.publish_once(),second.publish_once()))
+            if published==4:
+                break
+        assert published==4
+        records=[await asyncio.wait_for(consumer.getone(),timeout=10) for _ in range(4)]
+        wanted={row.event_id for row in series}
+        ordered=[row for row in records if json.loads(row.value)['event_id'] in wanted]
+        assert [json.loads(row.value)['event_id'] for row in ordered]==[row.event_id for row in series]
+        assert len({row.partition for row in ordered})==1
+        expected=market_stream_key(series[0].tenant_id,series[0].event_type,series[0].payload).encode()
+        assert all(row.key==expected for row in ordered)
+        assert {json.loads(row.value)['event_id'] for row in records}==wanted|{separate.event_id}
+        other=next(row for row in records if json.loads(row.value)['event_id']==separate.event_id)
+        assert other.key!=expected
+    finally:
+        await first.close(); await second.close(); await consumer.stop()
 
 
 @pytest.mark.integration

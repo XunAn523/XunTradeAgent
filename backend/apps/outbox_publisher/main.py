@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from platforms.shared.adapters.postgres.outbox_repository import PostgresOutboxRepository
 from platforms.shared.runtime.database import resolve_database_url
+from platforms.shared.kernel.market_stream import MARKET_EVENTS,market_stream_key
 
 try:
     from prometheus_client import Counter, Gauge
@@ -114,7 +115,12 @@ class KafkaOutboxPublisher:
                         "payload": event.payload,
                     }
                     try:
-                        await asyncio.wait_for(self._producer.send_and_wait(event.event_type,key=event.dedup_key,value=envelope),
+                        key=event.dedup_key
+                        if event.event_type in MARKET_EVENTS:
+                            key=market_stream_key(event.tenant_id,event.event_type,event.payload)
+                            if event.stream_key!=key:
+                                raise ValueError('Persisted market stream identity is missing or changed')
+                        await asyncio.wait_for(self._producer.send_and_wait(event.event_type,key=key,value=envelope),
                             timeout=self._settings.send_timeout_seconds)
                     except Exception as exc:
                         owned=await self._outbox.mark_failed(event.event_id,event.lease_token,failure_class=type(exc).__name__,

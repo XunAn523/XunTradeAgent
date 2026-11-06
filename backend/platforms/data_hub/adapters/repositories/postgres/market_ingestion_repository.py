@@ -13,6 +13,7 @@ from platforms.data_hub.domain.instrument import AssetClass
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
 from platforms.shared.kernel.events import EventEnvelope
 from platforms.shared.kernel.ids import new_uuid7
+from platforms.shared.kernel.market_stream import market_stream_key
 
 
 class PostgresMarketIngestionRepository:
@@ -40,10 +41,16 @@ class PostgresMarketIngestionRepository:
         provider_id = bars[0].source.provider_id
         if any(bar.source.provider_id != provider_id for bar in bars):
             raise ValueError("a normalized ingestion batch must contain one provider")
+        bars=tuple(sorted(bars,key=lambda bar:(bar.instrument_id,bar.timeframe.value,bar.open_time,bar.revision)))
         external_batch_key = self._batch_key(asset_class, bars)
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
+                # A batch can touch several series. Acquire all stream locks in
+                # one order before triggers take their per-record locks.
+                streams={market_stream_key(LOCAL_TENANT_ID,'market.raw.normalized.v1',{'bar':bar.to_dict()}) for bar in bars}
+                for stream in sorted(streams):
+                    await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','outbox-stream:market.raw.normalized.v1:'+stream)
                 existing = await connection.fetchval(
                     """
                     select batch_id::text

@@ -28,6 +28,8 @@ class LeasedOutboxEvent:
     lease_owner: str
     lease_until: datetime
     attempt: int
+    stream_key: str | None = None
+    publication_sequence: int | None = None
 
 
 class PostgresOutboxRepository:
@@ -93,13 +95,16 @@ class PostgresOutboxRepository:
                 rows = await connection.fetch(
                     """
                     with candidates as (
-                        select event_id
-                          from core.outbox_events
-                         where tenant_id=$3::uuid and publish_status in ('PENDING', 'FAILED')
-                           and next_attempt_at <= clock_timestamp()
-                           and (lease_until is null or lease_until <= clock_timestamp())
-                         order by created_at,event_id
-                         for update skip locked
+                        select e.event_id
+                          from core.outbox_events e
+                         where e.tenant_id=$3::uuid and e.publish_status in ('PENDING', 'FAILED')
+                           and e.next_attempt_at <= clock_timestamp()
+                           and (e.lease_until is null or e.lease_until <= clock_timestamp())
+                           and (e.stream_key is null or not exists(select 1 from core.outbox_events prior
+                               where prior.tenant_id=e.tenant_id and prior.event_type=e.event_type and prior.stream_key=e.stream_key
+                               and prior.publication_sequence<e.publication_sequence and prior.publish_status<>'PUBLISHED'))
+                         order by e.publication_sequence
+                         for update of e skip locked
                          limit $1
                     )
                     update core.outbox_events event
@@ -109,7 +114,8 @@ class PostgresOutboxRepository:
                      where event.event_id = candidates.event_id
                     returning event.event_id, event.event_type, event.schema_version,
                               event.correlation_id, event.causation_id, event.dedup_key, event.payload,
-                              event.created_at,event.tenant_id,event.lease_token,event.lease_owner,event.lease_until,event.lease_count
+                              event.created_at,event.tenant_id,event.lease_token,event.lease_owner,event.lease_until,event.lease_count,
+                              event.stream_key,event.publication_sequence
                     """,
                     limit,lease_seconds,self._tenant_id,token,worker_id,
                 )
@@ -136,6 +142,7 @@ class PostgresOutboxRepository:
                 occurred_at=row["created_at"],
                 tenant_id=str(row["tenant_id"]),
                 lease_token=str(row["lease_token"]),lease_owner=row["lease_owner"],lease_until=row["lease_until"],attempt=row["lease_count"],
+                stream_key=row['stream_key'],publication_sequence=row['publication_sequence'],
             )
             for row in rows
         ]
