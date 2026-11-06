@@ -1,0 +1,24 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://xuntradeagent.local/schemas/strategy.paper.signal.v1.json",
+  "allOf":[{"$ref":"event-envelope.v1.schema.json"}],
+  "properties":{
+    "event_type":{"const":"strategy.paper.signal.v1"},
+    "schema_version":{"const":1},
+    "payload":{
+      "type":"object","additionalProperties":false,
+      "required":["signal_id","binding_id","strategy_id","revision","snapshot_id","state","input_hash","result_hash","order_id"],
+      "properties":{
+        "signal_id":{"type":"string","format":"uuid"},
+        "binding_id":{"type":"string","format":"uuid"},
+        "strategy_id":{"type":"string","format":"uuid"},
+        "revision":{"type":"integer","minimum":1},
+        "snapshot_id":{"type":"string","format":"uuid"},
+        "state":{"enum":["SUCCEEDED","UNAVAILABLE","BLOCKED","FAILED"]},
+        "input_hash":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "result_hash":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "order_id":{"type":["string","null"],"format":"uuid"}
+      }
+    }
+  }
+}

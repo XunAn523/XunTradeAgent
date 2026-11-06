@@ -28,7 +28,7 @@ class PaperOrderWriter:
         await self.outbox.close()
         await self.ledger.close()
 
-    async def accept(self,connection,intent,*,account_id=PAPER_ACCOUNT_ID,source_type='MANUAL',source_id=None,frozen=None):
+    async def accept(self,connection,intent,*,account_id=PAPER_ACCOUNT_ID,source_type='MANUAL',source_id=None,frozen=None,correlation_id=None):
         if not connection.is_in_transaction():
             raise ValueError('Paper acceptance requires an active transaction')
         key=client_key(intent.client_order_id or new_uuid7())
@@ -84,7 +84,8 @@ class PaperOrderWriter:
         await connection.execute("insert into trading.order_events(order_id,sequence,event_id,event_type,payload) values($1::uuid,1,$2::uuid,'order.accepted',$3::jsonb)",order_id,new_uuid7(),json.dumps(payload))
         await connection.execute("insert into core.audit_events(audit_id,tenant_id,aggregate_type,aggregate_id,event_type,payload) values($1::uuid,$2::uuid,'order',$3,'order.accepted',$4::jsonb)",new_uuid7(),LOCAL_TENANT_ID,order_id,json.dumps(payload))
         await self.outbox.append(EventEnvelope.create('trading.order.changed.v1',{'order_id':order_id,'sequence':1,'status':'ACCEPTED'},
-            dedup_key=f'{order_id}:1',tenant_id=LOCAL_TENANT_ID),aggregate_type='order',aggregate_id=order_id,connection=connection)
+            dedup_key=f'{order_id}:1',tenant_id=LOCAL_TENANT_ID,correlation_id=correlation_id,
+            causation_id=source_id if source_type=='STRATEGY' else None),aggregate_type='order',aggregate_id=order_id,connection=connection)
         return BrokerOrder(order_id,'paper_simulator',OrderStatus.ACCEPTED,intent,now,None,
             'Paper 委托已冻结交易规则，等待下一根可成交日线。',Decimal(0),Decimal(0),config.version,source_type,source_id)
 

@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from platforms.shared.kernel.errors import AgentSnapshotHashMismatchError
 from platforms.shared.ports.artifact_store import StoredArtifact
+from platforms.shared.adapters.object_store.publication_lock import publication_lock
 
 
 class FilesystemArtifactStore:
@@ -33,11 +36,20 @@ class FilesystemArtifactStore:
 
         def write() -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists():
-                return
-            temporary = target.with_suffix(".tmp")
-            temporary.write_bytes(content)
-            temporary.replace(target)
+            with publication_lock(target):
+                if target.exists():
+                    if hashlib.sha256(target.read_bytes()).hexdigest()!=digest:
+                        raise AgentSnapshotHashMismatchError('Existing immutable artifact differs from its content address')
+                    return
+                descriptor,name=tempfile.mkstemp(prefix=target.name+'.',suffix='.tmp',dir=target.parent)
+                temporary=Path(name)
+                try:
+                    with os.fdopen(descriptor,'wb') as stream:
+                        stream.write(content);stream.flush();os.fsync(stream.fileno())
+                    # Readers only see a complete file after atomic publication.
+                    os.rename(temporary,target)
+                finally:
+                    temporary.unlink(missing_ok=True)
 
         await asyncio.to_thread(write)
         return StoredArtifact(

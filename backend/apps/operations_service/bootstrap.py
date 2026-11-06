@@ -91,12 +91,16 @@ class RuntimeOperations:
                 scope=self.consumer_name if component in {'paper-matching','consumer-replay'} else ''
                 row=next((item for item in statistics['workers'] if item['component']==component and item['scope_name']==scope),None) if statistics else None
                 fresh=bool(row and row['fresh_ready'])
+                mismatch=bool(fresh and component in {'paper-matching','consumer-replay'} and
+                    (row['fresh_routing_ready']!=row['fresh_ready'] if self.routing else row['fresh_routing_ready']!=0))
+                if mismatch:fresh=False
                 state='READY' if fresh else ('STALE' if row['age_seconds']>20 else row['latest_state']) if row else 'UNKNOWN' if self.pg and statistics is None else 'MISSING'
+                if mismatch:state='CONFIGURATION_MISMATCH'
                 if not required_workers[component] and not row:
                     state='NOT_REQUIRED'
                 workers.append({'component':component,'required':required_workers[component],'state':state,
                     'fresh_instances':row['fresh_instances'] if row else None if self.pg and statistics is None else 0,'last_seen_at':row['last_seen_at'] if row else None,
-                    'age_seconds':row['age_seconds'] if row else None,'error_class':row['error_class'] if row else None})
+                    'age_seconds':row['age_seconds'] if row else None,'error_class':'PaperRoutingConfigurationMismatch' if mismatch else row['error_class'] if row else None})
             ready=all(not item['required'] or item['state']=='UP' for item in dependencies) and all(not item['required'] or item['state']=='READY' for item in workers)
             result={'status':'ready' if ready else 'not_ready','mode':'PAPER' if self.paper else 'RESEARCH' if self.research_enabled else 'PERSISTENT' if self.pg else 'LOCAL_DEMO',
                 'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
@@ -113,7 +117,7 @@ class RuntimeOperations:
         connection=await asyncpg.connect(self.research.database_url,timeout=1,command_timeout=1)
         try:
             if not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
-                array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands']) name"""):
+                array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands','strategy.paper_signal_runs']) name"""):
                 raise RuntimeSchemaMissing('Apply the current runtime migrations')
             await connection.fetchval('select 1')
         finally:

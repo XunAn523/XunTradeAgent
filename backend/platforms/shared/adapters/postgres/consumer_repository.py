@@ -25,7 +25,8 @@ class PostgresConsumerRepository:
             async with self._guard:
                 if self._pool is None:
                     import asyncpg
-                    self._pool=await asyncpg.create_pool(self._database_url,min_size=1,max_size=5,timeout=5,command_timeout=5)
+                    self._pool=await asyncpg.create_pool(self._database_url,min_size=1,max_size=5,timeout=5,command_timeout=5,
+                        server_settings={'statement_timeout':'5000','lock_timeout':'5000','idle_in_transaction_session_timeout':'45000'})
         return self._pool
 
     async def close(self):

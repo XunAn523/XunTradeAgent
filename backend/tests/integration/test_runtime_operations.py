@@ -156,3 +156,35 @@ async def test_standalone_idle_workers_record_their_real_lifecycle(fresh_databas
         assert await connection.fetchval('select count(*) from core.consumer_replay_requests')==0
     finally:
         await connection.close()
+
+
+@pytest.mark.integration
+async def test_readiness_requires_every_fresh_paper_worker_to_match_routing_configuration(fresh_database_url,tmp_path,monkeypatch):
+    for key,value in {'TRADING_STATE_BACKEND':'postgres','STRATEGY_STATE_BACKEND':'postgres','PAPER_STRATEGY_ROUTING_ENABLED':'1'}.items():
+        monkeypatch.setenv(key,value)
+    service=RuntimeOperations(MarketGatewaySettings(database_url=fresh_database_url),
+        MvpResearchSettings(backend='postgres',database_url=fresh_database_url,artifact_local_dir=tmp_path),cache_seconds=0)
+    service.probes.update(kafka=available,clickhouse=available)
+    async def await_state(expected):
+        async with asyncio.timeout(8):
+            while True:
+                status=await service.status()
+                paper=next(row for row in status['workers'] if row['component']=='paper-matching')
+                if paper['state']==expected and (expected!='READY' or status['status']=='ready'):return status
+                await asyncio.sleep(.03)
+    try:
+        async with AsyncExitStack() as cleanup:
+            for component in ('outbox-publisher','versioned-backtest'):
+                worker=await cleanup.enter_async_context(WorkerHeartbeat(fresh_database_url,component,interval_seconds=.02))
+                worker.mark('READY')
+            paper=await cleanup.enter_async_context(WorkerHeartbeat(fresh_database_url,'paper-matching',scope_name=service.consumer_name,
+                capabilities={'paper_strategy_routing':False},interval_seconds=.02))
+            paper.mark('READY')
+            assert (await await_state('CONFIGURATION_MISMATCH'))['status']=='not_ready'
+            paper.capabilities={'paper_strategy_routing':True}
+            assert (await await_state('READY'))['status']=='ready'
+            async with WorkerHeartbeat(fresh_database_url,'paper-matching',scope_name=service.consumer_name,interval_seconds=.02) as older:
+                older.mark('READY')
+                assert (await await_state('CONFIGURATION_MISMATCH'))['status']=='not_ready'
+            assert (await await_state('READY'))['status']=='ready'
+    finally:await service.close()

@@ -18,18 +18,21 @@ class ConsumptionBudget:
     max_wait_seconds:int=120
     max_attempts:int=30
     fact_timeout_seconds:float=5
+    preparation_timeout_seconds:float=10
+    effect_timeout_seconds:float=15
 
     def __post_init__(self):
         if (type(self.max_wait_seconds) is not int or not 1<=self.max_wait_seconds<=300
                 or type(self.max_attempts) is not int or not 1<=self.max_attempts<=100
-                or not 0<self.fact_timeout_seconds<=30):
+                or not 0<self.fact_timeout_seconds<=30 or not 0<self.preparation_timeout_seconds<=15 or not 0<self.effect_timeout_seconds<=30):
             raise ValueError('invalid market consumption retry budget')
 
 
 class ClosedBarConsumer:
-    def __init__(self,*,repository,reader,matcher,budget=None):
+    def __init__(self,*,repository,reader,matcher,budget=None,router=None):
         self.repository,self.reader,self.matcher=repository,reader,matcher
         self.budget=budget or ConsumptionBudget()
+        self.router=router
 
     async def process(self,message):
         raw=message.value if isinstance(message.value,bytes) else b''
@@ -87,17 +90,27 @@ class ClosedBarConsumer:
             return await self._wait(delivery,invalid)
         if invalid:
             return await self.repository.quarantine(delivery['delivery_id'],invalid)
+        prepared=None
+        if self.router is not None:
+            try:
+                prepared=await asyncio.wait_for(self.router.prepare(bar),timeout=self.budget.preparation_timeout_seconds)
+                if prepared is not None:
+                    prepared={**prepared,'source_event_id':str(event.event_id),'correlation_id':str(event.correlation_id)}
+            except Exception as error:
+                logging.getLogger(__name__).warning('Paper strategy preparation will retry after %s',type(error).__name__)
+                return await self._wait(delivery,'STRATEGY_HISTORY_OR_PREPARATION_NOT_READY')
         async def effects(connection):
             profile=await resolve_profile(connection,bar.source.provider_id,bar.instrument_id.split(':',1)[0])
             require_data_use(bar.source.provider_id,DataUse.PAPER,profile=profile)
             if event.payload.data_profile_id and str(profile['data_profile_id'])!=str(event.payload.data_profile_id):
                 raise ValueError('event profile does not match its authorized source')
             count=await self.matcher.match_closed_bar(bar,connection=connection)
+            routed=await self.router.route(connection,prepared,bar) if self.router is not None else None
             frozen_bar=bar.to_dict()
             return {'matched_count':count,'bar_revision':bar.revision,'bar_hash':digest(frozen_bar),
-                    'bar':frozen_bar,'data_use':profile_proof(profile)}
+                    'bar':frozen_bar,'data_use':profile_proof(profile),**({'strategy_signal':routed} if self.router is not None else {})}
         try:
-            return await self.repository.apply(delivery['delivery_id'],effects)
+            return await asyncio.wait_for(self.repository.apply(delivery['delivery_id'],effects),timeout=self.budget.effect_timeout_seconds)
         except DataUseDeniedError:
             return await self.repository.quarantine(delivery['delivery_id'],'DATA_USE_DENIED')
         except (ValueError,TradingOrderValidationError):

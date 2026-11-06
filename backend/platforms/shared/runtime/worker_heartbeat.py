@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import suppress
 import logging
+import json
 
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
@@ -10,13 +11,16 @@ COMPONENTS=frozenset({'outbox-publisher','paper-matching','consumer-replay','fac
 
 
 class WorkerHeartbeat:
-    def __init__(self,database_url,component,*,scope_name='',worker_id=None,interval_seconds=5):
+    def __init__(self,database_url,component,*,scope_name='',worker_id=None,interval_seconds=5,capabilities=None):
         if component not in COMPONENTS or len(scope_name)>160 or not .02<=interval_seconds<=10:
             raise ValueError('Invalid worker heartbeat identity or interval')
         self.database_url,self.component,self.scope_name=database_url,component,scope_name
         self.worker_id=worker_id or component+'-'+new_uuid7()
         self.interval_seconds=interval_seconds
         self.state,self.error_class='STARTING',None
+        self.capabilities=capabilities or {}
+        if set(self.capabilities)-{'paper_strategy_routing'} or any(type(value) is not bool for value in self.capabilities.values()):
+            raise ValueError('Unsupported worker capability declaration')
         self._pool,self._task=None,None
 
     def mark(self,state,error_class=None):
@@ -29,10 +33,10 @@ class WorkerHeartbeat:
             import asyncpg
             self._pool=await asyncpg.create_pool(self.database_url,min_size=1,max_size=1,timeout=2,command_timeout=2,
                 server_settings={'statement_timeout':'2000','idle_in_transaction_session_timeout':'5000'})
-        await self._pool.execute("""insert into core.worker_heartbeats(tenant_id,component,scope_name,worker_id,state,error_class)
-            values($1::uuid,$2,$3,$4,$5,$6) on conflict(tenant_id,component,scope_name,worker_id) do update
-            set state=$5,error_class=$6,heartbeat_at=clock_timestamp()""",LOCAL_TENANT_ID,self.component,self.scope_name,
-            self.worker_id,self.state,self.error_class)
+        await self._pool.execute("""insert into core.worker_heartbeats(tenant_id,component,scope_name,worker_id,state,error_class,capabilities_json)
+            values($1::uuid,$2,$3,$4,$5,$6,$7::jsonb) on conflict(tenant_id,component,scope_name,worker_id) do update
+            set state=$5,error_class=$6,capabilities_json=$7::jsonb,heartbeat_at=clock_timestamp()""",LOCAL_TENANT_ID,self.component,self.scope_name,
+            self.worker_id,self.state,self.error_class,json.dumps(self.capabilities))
 
     async def _safe_touch(self):
         try:

@@ -12,6 +12,7 @@ from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsu
 from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
 from platforms.shared.runtime.database import resolve_database_url
 from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
+from apps.trading_service.strategy_routing import build_paper_routing
 
 
 class PartitionOwnershipLost(RuntimeError):
@@ -52,7 +53,8 @@ async def main():
     budget=ConsumptionBudget(max_wait_seconds=int(os.getenv('PAPER_FACT_WAIT_SECONDS','120')),
         max_attempts=int(os.getenv('PAPER_FACT_MAX_ATTEMPTS','30')),
         fact_timeout_seconds=float(os.getenv('PAPER_FACT_TIMEOUT_SECONDS','5')))
-    processor=ClosedBarConsumer(repository=repository,reader=reader,matcher=matcher,budget=budget)
+    routing=build_paper_routing(reader,matcher.writer)
+    processor=ClosedBarConsumer(repository=repository,reader=reader,matcher=matcher,budget=budget,router=routing.router if routing else None)
     consumer=AIOKafkaConsumer('market.bar.closed.v1',bootstrap_servers=os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),
         group_id=group_id,enable_auto_commit=False,auto_offset_reset='earliest',max_poll_interval_ms=600000)
     async def commit_offset(topic,partition,offset):
@@ -64,11 +66,13 @@ async def main():
         except (CommitFailedError,IllegalStateError) as exc:
             raise PartitionOwnershipLost('Kafka group generation changed') from exc
     async with AsyncExitStack() as cleanup:
+        if routing:cleanup.push_async_callback(routing.close)
         cleanup.push_async_callback(reader.close)
         cleanup.push_async_callback(matcher.close)
         cleanup.push_async_callback(repository.close)
         cleanup.push_async_callback(consumer.stop)
-        health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'paper-matching',scope_name=group_id))
+        health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'paper-matching',scope_name=group_id,
+            capabilities={'paper_strategy_routing':routing is not None}))
         await asyncio.wait_for(consumer.start(),timeout=15)
         health.mark('READY')
         async for message in consumer:

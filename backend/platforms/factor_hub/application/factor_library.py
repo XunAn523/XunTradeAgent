@@ -31,8 +31,8 @@ class FactorLibrary:
             where fd.tenant_id=$1::uuid and fd.engine_id='template_search_v1'""",LOCAL_TENANT_ID)
         return {"items":[self._json(row) for row in rows],"offset":offset,"limit":limit,"total":total}
 
-    async def _revision(self,factor_id,revision,report_id=None):
-        pool=await self.repository.pool()
+    async def _revision(self,factor_id,revision,report_id=None,*,connection=None):
+        pool=connection if connection is not None else await self.repository.pool()
         row=await pool.fetchrow("""select fd.factor_id,fd.formula_hash,fd.formula_text,fd.engine_id,fd.evaluator_version,
             fd.feature_hash,fd.operator_hash,fr.revision,fr.state,fr.validation_state,fr.validation_origin,
             fr.execution_definition,fr.mapping_json,fr.metrics as revision_metrics,fr.dataset_snapshot_id,

@@ -163,7 +163,7 @@ services:
       market.raw.normalized.v1 market.bar.closed.v1 market.snapshot.created.v1 market.snapshot.retired.v1
       factor.run.requested.v1 factor.run.completed.v1 factor.mining.completed.v1
       factor.revision.published.v1 factor.revision.revoked.v1
-      strategy.revision.published.v1 strategy.signal.generated.v1 strategy.signal.created.v1
+      strategy.revision.published.v1 strategy.signal.generated.v1 strategy.signal.created.v1 strategy.paper.signal.v1
       backtest.run.requested.v1 backtest.run.completed.v1 trading.order.changed.v1;
       do /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092
       --create --if-not-exists --topic $$topic --partitions 3 --replication-factor 1; done'

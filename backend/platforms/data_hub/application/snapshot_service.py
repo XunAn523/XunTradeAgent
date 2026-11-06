@@ -65,7 +65,7 @@ class DatasetSnapshotService:
         self._pool: Any | None = None
         self._guard = asyncio.Lock()
 
-    async def create(self, request: SnapshotRequest, *, idempotency_key: str) -> dict[str, Any]:
+    async def create(self, request: SnapshotRequest, *, idempotency_key: str, frozen_history: HistoryRead | None = None) -> dict[str, Any]:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -88,7 +88,13 @@ class DatasetSnapshotService:
         if previous is not None:
             await self.authorize(previous["snapshot_id"], DataUse.FACTOR)
             return previous
-        history = await self._load_history(request)
+        # Internal event-time composition can supply immutable seed + exact facts.
+        # No HTTP request accepts this argument; source authorization and physical
+        # snapshot validation remain identical to the normal history-reader path.
+        history = frozen_history if frozen_history is not None else await self._load_history(request)
+        self._validate_history(request,history.bars)
+        if len(history.bars)>request.max_bars:
+            raise ValueError('snapshot history exceeds its explicit bar budget')
         if len(history.bars) < request.min_bars:
             raise ValueError(
                 f"insufficient closed bars for snapshot: required {request.min_bars}, got {len(history.bars)}"

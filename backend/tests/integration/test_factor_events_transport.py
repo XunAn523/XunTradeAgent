@@ -57,7 +57,8 @@ async def test_actual_factor_notifications_match_schema_and_legacy_cannot_publis
         consumer.assign(partitions)
         await consumer.seek_to_end(*partitions)
         await publisher.start()
-        assert await publisher.publish_once()==4
+        published_count=await publisher.publish_once()
+        assert published_count>=len(types)
         seen={}
         async def receive():
             while len(seen)<4:
@@ -71,7 +72,8 @@ async def test_actual_factor_notifications_match_schema_and_legacy_cannot_publis
         assert seen['factor.revision.published.v1']['payload']['validation_report_id']==str(publication.validation_report_id)
         assert seen['factor.mining.completed.v1']['payload']['run_id']==run['run_id']
         assert seen['factor.run.completed.v1']['payload']['factor_run_id']==baseline['run_id']
-        assert await pool.fetchval("select count(*) from core.outbox_events where publish_status='PUBLISHED'")==4
+        assert await pool.fetchval("select count(*) from core.outbox_events where publish_status='PUBLISHED' and event_type=any($1::text[])",list(types))==4
+        assert await pool.fetchval("select count(*) from core.outbox_events where publish_status='PUBLISHED'")==published_count
         assert not await pool.fetchval("select exists(select 1 from factor.factor_publications where factor_id=$1::uuid)",baseline['candidates'][0]['factor_id'])
     finally:
         await publisher.close()

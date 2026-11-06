@@ -13,6 +13,7 @@ from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsumer,ConsumptionBudget
 from platforms.trading_hub.application.consumer_replay_worker import ConsumerReplayWorker
 from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
+from apps.trading_service.strategy_routing import build_paper_routing
 
 
 async def main(once=False):
@@ -23,11 +24,14 @@ async def main(once=False):
     reader=ClickHouseMarketFactStore(os.getenv('CLICKHOUSE_URL','http://localhost:8123'),os.getenv('CLICKHOUSE_USER','xuntradeagent'),
         os.getenv('CLICKHOUSE_PASSWORD','xuntradeagent_dev_only'),connect_timeout=2,read_timeout=3,query_retries=0)
     matcher=PostgresPaperMatchingService(database_url)
+    routing=build_paper_routing(reader,matcher.writer)
     worker=ConsumerReplayWorker(repository,lambda bound:ClosedBarConsumer(repository=bound,reader=reader,matcher=matcher,
-        budget=ConsumptionBudget(max_wait_seconds=30,max_attempts=15,fact_timeout_seconds=3)))
+        budget=ConsumptionBudget(max_wait_seconds=30,max_attempts=15,fact_timeout_seconds=3),router=routing.router if routing else None))
     async with AsyncExitStack() as cleanup:
+        if routing:cleanup.push_async_callback(routing.close)
         cleanup.push_async_callback(repository.close);cleanup.push_async_callback(reader.close);cleanup.push_async_callback(matcher.close)
-        health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'consumer-replay',scope_name=repository.consumer_name))
+        health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'consumer-replay',scope_name=repository.consumer_name,
+            capabilities={'paper_strategy_routing':routing is not None}))
         health.mark('READY')
         while True:
             try:
