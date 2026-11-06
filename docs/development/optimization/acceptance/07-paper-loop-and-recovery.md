@@ -304,3 +304,11 @@ HTTP 修复 `d3728fb` 的 [Actions 42179603538](https://github.com/XunAn523/XunT
 增加版本化 `paper-economic-comparison-v1`：执行仍使用实际 UUID 和原始发布证明，先验证已发布原修订与原训练快照，再从每份实际决策 Parquet 读取所有行情，逐字段核对原三百根与当前因果前缀。比较投影仅消除经验证的分配身份，保留 engine/evaluator/feature/formula/operator/revision/selection 全部语义；声明与证明须同一因子、同一修订，新增未知证明字段直接拒绝。归一化输入摘要为 `35fb6f246d5adad8f0b3af3e8ad43c8b0cbb0dd2fb2457d5354191da7c476bea`，原夹具输入/财务摘要及所有金额、费用、实际时点不变。
 
 冷协调器异常在原六十秒观察窗口内重试，产物保留 UNAVAILABLE 和异常类，不伪造 offset 或零积压；初始化失败仍取消自己提交的作业。合同及容器/集群保护 `16 passed`（0.43 秒）。负例确认公式/特征/执行器变化、错误因子关联、未知证明语义、实际行情变化和二进制浮点均拒绝。本批代码为本记录所在提交，实际独立重放等待 push 后的联合任务验收。
+
+最终加入真实 PG 财务负控共同 `18 passed`（3.59 秒）；修正已独立提交 `6760856` 并 push。
+
+### P07-A01/A02 真实硬退出驱动前置
+
+新增独立子进程，在真实数据库提交领取后、以及实际 aiokafka 收到 broker ACK 后分别 `os._exit(73)`，退出之前写入并 fsync 一次性标记。后者执行生产 publisher，未以模拟 ACK 代替发送。原数据库状态保持 LEASED；等待实际数据库时钟到期后生产 publisher 回收并发布。ACK 场景真实观察到两个不同 offset、同一 event_id 和完全相同字节；尚未发送场景第一次没有 Kafka 记录。
+
+仅接受明确隔离的测试库、loopback 专用 broker 和自有证据目录；非专用环境或越界目标先行拒绝，标记白名单不能输出租约 token。新增实际 PG/Kafka 两例及六项归属/原文保护通过；每个子进程由实际 Popen 句柄退出和清理。CI Kafka 任务强制运行这两例。此批验证故障点确实发生，尚不替代完整 Flink/Paper 财务等价验收；联合故障矩阵继续实施，代码为本记录所在提交。
