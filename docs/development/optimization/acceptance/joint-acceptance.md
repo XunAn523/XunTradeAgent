@@ -57,3 +57,9 @@
 ### G08.4 全量测试入口修正
 
 `afd27a1` 的 [Actions 42227531783](https://github.com/XunAn523/XunTradeAgent/actions/runs/42227531783) 暴露一个旧测试仍替换已停用的 `_post_stream`，因此落到示例域名并失败；不能把该运行记为全部通过。改用原生 HTTPX MockTransport/异步字节流，验证请求、可见增量及隐藏 reasoning 计数，禁止该单元场景访问公网。实际期限/断连仍由 G08.3 的环回 HTTP 场景证明。修正后本地完整非浏览器后端 `426 passed, 228 skipped, 26 deselected`（22.40 秒）；跳过项需要独立 PG、Kafka、ClickHouse 或浏览器环境，继续由各强制集成任务验证。本批验收后独立推送，G09 迁移修改另批提交。
+
+## G09.1 迁移计划只读
+
+`scripts.migrate --plan` 原实现会先创建 `schema_migrations`，与参数的只读说明不符。现在先只读查询记录表是否存在；计划模式从不创建该表，缺表时列出全部待处理 SQL。正常迁移仍创建记录表并逐项校验已应用 checksum，原基线接管和事务边界保留。
+
+回归测试在随机隔离 PG 数据库启用服务端 `default_transaction_read_only=on`，以全新子进程运行真实命令。原实现实际报 `ReadOnlySQLTransactionError`；修复后 `1 passed`（1.12 秒），列出 0001 至 0040，记录表依旧不存在。只变更测试专属数据库参数并在 finally 恢复，不对业务库进行迁移。本批验收后单独 push；G09 综合升级及只读回退尚未完成。

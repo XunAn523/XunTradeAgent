@@ -62,23 +62,26 @@ async def main() -> None:
     try:
         if migration_owner_role:
             await connection.execute(f'SET ROLE "{migration_owner_role}"')
-        await connection.execute(
-            """
-            create table if not exists schema_migrations (
-                version text primary key,
-                checksum_sha256 text not null,
-                applied_at timestamptz not null default now(),
-                applied_by text not null default current_user
+        ledger_exists = await connection.fetchval("select to_regclass('schema_migrations')") is not None
+        if not arguments.plan:
+            await connection.execute(
+                """
+                create table if not exists schema_migrations (
+                    version text primary key,
+                    checksum_sha256 text not null,
+                    applied_at timestamptz not null default now(),
+                    applied_by text not null default current_user
+                )
+                """
             )
-            """
-        )
+            ledger_exists = True
         pending: list[tuple[Path, str]] = []
         for path in sorted(migrations_dir.glob("*.sql")):
             content = path.read_text(encoding="utf-8")
             checksum = hashlib.sha256(content.encode("utf-8")).hexdigest()
             recorded = await connection.fetchrow(
                 "select checksum_sha256 from schema_migrations where version = $1", path.name
-            )
+            ) if ledger_exists else None
             if recorded is not None:
                 if recorded["checksum_sha256"] != checksum:
                     raise RuntimeError(f"migration checksum changed after application: {path.name}")
