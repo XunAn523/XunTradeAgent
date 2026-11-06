@@ -231,7 +231,7 @@ class OpenAICompatibleTwoStageEngine:
                 if attempt == self._max_attempts:
                     raise AgentModelUnavailableError(
                         f"LLM Stage {stage} is unavailable after {attempt} attempt(s)",
-                        details={"stage": stage, "last_error": transport_detail},
+                        details={"stage": stage, "last_error": transport_detail, "engine_audit": self._stage_audit(stage, audits)},
                     ) from exc
                 continue
             audits.append(
@@ -245,19 +245,23 @@ class OpenAICompatibleTwoStageEngine:
             )
             return EngineStageResult(
                 payload=payload,
-                audit={
-                    "engine_id": self.engine_id,
-                    "model": self._model,
-                    "api_model": self._api_model,
-                    "endpoint": self._endpoint,
-                    "request_profile": self._request_profile,
-                    "json_mode": "json_object" if self._use_json_object else "prompt_only",
-                    "stage": stage,
-                    "attempts": audits,
-                },
+                audit=self._stage_audit(stage, audits),
             )
         assert last_validation_error is not None
+        last_validation_error.details["engine_audit"] = self._stage_audit(stage, audits)
         raise last_validation_error
+
+    def _stage_audit(self, stage: str, audits: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "engine_id": self.engine_id,
+            "model": self._model,
+            "api_model": self._api_model,
+            "endpoint": self._endpoint,
+            "request_profile": self._request_profile,
+            "json_mode": "json_object" if self._use_json_object else "prompt_only",
+            "stage": stage,
+            "attempts": audits,
+        }
 
     async def _complete(
         self,

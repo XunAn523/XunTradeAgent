@@ -211,6 +211,12 @@ class RunAnalysis:
     ) -> tuple[AnalysisRun, bool, TwoStageAnalysisEngine]:
         existing = await self._repository.find_by_idempotency(workspace_id, idempotency_key)
         if existing is not None:
+            if (existing.mode != mode or existing.snapshot.snapshot_id != snapshot_id
+                or existing.snapshot.snapshot_hash != snapshot_hash or existing.objective != objective.strip()
+                or existing.thread_id != thread_id
+                or (model_provider_id is not None and existing.model_provider_id != model_provider_id.casefold().strip())
+                or (parent_run_id is not None and existing.parent_run_id != parent_run_id)):
+                raise AgentRunStateConflictError('The Agent idempotency key is already bound to different inputs')
             # Idempotency replay must remain readable even if a previously
             # selected remote provider has since been disabled.
             return existing, False, self._deterministic_engine
@@ -410,6 +416,15 @@ class RunAnalysis:
             run.updated_at = datetime.now(timezone.utc)
             await self._repository.save(run)
             await self._emit(run, "run_failed", error)
+            audit = exc.details.get("engine_audit") if isinstance(exc, DataHubError) else None
+            if isinstance(audit, dict):
+                try:
+                    await self._record_artifact(run, str(audit.get("stage", "unknown")), "engine_audit_failed", audit)
+                except Exception:
+                    # Preserve the original terminal failure and make an audit
+                    # write failure visible without disclosing backend secrets.
+                    run.error = {**error, "audit_error": "Engine failure audit could not be persisted"}
+                    await self._repository.save(run)
             if raise_errors:
                 raise
 
@@ -632,5 +647,7 @@ class RunAnalysis:
             detail = error.details.get("last_error")
             if isinstance(detail, str) and detail:
                 payload["detail"] = detail
+            elif isinstance(error.details.get("errors"), list):
+                payload["detail"] = "; ".join(str(item) for item in error.details["errors"])[:1000]
             return payload
         return {"code": "INTERNAL_ERROR", "message": "Agent analysis did not complete"}
