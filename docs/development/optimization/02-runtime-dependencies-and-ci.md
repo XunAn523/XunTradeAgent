@@ -14,7 +14,7 @@
 
 ## 涉及代码
 
-- `backend/pyproject.toml` 与拟新增的后端锁文件。
+- `backend/pyproject.toml` 与 `backend/uv.lock`。
 - `backend/scripts/start_local_api.ps1`、`backend/scripts/start_local_workers.ps1`。
 - `backend/apps/market_gateway/config.py`、`backend/platforms/shared/runtime/database.py`。
 - `backend/apps/strategy_service/bootstrap.py`。
@@ -24,9 +24,9 @@
 ## 实施顺序
 
 1. 在 `backend/.venv` 创建满足项目要求的解释器环境。启动脚本解析该环境中的 Python，启动前检查版本并输出解释器路径；API 和全部 worker 共用同一选择逻辑。
-2. 选择一种后端锁定方案，并固定锁定工具版本。锁文件覆盖基础开发环境，以及存储、事件和 AlphaMaster 各可选依赖组；开发安装和 CI 必须使用同一解析结果。
-3. 将 `httpx` 加入测试依赖，检查全新安装能否独立收集并执行测试。
-4. 为本地配置加载增加显式开关，例如拟新增的 `XUNTRADE_LOAD_LOCAL_CONFIG=0`。测试与 CI 禁用 `.env.local` 和注册表回退，避免靠逐个覆盖变量维持隔离。
+2. 使用 uv 0.13.7 及后端锁文件。锁文件覆盖基础开发环境，以及存储、事件和 AlphaMaster 各可选依赖组；开发安装和 CI 必须使用同一解析结果。
+3. 将 `httpx` 声明为运行依赖，检查全新安装能否独立收集并执行测试。
+4. 本地配置使用 `XUNTRADE_LOAD_LOCAL_CONFIG=0` 显式关闭回退。测试与 CI 禁用 `.env.local` 和注册表回退；已存在的进程环境仍需显式声明或清空。
 5. 在前端声明所采用的包管理器版本，并在项目说明和 CI 中固定 Node 与 pnpm 基线。继续使用 `pnpm install --frozen-lockfile`。
 6. 增加后端测试和前端生产构建 CI。最初使用一个主平台作为合并检查，再补 Windows 启动脚本冒烟检查。
 7. 对需要数据库的测试增加明确标记和独立任务。PR 的基础检查不依赖真实模型密钥、GPU、用户数据库或外部行情在线响应。
@@ -40,13 +40,15 @@
 | 基础开发与单元测试 | 编辑器、API 契约、确定性逻辑 | Python 基础及开发依赖，前端依赖 |
 | 持久化集成 | 快照、策略、订单、事务 | 独立 PostgreSQL、Redis，按场景启用存储依赖 |
 | 事件集成 | Outbox、闭合行情事件、撮合 | Kafka、事实投影及独立测试数据 |
-| AlphaMaster | 公式求值和训练 | 单独启用的重型依赖与参考引擎版本 |
+| AlphaMaster 预留 | 锁定可选依赖及保留旧档案 | 新搜索 NOT_ENABLED，不以依赖安装代表训练支持 |
 
 ## 基础测试配置
 
-在配置隔离开关落地前，运行现有测试时至少显式设置下列环境。开关落地后仍保留业务模式声明，避免测试行为随默认值改变。
+基础测试使用以下显式配置，避免继承已有进程中的真实服务或模型模式；完整集成按运行手册注入专属测试数据库。
 
 ```powershell
+$env:XUNTRADE_LOAD_LOCAL_CONFIG = '0'
+$env:DATABASE_URL = ''
 $env:CATALOG_BACKEND = 'seeded'
 $env:WATCHLIST_BACKEND = 'memory'
 $env:MARKET_CACHE_BACKEND = 'memory'
@@ -57,20 +59,22 @@ $env:AGENT_ANALYSIS_ENGINE = 'deterministic'
 $env:TRADING_STATE_BACKEND = 'memory'
 $env:MVP_RESEARCH_BACKEND = 'memory'
 $env:STRATEGY_STATE_BACKEND = 'memory'
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q -m "not browser"
 ```
 
-这里的策略配置名为已有的 `STRATEGY_STATE_BACKEND`。拟新增的本地配置开关在实现前不能作为现有命令使用。
+策略配置名为 `STRATEGY_STATE_BACKEND`。隔离开关、项目解释器和依赖锁均已实现；浏览器需要额外安装 browser 依赖及前端构建，另行执行。
 
 ## 验证与验收
 
-- [ ] 全新检出能按文档创建环境并执行测试，不借用全局已安装包。
-- [ ] 默认 `python` 为 3.10 时，启动脚本仍选择项目解释器；项目环境缺失时明确报告准备步骤。
-- [ ] 在预先配置真实数据库和模型变量的 Windows 机器上，隔离测试仍不连接这些服务。
-- [ ] 后端现有 75 项基线测试及新增回归场景通过；数量变化时报告实际数量。
-- [ ] 前端冻结锁文件安装、类型检查和生产构建通过。
-- [ ] 修改依赖声明但未更新锁文件时 CI 失败。
-- [ ] 必需 CI 任务失败时不能把该提交认定为完成对应优化。
+- [x] 全新检出能按文档创建环境并执行测试，不借用全局已安装包。
+- [x] 默认 `python` 为 3.10 时，启动脚本仍选择项目解释器；项目环境缺失时明确报告准备步骤。
+- [x] 在预先配置真实数据库和模型变量的 Windows 机器上，隔离测试仍不连接这些服务。
+- [x] 后端现有 75 项基线测试及新增回归场景通过；数量变化时报告实际数量。
+- [x] 前端冻结锁文件安装、类型检查和生产构建通过。
+- [x] 修改依赖声明但未更新锁文件时 CI 失败。
+- [x] 必需 CI 任务失败时不能把该提交认定为完成对应优化。
+
+逐项实施证据见 [S02 验收](acceptance/02-runtime-dependencies-and-ci.md)；最终新环境安装、实际模式/配置及当前测试数量见[联合 G01](acceptance/joint-acceptance.md#g012-最终安装部署与入口核对)。失败过的 CI 与修复复验分别保留记录，不将失败运行改写为通过。
 
 ## 交付与回退
 

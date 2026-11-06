@@ -2,7 +2,7 @@
 
 本文用于安排 XunTradeAgent 接下来的开发工作。先修复可见功能和开发环境，再建设完整的因子挖掘、策略执行和回测，最后验证 Paper 全链路并整理模块结构。每一步的详细说明包含代码入口、实施顺序、测试场景、验收标准和回退方法。
 
-基线日期为 2026 年 11 月 5 日，代码基线为 `59b331f`。本文及各步骤中的新接口、字段、文件和约束均为实施方案；标为“现状”的内容来自当前代码。编写这些文档不代表对应优化已经完成。
+基线日期为 2026 年 11 月 5 日，代码基线为 `59b331f`。下文保留原实施顺序与初始分析；截至 2026 年 11 月 6 日，八个主步骤及 G01–G10 在明确的 F1 模板/受控 CN 日频研究与 Paper 范围内全部完成，代码 `90ee055` 的九个强制 CI 全部成功，逐项证据见完整计划和验收记录。AlphaMaster 新搜索、F2/F3 和 LIVE 仍未启用。
 
 执行与验收请先读[完整优化实施与验收文档](complete-optimization-plan.md)，其中集中列出八个主步骤、FM01 至 FM10、因子用例、Paper 故障矩阵、联合验收和证据要求。本页保留阶段导航及专题入口。
 
@@ -90,7 +90,7 @@ F1 按合同、数据、注册表、搜索求值、评价、去重、任务恢�
 | 05 | 通过（F1 模板范围） | 分批实施及矩阵提交 | [S05 验收](acceptance/05-factor-mining.md)、[逐项矩阵](acceptance/05-f1-matrix.md) |
 | 06 | 通过（CN 普通主板日频研究模型） | 共享组件、任务、报告与 Paper 入口 | [S06 验收](acceptance/06-backtest-correctness.md) |
 | 07 | 通过（受控 CN 日频/F1 Paper 范围） | `3bb8d92` 及分批实现 | [S07 十项真实故障矩阵](acceptance/07-paper-loop-and-recovery.md) |
-| 08 | 实施中 | 请求/轮询、图表、Agent/草稿与研究计算/存储边界已逐批验收；联合兼容及最终复验继续 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md) |
+| 08 | 通过 | 请求/轮询、图表、Agent/草稿、研究计算/存储及最终兼容/全量复验；`90ee055` 九任务成功 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md)、[联合结果](acceptance/joint-acceptance.md) |
 
 ## 第一批开发任务
 
