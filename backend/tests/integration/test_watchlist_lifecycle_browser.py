@@ -8,7 +8,74 @@ from urllib.parse import urlsplit,parse_qs
 import pytest
 
 from tests.browser_runtime import browser_app
-from tests.integration.test_terminal_lifecycle_browser import base_route,bars_response
+from tests.integration.test_terminal_lifecycle_browser import base_route,bars_response,instrument
+
+
+@pytest.mark.browser
+@pytest.mark.integration
+async def test_watchlist_group_write_keeps_new_market_and_cancels_on_unmount(fresh_database_url, tmp_path):
+    from playwright.async_api import async_playwright, expect, Error
+    directory = Path(__file__).resolve().parents[2] / 'var/validation/s08-watchlist-writes'
+    async with browser_app(fresh_database_url, tmp_path, directory) as app:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(channel=os.getenv('XUNTRADE_BROWSER_CHANNEL', 'msedge'), headless=True)
+            release = asyncio.Event()
+            try:
+                page = await browser.new_page(); started = asyncio.Event(); finished = asyncio.Event()
+                reads = []; posts = []; failures = []; groups = []
+                page.on('requestfailed', lambda request: failures.append(request.url))
+                cn = {**instrument('600519'), 'group_id': None}
+                us = {**instrument('AAPL'), 'instrument_id': 'EQUITY:US.NASDAQ:AAPL', 'venue_id': 'US.NASDAQ',
+                    'display_name': 'CONTROLLED_US_ITEM', 'quote_currency': 'USD', 'group_id': None}
+                async def handle(route):
+                    path = urlsplit(route.request.url).path
+                    if path == '/v1/watchlist/items':
+                        reads.append(route.request.method); await route.fulfill(json={'items': [cn, us]}); return
+                    if path == '/v1/watchlist/groups':
+                        if route.request.method == 'POST':
+                            body = route.request.post_data_json; posts.append(body); started.set(); await release.wait()
+                            group = {'group_id': 'controlled-group-' + str(len(posts)), 'name': body['name'], 'market_scope': body['market_scope']}
+                            groups.append(group)
+                            try: await route.fulfill(json={'group': group, 'groups': groups})
+                            except Error: pass
+                            finally: finished.set()
+                        else: await route.fulfill(json={'groups': groups})
+                        return
+                    if path == '/v1/market/bars':
+                        value = bars_response(); value['bars'][0]['instrument_id'] = parse_qs(urlsplit(route.request.url).query)['instrument_id'][0]
+                        await route.fulfill(json=value); return
+                    await base_route(route)
+                await page.route('**/v1/**', handle)
+                await page.clock.set_fixed_time(datetime(2026, 11, 6, 2, 0, tzinfo=timezone.utc))
+                await page.goto(app.web_url + '/watchlist')
+                await expect(page.get_by_role('row').filter(has_text='600519.SH')).to_be_visible()
+                await page.get_by_role('button', name='新建A 股板块', exact=True).click()
+                await page.get_by_label('新板块名称').fill('CN_GROUP_PENDING')
+                await page.get_by_role('button', name='保存', exact=True).click(); await asyncio.wait_for(started.wait(), 3)
+                count = len(reads)
+                await expect(page.get_by_role('button', name='刷新', exact=True)).to_be_disabled()
+                await page.get_by_role('button', name='美股', exact=False).click()
+                await expect(page.get_by_role('row').filter(has_text='CONTROLLED_US_ITEM')).to_be_visible()
+                await page.wait_for_timeout(3300)
+                assert len(reads) == count, 'Automatic list refresh overlapped an unconfirmed write'
+                release.set(); await asyncio.wait_for(finished.wait(), 3)
+                await expect(page.get_by_role('button', name='刷新', exact=True)).to_be_enabled()
+                await expect(page.get_by_role('row').filter(has_text='CONTROLLED_US_ITEM')).to_be_visible()
+                assert posts[0]['market_scope'] == 'CN_A_SHARE'
+                started.clear(); release.clear(); finished.clear()
+                await page.get_by_role('button', name='新建美股板块', exact=True).click()
+                await page.get_by_label('新板块名称').fill('US_GROUP_PENDING')
+                await page.get_by_role('button', name='保存', exact=True).click(); await asyncio.wait_for(started.wait(), 3)
+                await page.get_by_role('link', name='总览', exact=True).first.click()
+                await page.get_by_role('heading', name='总览', exact=True).wait_for()
+                release.set(); await asyncio.wait_for(finished.wait(), 3)
+                async with asyncio.timeout(3):
+                    while not any(url.endswith('/v1/watchlist/groups') for url in failures): await asyncio.sleep(.05)
+                assert len(posts) == 2 and posts[1]['market_scope'] == 'US_EQUITY'
+                count = len(reads); await page.wait_for_timeout(3300)
+                assert len(reads) == count
+            finally:
+                release.set(); await browser.close()
 
 
 @pytest.mark.browser

@@ -242,9 +242,10 @@ export function removeWatchlistItem(instrumentId: string, signal?: AbortSignal):
 export function setWatchlistItemGroup(
   instrumentId: string,
   groupId: string | null,
+  signal?: AbortSignal,
 ): Promise<{ items: WatchlistItem[] }> {
   return request(`/v1/watchlist/items/${encodeURIComponent(instrumentId)}`, {}, {
-    method: 'PATCH',
+    method: 'PATCH', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ group_id: groupId }),
   });
@@ -257,9 +258,10 @@ export function listWatchlistGroups(signal?: AbortSignal): Promise<{ groups: Wat
 export function createWatchlistGroup(
   name: string,
   marketScope: WatchlistMarketScope,
+  signal?: AbortSignal,
 ): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
   return request('/v1/watchlist/groups', {}, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, market_scope: marketScope }),
   });
@@ -268,16 +270,17 @@ export function createWatchlistGroup(
 export function renameWatchlistGroup(
   groupId: string,
   name: string,
+  signal?: AbortSignal,
 ): Promise<{ group: WatchlistGroup; groups: WatchlistGroup[] }> {
   return request(`/v1/watchlist/groups/${encodeURIComponent(groupId)}`, {}, {
-    method: 'PATCH',
+    method: 'PATCH', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
   });
 }
 
-export function deleteWatchlistGroup(groupId: string): Promise<{ groups: WatchlistGroup[] }> {
-  return request(`/v1/watchlist/groups/${encodeURIComponent(groupId)}`, {}, { method: 'DELETE' });
+export function deleteWatchlistGroup(groupId: string, signal?: AbortSignal): Promise<{ groups: WatchlistGroup[] }> {
+  return request(`/v1/watchlist/groups/${encodeURIComponent(groupId)}`, {}, { method: 'DELETE', signal });
 }
 
 export function getMarketBars(

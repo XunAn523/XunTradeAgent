@@ -624,7 +624,7 @@ Agent 用例保留阶段一诊断、阶段二决策和审计的现有边界。�
 | 05 因子挖掘与执行一致性 | 通过（F1 模板范围） | 分批提交及本次矩阵提交 | [S05 验收](acceptance/05-factor-mining.md)、[36 项矩阵](acceptance/05-f1-matrix.md) | AlphaMaster、F2/F3 未启用；Paper 自动路由和整体性能仍属 07/08 |
 | 06 回测成交与指标 | 通过（CN 普通主板日频研究模型） | 共享组件、独立任务、页面及 Paper 入口 | [S06 验收](acceptance/06-backtest-correctness.md) | 特殊交易状态、公司行为及其他市场不支持；自动路由和事件链路继续由 07 验收 |
 | 07 Paper 与恢复 | 通过（受控 CN 日频/F1 模板 Paper 范围） | `3bb8d92` 及分批实现 | [S07 十项矩阵](acceptance/07-paper-loop-and-recovery.md) | 真实五个 worker/API 和 Kafka/Flink/ClickHouse/PG；十七份完整经济/财务比较通过，默认开关仍关闭 |
-| 08 结构与前端优化 | 实施中 | 共用 HTTP/轮询、图表、行情/终端/自选、Agent 和策略草稿 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md) | 各页面逐批通过请求隔离、取消及恢复验收；研究门面与最终兼容待完成 |
+| 08 结构与前端优化 | 实施中 | 请求/轮询、图表、Agent/草稿与研究纯计算/存储边界 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md) | 各职责逐批验收；联合兼容和最终全量复验继续 |
 | F2 截面因子扩展 | 未启用 | — | — | 历史股票池与 PIT 面板前置 |
 | F3 组合与增量评价 | 未启用 | — | — | 单因子闭环前置 |
 

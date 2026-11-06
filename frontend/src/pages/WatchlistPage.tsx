@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   type AssetClass,
@@ -149,19 +149,19 @@ export default function WatchlistPage() {
   const [groups, setGroups] = useState<WatchlistGroup[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [removingId, setRemovingId] = useState<string | null>(null);
-  const [movingId, setMovingId] = useState<string | null>(null);
   const [groupDraft, setGroupDraft] = useState('');
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
-  const [savingGroup, setSavingGroup] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [liveRefreshActive, setLiveRefreshActive] = useState(false);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [catalogProviderId, setCatalogProviderId] = useState('');
   const [catalogQuery, setCatalogQuery] = useState('');
+  const [mutationBusy, setMutationBusy] = useState(false);
+  const mutationContext = useRef({ category, groupFilter, groupDraft, editingGroupId, editingName, catalogProviderId, catalogQuery });
+  mutationContext.current = { category, groupFilter, groupDraft, editingGroupId, editingName, catalogProviderId, catalogQuery };
   const requests = useRequestScope();
   const navigate = useNavigate();
 
@@ -174,8 +174,9 @@ export default function WatchlistPage() {
     ));
   }, []);
 
-  const loadWatchlist = useCallback(async () => {
-    const request = requests.begin('watchlist');
+  const loadWatchlist = useCallback(async (signal?: AbortSignal) => {
+    if (requests.pending('mutation') && !signal) return;
+    const request = requests.begin('watchlist', signal);
     setLoading(true);
     setError(null);
     try {
@@ -193,8 +194,8 @@ export default function WatchlistPage() {
     }
   }, [applyItems, requests]);
 
-  const reloadGroups = useCallback(async () => {
-    const request = requests.begin('groups');
+  const reloadGroups = useCallback(async (signal?: AbortSignal) => {
+    const request = requests.begin('groups', signal);
     try {
       const response = await listWatchlistGroups(request.signal);
       if (request.current()) setGroups(response.groups);
@@ -284,98 +285,96 @@ export default function WatchlistPage() {
   useSerialPolling(loading ? null : 'watchlist-quotes', async (signal) => {
     const live = quotesOpen();
     setLiveRefreshActive(live);
-    if (live && !requests.pending('watchlist')) return refreshWatchlistQuotes(signal);
+    if (live && !requests.pending('watchlist') && !requests.pending('mutation')) return refreshWatchlistQuotes(signal);
   }, () => quotesOpen() ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
 
-  const removeItem = async (item: WatchlistItem) => {
-    setRemovingId(item.instrument_id);
-    setError(null);
-    try {
-      const response = await removeWatchlistItem(item.instrument_id);
-      applyItems(response.items);
-      await reloadGroups();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '移除自选失败。');
-    } finally {
-      setRemovingId(null);
-    }
+  const beginMutation = () => {
+    if (requests.pending('mutation')) return null;
+    const request = requests.begin('mutation');
+    requests.cancel('watchlist'); requests.cancel('groups');
+    setLoading(false); setRefreshingQuotes(false); setMutationBusy(true); setError(null);
+    return request;
   };
-
+  const finishMutation = (request: ReturnType<typeof requests.begin>) => {
+    if (request.finish()) setMutationBusy(false);
+  };
+  const removeItem = async (item: WatchlistItem) => {
+    const request = beginMutation(); if (!request) return;
+    try {
+      const response = await removeWatchlistItem(item.instrument_id, request.signal);
+      if (!request.current()) return;
+      applyItems(response.items);
+      try { await reloadGroups(request.signal); }
+      catch { if (request.current()) setError('自选已移除；板块列表刷新失败，可刷新读取。'); }
+    } catch (reason) { if (request.current()) setError(reason instanceof Error ? reason.message : '移除自选失败。'); }
+    finally { finishMutation(request); }
+  };
   const addSelectedCatalogInstrument = async (instrument: CatalogInstrument) => {
     const provider = providers.find((item) => item.provider_id === catalogProviderId);
     if (!provider) return;
-    setError(null);
+    const request = beginMutation(); if (!request) return;
+    const submittedQuery = catalogQuery;
     try {
-      const response = await addWatchlistItem(instrument.instrument_id, provider.provider_id);
+      const response = await addWatchlistItem(instrument.instrument_id, provider.provider_id, request.signal);
+      if (!request.current()) return;
       applyItems(response.items);
-      setCatalogQuery('');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '添加自选失败。');
-    }
+      if (mutationContext.current.catalogProviderId === provider.provider_id && mutationContext.current.catalogQuery === submittedQuery) setCatalogQuery('');
+    } catch (reason) { if (request.current()) setError(reason instanceof Error ? reason.message : '添加自选失败。'); }
+    finally { finishMutation(request); }
   };
-
   const createGroup = async () => {
     if (!groupDraft.trim() || category === 'ALL') return;
-    setSavingGroup(true);
-    setError(null);
+    const request = beginMutation(); if (!request) return;
+    const submittedName = groupDraft;
     try {
-      const response = await createWatchlistGroup(groupDraft, category);
+      const response = await createWatchlistGroup(submittedName, category, request.signal);
+      if (!request.current()) return;
       setGroups(response.groups);
-      setGroupFilter(response.group.group_id);
-      setGroupDraft('');
-      setCreatingGroup(false);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '新建板块失败。');
-    } finally {
-      setSavingGroup(false);
-    }
+      if (mutationContext.current.category === category) {
+        setGroupFilter(response.group.group_id);
+        if (mutationContext.current.groupDraft === submittedName) { setGroupDraft(''); setCreatingGroup(false); }
+      }
+      await loadWatchlist(request.signal);
+    } catch (reason) { if (request.current()) setError(reason instanceof Error ? reason.message : '新建板块失败。'); }
+    finally { finishMutation(request); }
   };
-
   const renameGroup = async () => {
     if (!editingGroupId || !editingName.trim()) return;
-    setSavingGroup(true);
-    setError(null);
+    const request = beginMutation(); if (!request) return;
     try {
-      const response = await renameWatchlistGroup(editingGroupId, editingName);
+      const response = await renameWatchlistGroup(editingGroupId, editingName, request.signal);
+      if (!request.current()) return;
       setGroups(response.groups);
-      setEditingGroupId(null);
-      setEditingName('');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '重命名板块失败。');
-    } finally {
-      setSavingGroup(false);
-    }
+      if (mutationContext.current.editingGroupId === editingGroupId && mutationContext.current.editingName === editingName) {
+        setEditingGroupId(null); setEditingName('');
+      }
+      await loadWatchlist(request.signal);
+    } catch (reason) { if (request.current()) setError(reason instanceof Error ? reason.message : '重命名板块失败。'); }
+    finally { finishMutation(request); }
   };
-
   const removeGroup = async (group: WatchlistGroup) => {
-    if (!window.confirm(`删除“${group.name}”板块？其中的自选标的会保留为未分类。`)) return;
-    setSavingGroup(true);
-    setError(null);
+    if (requests.pending('mutation') || !window.confirm(`删除“${group.name}”板块？其中的自选标的会保留为未分类。`)) return;
+    const request = beginMutation(); if (!request) return;
     try {
-      const response = await deleteWatchlistGroup(group.group_id);
+      const response = await deleteWatchlistGroup(group.group_id, request.signal);
+      if (!request.current()) return;
       setGroups(response.groups);
-      setGroupFilter('all');
-      await loadWatchlist();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '删除板块失败。');
-    } finally {
-      setSavingGroup(false);
-    }
+      if (mutationContext.current.groupFilter === group.group_id) setGroupFilter('all');
+      await loadWatchlist(request.signal);
+    } catch (reason) { if (request.current()) setError(reason instanceof Error ? reason.message : '删除板块失败。'); }
+    finally { finishMutation(request); }
   };
-
   const moveSelectedItem = async (groupId: string | null) => {
     if (!selected) return;
-    setMovingId(selected.instrument_id);
-    setError(null);
+    const request = beginMutation(); if (!request) return;
     try {
-      const response = await setWatchlistItemGroup(selected.instrument_id, groupId);
+      const response = await setWatchlistItemGroup(selected.instrument_id, groupId, request.signal);
+      if (!request.current()) return;
       applyItems(response.items);
-      await reloadGroups();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '调整所属板块失败。');
-    } finally {
-      setMovingId(null);
-    }
+      try { await reloadGroups(request.signal); }
+      catch { if (request.current()) setError('所属板块已更新；板块列表刷新失败，可刷新读取。'); }
+    } catch (reason) { if (request.current()) setError(reason instanceof Error ? reason.message : '调整所属板块失败。'); }
+    finally { finishMutation(request); }
   };
 
   return <section className="watchlist-page">
@@ -383,7 +382,7 @@ export default function WatchlistPage() {
     <div className="watchlist-command-strip" aria-label="自选操作">
       <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
       <div className="watchlist-header__button-group">
-        <button type="button" className="toolbar-button watchlist-header__refresh" onClick={() => void loadWatchlist()} disabled={loading} title="刷新自选与报价">
+        <button type="button" className="toolbar-button watchlist-header__refresh" onClick={() => void loadWatchlist()} disabled={loading || mutationBusy} title="刷新自选与报价">
           <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /><span>刷新</span>
         </button>
         <button type="button" className="primary-button" onClick={() => navigate('/market')}>
@@ -399,19 +398,19 @@ export default function WatchlistPage() {
     </div>
 
     <section className="watchlist-groups watchlist-hierarchy" aria-label="市场与自选板块管理">
-      <header><div><span className="eyebrow">WATCHLIST HIERARCHY</span><h3>市场 → 自选板块</h3><p>先选市场，再在该市场下创建和管理自选板块。</p></div><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup((current) => !current); setEditingGroupId(null); }} disabled={category === 'ALL'} title={category === 'ALL' ? '请先选择一个市场' : `在${categoryLabel}下新建板块`}><FolderPlus size={15} /> 新建{category === 'ALL' ? '板块' : `${categoryLabel}板块`}</button></header>
+      <header><div><span className="eyebrow">WATCHLIST HIERARCHY</span><h3>市场 → 自选板块</h3><p>先选市场，再在该市场下创建和管理自选板块。</p></div><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup((current) => !current); setEditingGroupId(null); }} disabled={category === 'ALL' || mutationBusy} title={category === 'ALL' ? '请先选择一个市场' : `在${categoryLabel}下新建板块`}><FolderPlus size={15} /> 新建{category === 'ALL' ? '板块' : `${categoryLabel}板块`}</button></header>
       <div className="watchlist-market-level" aria-label="市场类型">
         <span>一级：市场</span>
         <div className="watchlist-filters">
           {categories.map((item) => <button key={item.id} type="button" className={category === item.id ? 'is-active' : ''} onClick={() => { setCategory(item.id); setGroupFilter('all'); setCreatingGroup(false); setEditingGroupId(null); }}>{item.label}<small>{items.filter((entry) => belongsToCategory(entry, item.id)).length}</small></button>)}
         </div>
       </div>
-      {creatingGroup && <form className="watchlist-group-form" onSubmit={(event) => { event.preventDefault(); void createGroup(); }}><input autoFocus value={groupDraft} onChange={(event) => setGroupDraft(event.target.value)} maxLength={40} placeholder="例如：成长科技、红利低波、观察池" aria-label="新板块名称" /><button type="submit" className="primary-button" disabled={savingGroup || !groupDraft.trim()}><Check size={14} /> 保存</button><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup(false); setGroupDraft(''); }}><X size={14} /> 取消</button></form>}
-      {activeCustomGroup && editingGroupId === activeCustomGroup.group_id && <form className="watchlist-group-form" onSubmit={(event) => { event.preventDefault(); void renameGroup(); }}><input autoFocus value={editingName} onChange={(event) => setEditingName(event.target.value)} maxLength={40} aria-label="板块名称" /><button type="submit" className="primary-button" disabled={savingGroup || !editingName.trim()}><Check size={14} /> 保存</button><button type="button" className="toolbar-button" onClick={() => { setEditingGroupId(null); setEditingName(''); }}><X size={14} /> 取消</button></form>}
+      {creatingGroup && <form className="watchlist-group-form" onSubmit={(event) => { event.preventDefault(); void createGroup(); }}><input autoFocus value={groupDraft} onChange={(event) => setGroupDraft(event.target.value)} maxLength={40} placeholder="例如：成长科技、红利低波、观察池" aria-label="新板块名称" /><button type="submit" className="primary-button" disabled={mutationBusy || !groupDraft.trim()}><Check size={14} /> 保存</button><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup(false); setGroupDraft(''); }}><X size={14} /> 取消</button></form>}
+      {activeCustomGroup && editingGroupId === activeCustomGroup.group_id && <form className="watchlist-group-form" onSubmit={(event) => { event.preventDefault(); void renameGroup(); }}><input autoFocus value={editingName} onChange={(event) => setEditingName(event.target.value)} maxLength={40} aria-label="板块名称" /><button type="submit" className="primary-button" disabled={mutationBusy || !editingName.trim()}><Check size={14} /> 保存</button><button type="button" className="toolbar-button" onClick={() => { setEditingGroupId(null); setEditingName(''); }}><X size={14} /> 取消</button></form>}
       {category === 'ALL' ? <p className="watchlist-hierarchy__hint">“全部”用于跨市场查看；请选择 A 股、美股、外汇、期货等市场后，查看其下的自选板块。</p> : <div className="watchlist-group-level"><span>二级：{categoryLabel} 自选板块</span><div className="watchlist-group-list">
           <div className={`watchlist-group-card${groupFilter === 'all' ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter('all')}><strong>全部 {categoryLabel}</strong><small>{categoryItems.length} 个标的</small></button></div>
           <div className={`watchlist-group-card${groupFilter === 'ungrouped' ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter('ungrouped')}><strong>未归入板块</strong><small>{ungroupedCount} 个标的</small></button></div>
-          {visibleGroups.map((group) => <div key={group.group_id} className={`watchlist-group-card${groupFilter === group.group_id ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter(group.group_id)}><strong>{group.name}</strong><small>{groupCounts.get(group.group_id) ?? 0} 个标的</small></button>{groupFilter === group.group_id && editingGroupId !== group.group_id && <span className="watchlist-group-card__actions"><button type="button" aria-label={`重命名 ${group.name}`} onClick={() => { setEditingGroupId(group.group_id); setEditingName(group.name); setCreatingGroup(false); }}><Pencil size={13} /></button><button type="button" aria-label={`删除 ${group.name}`} onClick={() => void removeGroup(group)} disabled={savingGroup}><Trash2 size={13} /></button></span>}</div>)}
+          {visibleGroups.map((group) => <div key={group.group_id} className={`watchlist-group-card${groupFilter === group.group_id ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter(group.group_id)}><strong>{group.name}</strong><small>{groupCounts.get(group.group_id) ?? 0} 个标的</small></button>{groupFilter === group.group_id && editingGroupId !== group.group_id && <span className="watchlist-group-card__actions"><button type="button" aria-label={`重命名 ${group.name}`} onClick={() => { setEditingGroupId(group.group_id); setEditingName(group.name); setCreatingGroup(false); }}><Pencil size={13} /></button><button type="button" aria-label={`删除 ${group.name}`} onClick={() => void removeGroup(group)} disabled={mutationBusy}><Trash2 size={13} /></button></span>}</div>)}
         </div></div>}
     </section>
 
@@ -422,6 +421,7 @@ export default function WatchlistPage() {
         value={catalogQuery}
         onChange={setCatalogQuery}
         onSelect={(instrument) => void addSelectedCatalogInstrument(instrument)}
+        disabled={mutationBusy}
         placeholder="搜索并添加标的"
         ariaLabel="搜索并添加自选标的"
         className="watchlist-catalog-search"
@@ -448,7 +448,7 @@ export default function WatchlistPage() {
             <td>{formatCompact(item.quote?.volume)}</td>
             <td>{formatCompact(item.quote?.turnover)}</td>
             <td><span className={`watchlist-session${item.quote ? ' is-live' : ''}`}><i />{item.quote ? '已刷新' : '待获取'}</span></td>
-            <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 自选`} disabled={removingId === item.instrument_id} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
+            <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 自选`} disabled={mutationBusy} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
           </tr>;
         })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>当前板块没有匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
       </section>
@@ -460,7 +460,7 @@ export default function WatchlistPage() {
           <DetailKlineCard title="当前分钟 K 线" timeframe="1m" item={selected} state={minuteChart} />
           <DetailKlineCard title="日 K 线" timeframe="1d" item={selected} state={dailyChart} />
         </div>
-        <label className="watchlist-group-select"><span>所属板块（{categories.find((item) => item.id === marketScopeForItem(selected))?.label ?? assetLabels[selected.asset_class]}）</span><select value={selected.group_id ?? ''} disabled={movingId === selected.instrument_id} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未归入板块</option>{selectedItemGroups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
+        <label className="watchlist-group-select"><span>所属板块（{categories.find((item) => item.id === marketScopeForItem(selected))?.label ?? assetLabels[selected.asset_class]}）</span><select value={selected.group_id ?? ''} disabled={mutationBusy} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未归入板块</option>{selectedItemGroups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
         <dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
         <div className="watchlist-detail__note"><Clock3 size={15} /><p>市场类型是一级归属，板块仅在同一市场内组织自选；不影响统一标的、Provider 映射、行情查询或后续交易信号。</p></div>
         <div className="watchlist-detail__actions"><button type="button" className="secondary-button" onClick={() => navigate(`/market?${new URLSearchParams({ instrument_id: selected.instrument_id, provider_id: selected.provider_id, symbol: selected.symbol })}`)}>查看行情 <CandlestickChart size={15} /></button><button type="button" className="primary-button" onClick={() => navigate('/terminal')}>打开交易终端 <ChevronRight size={15} /></button></div>
