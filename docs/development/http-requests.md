@@ -24,4 +24,8 @@ Agent 创建沿用服务端要求的 JSON `idempotency_key`，由 `bodyCommandJs
 
 Agent 单次 SSE 连接：建连最多十秒、连续没有字节最多十五秒、总会话最多六十秒。心跳可保持读取活跃，空数据块不能延长空闲期限，持续心跳也不能延长总会话。取消或结束会 abort 实际 fetch、取消 reader 并清理计时器；每次传输具有新 Request-ID，`after` 继续使用服务端已支持的事件游标，不创建新分析运行。
 
-事件解析按 [WHATWG SSE](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) 处理 LF/CRLF/CR、跨块 UTF-8、多行 data 和注释；应用层额外严格校验 UTF-8、事件所属 run、整数序号、时间、ID/事件名和 JSON 结构。每帧最多 256 KiB、JSON 最深 32 层/一万个节点；错误运行、元数据冲突、非有限数值、超限和不完整事件明确失败，不调用业务回调。游标由调用方在完整事件接受后推进。历史汇总接口另限制单次两千条/4 MiB，超出明确报错，不静默截断。传输层不自行重连或重新提交命令，页面的重连、去重和终态取消另行收敛。
+事件解析按 [WHATWG SSE](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) 处理 LF/CRLF/CR、跨块 UTF-8、多行 data 和注释；应用层额外严格校验 UTF-8、事件所属 run、整数序号、时间、ID/事件名和 JSON 结构。每帧最多 256 KiB、JSON 最深 32 层/一万个节点；错误运行、元数据冲突、非有限数值、超限和不完整事件明确失败，不调用业务回调。游标由调用方在完整事件接受后推进。历史汇总接口另限制单次两千条/4 MiB，超出明确报错，不静默截断。传输层不自行重连或重新提交命令。
+
+Agent 页面由 `useAgentRunWatcher` 管理同一运行的 JSON 状态和 SSE。JSON 每轮完成后等待 650 ms，失败退避至八秒，连续五次失败停止；403/404 等明确拒绝或运行、workspace、mode、snapshot ID/hash 不匹配立即停止。页面显示“重试读取进度”，只读取原 run，不再次 POST；未确认终态时禁用新分析按钮。JSON 确认终态即更新页面，最多再接收 250 ms 尾部事件，然后取消实际连接，不等待服务端主动 EOF。
+
+SSE 断开后从最后完整接受的 event ID 续读，重连退避 0.5–8 秒；连续五次没有进展的连接或明确协议错误停止事件流并提示，JSON 继续确认运行状态。序号必须连续，重复事件不重复插入，窗口内同 ID/序号的内容冲突拒绝。页面只保留最近一千条且最多 4 MiB，裁剪时明确提示完整审计在后端。最终输出优先使用后端已校验的 diagnosis/decision；未校验的流式片段标记 STREAMING/PARTIAL。隐藏时取消当前状态和事件请求，恢复后各启动一轮；focus 不增发，切换输入或卸载取消整个跟踪及等待，不取消服务端研究任务。能力、目录、输入快照和快照 bars 同时采用有归属的 AbortSignal，旧响应不能落入新输入。

@@ -24,10 +24,8 @@ import {
   type AnalysisSnapshot,
   createAgentRun,
   createAnalysisSnapshot,
-  getAgentRun,
   getAgentCapabilities,
   getAnalysisSnapshotBars,
-  streamAgentRunEvents,
 } from '../services/agentApi';
 import {
   type CanonicalMarketBar,
@@ -39,6 +37,8 @@ import {
 } from '../services/marketApi';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
+import { useRequestScope } from '../hooks/useRequestScope';
+import { terminalRunStates, useAgentRunWatcher } from '../hooks/useAgentRunWatcher';
 
 type StageKey = 'diagnosis' | 'decision';
 type LiveTurnTab = 'progress' | 'output' | 'evidence';
@@ -70,8 +70,6 @@ const stageGroups: Array<{
 ];
 
 const timeframes: CanonicalTimeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
-const terminalRunStates = new Set(['completed', 'failed', 'cancelled']);
-const pollIntervalMs = 650;
 
 function modelCapabilityBadges(provider: AgentModelProvider | null): Array<{ label: string; title: string; tone: string }> {
   if (!provider?.capabilities) return [];
@@ -176,21 +174,44 @@ export default function ResearchRunPage() {
   const [snapshotBars, setSnapshotBars] = useState<CanonicalMarketBar[]>([]);
   const [snapshotBarsState, setSnapshotBarsState] = useState<SnapshotBarsState>('idle');
   const [run, setRun] = useState<AgentRun | null>(null);
-  const [events, setEvents] = useState<AgentRunEvent[]>([]);
   const [runningStage, setRunningStage] = useState<StageKey | null>(null);
   const [liveTurnTab, setLiveTurnTab] = useState<LiveTurnTab>('progress');
   const [apiError, setApiError] = useState<string | null>(null);
-  const runPollVersion = useRef(0);
+  const requests = useRequestScope();
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const { watch: watchRun, cancel: cancelRun, events, truncated, streamWarning } = useAgentRunWatcher({
+    onRun: (latestRun) => {
+      setRun(latestRun);
+      if (terminalRunStates.has(latestRun.state)) {
+        setRunningStage(null);
+        if (latestRun.decision) setActiveStage('decision');
+        if (latestRun.error) {
+          const detail = latestRun.error.detail ? `（${latestRun.error.detail}）` : '';
+          if (latestRun.error.code === 'AGENT_MODEL_UNAVAILABLE' && latestRun.model_provider_id !== 'deterministic'
+            && modelProviders.some((provider) => provider.provider_id === 'deterministic')) {
+            setSelectedModelProviderId('deterministic');
+            setApiError(`${latestRun.error.message}${detail}。远程模型不可用，已切换为 deterministic；可重新开始分析。`);
+          } else setApiError(`${latestRun.error.message}${detail}`);
+        }
+      } else {
+        const stage = latestRun.state === 'deciding' ? 'decision' : 'diagnosis';
+        setActiveStage(stage); setRunningStage(stage);
+      }
+    },
+    onEvent: (event) => {
+      if (event.type !== 'phase_changed') return;
+      if (event.payload.state === 'deciding') { setActiveStage('decision'); setRunningStage('decision'); }
+    },
+    onStopped: (error) => { setRunningStage(null); setApiError(error); },
+  });
 
-  useEffect(() => () => {
-    runPollVersion.current += 1;
-  }, []);
+  useEffect(() => () => clearTimeout(blurTimer.current), []);
 
   useEffect(() => {
-    let active = true;
-    void getAgentCapabilities()
+    const request = requests.begin('capabilities');
+    void getAgentCapabilities(request.signal)
       .then((response) => {
-        if (!active) return;
+        if (!request.current()) return;
         setSourceProfiles(response.sources);
         setCapabilities([...response.skills, ...response.mcp]);
         const configuredModels = (response.model_providers ?? []).filter((provider) => provider.credential_configured);
@@ -205,23 +226,23 @@ export default function ResearchRunPage() {
         setSource((current) => current || response.sources[0]?.provider_id || '');
       })
       .catch((error) => {
-        if (!active) return;
+        if (!request.current()) return;
         setApiError(error instanceof Error ? error.message : '无法读取 Agent 后端能力目录。');
       });
-    return () => { active = false; };
-  }, []);
+    return () => requests.cancel('capabilities');
+  }, [requests]);
 
   useEffect(() => {
-    let active = true;
-    void listMarketProviders()
+    const request = requests.begin('providers');
+    void listMarketProviders(request.signal)
       .then((response) => {
-        if (active) setMarketProviders(response.providers);
+        if (request.current()) setMarketProviders(response.providers);
       })
       .catch(() => {
-        if (active) setMarketProviders([]);
+        if (request.current()) setMarketProviders([]);
       });
-    return () => { active = false; };
-  }, []);
+    return () => requests.cancel('providers');
+  }, [requests]);
 
   const sourceProfile = sourceProfiles.find((profile) => profile.provider_id === source) ?? null;
   const selectedModelProvider = modelProviders.find((provider) => provider.provider_id === selectedModelProviderId) ?? null;
@@ -238,14 +259,15 @@ export default function ResearchRunPage() {
   const selectedGroup = stageGroups.find((group) => group.id === activeStage)!;
   const isRunning = runningStage !== null;
   const displayTarget = displayInstrument(snapshot?.instrument_id ?? instrumentId);
-  const canStart = Boolean(snapshot && objective.trim().length >= 3 && !isRunning);
-  const runReadiness = !snapshot
+  const hasUnresolvedRun = Boolean(run && !terminalRunStates.has(run.state) && !isRunning);
+  const canStart = Boolean(dataSnapshotState === 'validated' && snapshot && objective.trim().length >= 3 && !isRunning && !hasUnresolvedRun);
+  const runReadiness = dataSnapshotState === 'loading' ? '正在验证输入快照' : !snapshot
     ? '下一步：获取并验证数据快照'
     : objective.trim().length < 3
       ? '下一步：填写研究目标'
       : isRunning
         ? '后端正在分析'
-        : '已就绪，可开始分析';
+        : hasUnresolvedRun ? '请重试读取原运行进度' : '已就绪，可开始分析';
 
   useEffect(() => {
     const keyword = instrumentQuery.trim();
@@ -254,16 +276,16 @@ export default function ResearchRunPage() {
       setLoadingInstrumentSuggestions(false);
       return undefined;
     }
-    let active = true;
+    const request = requests.begin('suggestions');
     const timer = window.setTimeout(() => {
       setLoadingInstrumentSuggestions(true);
-      void searchMarketInstruments(instrumentSearchProvider.provider_id, keyword, undefined)
-        .then((response) => { if (active) setInstrumentSuggestions(response.instruments); })
-        .catch(() => { if (active) setInstrumentSuggestions([]); })
-        .finally(() => { if (active) setLoadingInstrumentSuggestions(false); });
+      void searchMarketInstruments(instrumentSearchProvider.provider_id, keyword, undefined, request.signal)
+        .then((response) => { if (request.current()) setInstrumentSuggestions(response.instruments); })
+        .catch(() => { if (request.current()) setInstrumentSuggestions([]); })
+        .finally(() => { if (request.finish()) setLoadingInstrumentSuggestions(false); });
     }, 220);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [instrumentQuery, instrumentSearchProvider]);
+    return () => { requests.cancel('suggestions'); window.clearTimeout(timer); };
+  }, [instrumentQuery, instrumentSearchProvider, requests]);
 
   useEffect(() => {
     if (!snapshot) {
@@ -271,21 +293,21 @@ export default function ResearchRunPage() {
       setSnapshotBarsState('idle');
       return undefined;
     }
-    let active = true;
+    const request = requests.begin('snapshot-bars');
     setSnapshotBarsState('loading');
-    void getAnalysisSnapshotBars(snapshot.snapshot_id)
+    void getAnalysisSnapshotBars(snapshot.snapshot_id, request.signal)
       .then((response) => {
-        if (!active) return;
+        if (!request.current() || response.snapshot_id !== snapshot.snapshot_id) return;
         setSnapshotBars(response.bars);
         setSnapshotBarsState('ready');
       })
       .catch(() => {
-        if (!active) return;
+        if (!request.current()) return;
         setSnapshotBars([]);
         setSnapshotBarsState('failed');
       });
-    return () => { active = false; };
-  }, [snapshot]);
+    return () => requests.cancel('snapshot-bars');
+  }, [snapshot, requests]);
 
   const stageStatus = (stage: StageKey): ToolStatus => {
     if (stage === 'diagnosis' && run?.diagnosis) return 'completed';
@@ -311,12 +333,12 @@ export default function ResearchRunPage() {
   };
 
   const resetInputState = () => {
-    runPollVersion.current += 1;
+    requests.cancel('snapshot'); requests.cancel('create-run'); requests.cancel('snapshot-bars');
+    cancelRun();
     setRunningStage(null);
     setDataSnapshotState('ready');
     setSnapshot(null);
     setRun(null);
-    setEvents([]);
     setApiError(null);
   };
 
@@ -340,6 +362,8 @@ export default function ResearchRunPage() {
       setApiError('请从搜索结果中选择一个股票标的。');
       return;
     }
+    resetInputState();
+    const request = requests.begin('snapshot');
     setDataSnapshotState('loading');
     setActiveStage('diagnosis');
     setApiError(null);
@@ -351,18 +375,20 @@ export default function ResearchRunPage() {
         bar_limit: parsedKlineCount,
         include_forming_context: sourceProfile.allow_forming_context,
         refresh: sourceProfile.analysis_mode === 'LIVE_OBSERVATION',
-      });
+      }, request.signal);
+      if (!request.current()) return;
       setSnapshot(response.snapshot);
       setRun(null);
-      setEvents([]);
       setDataSnapshotState('validated');
     } catch (error) {
+      if (!request.current()) return;
       setDataSnapshotState('ready');
       setApiError(error instanceof Error ? error.message : '数据获取或验证失败。');
-    }
+    } finally { request.finish(); }
   };
 
   const runAnalysis = async () => {
+    if (!canStart || requests.pending('create-run')) return;
     if (!snapshot) {
       setApiError('请先获取并验证数据快照。');
       setActiveStage('diagnosis');
@@ -372,6 +398,7 @@ export default function ResearchRunPage() {
       setApiError('请填写至少 3 个字符的研究目标。');
       return;
     }
+    const request = requests.begin('create-run');
     setRunningStage('diagnosis');
     setActiveStage('diagnosis');
     setApiError(null);
@@ -383,91 +410,16 @@ export default function ResearchRunPage() {
         snapshot_hash: snapshot.snapshot_hash,
         objective: objective.trim(),
         model_provider_id: selectedModelProviderId || undefined,
-      });
+      }, request.signal);
+      if (!request.current()) return;
       setRun(response.run);
-      setEvents([]);
       setLiveTurnTab('progress');
       void watchRun(response.run);
     } catch (error) {
+      if (!request.current()) return;
       setRunningStage(null);
       setApiError(error instanceof Error ? error.message : 'Agent 分析请求失败。');
-    }
-  };
-
-  const watchRun = async (initialRun: AgentRun) => {
-    const version = ++runPollVersion.current;
-    let latestRun = initialRun;
-    const streamAbort = new AbortController();
-    const streamState: { failure: Error | null } = { failure: null };
-    const streamTask = streamAgentRunEvents(initialRun.run_id, {
-      signal: streamAbort.signal,
-      onEvent: (event) => {
-        if (version !== runPollVersion.current) return;
-        setEvents((current) => current.some((item) => item.event_id === event.event_id) ? current : [...current, event]);
-        if (event.type === 'phase_changed' && typeof event.payload.state === 'string') {
-          if (event.payload.state === 'deciding') {
-            setActiveStage('decision');
-            setRunningStage('decision');
-          } else if (['created', 'queued', 'loading_snapshot', 'diagnosing'].includes(event.payload.state)) {
-            setActiveStage('diagnosis');
-            setRunningStage('diagnosis');
-          } else if (terminalRunStates.has(event.payload.state)) {
-            setRunningStage(null);
-          }
-        }
-      },
-    }).catch((error) => {
-      if (!streamAbort.signal.aborted) streamState.failure = error instanceof Error ? error : new Error('无法读取 Agent 流式对话。');
-    });
-
-    try {
-      while (version === runPollVersion.current) {
-        try {
-          const runResponse = await getAgentRun(latestRun.run_id);
-        if (version !== runPollVersion.current) return;
-
-        latestRun = runResponse.run;
-        setRun(latestRun);
-
-        if (latestRun.state === 'deciding') {
-          setActiveStage('decision');
-          setRunningStage('decision');
-        } else if (terminalRunStates.has(latestRun.state)) {
-          await streamTask;
-          setRunningStage(null);
-          if (latestRun.decision) setActiveStage('decision');
-          if (latestRun.error) {
-            const detail = latestRun.error.detail ? `（${latestRun.error.detail}）` : '';
-            if (
-              latestRun.error.code === 'AGENT_MODEL_UNAVAILABLE'
-              && latestRun.model_provider_id !== 'deterministic'
-              && modelProviders.some((provider) => provider.provider_id === 'deterministic')
-            ) {
-              setSelectedModelProviderId('deterministic');
-              setApiError(`${latestRun.error.message}${detail}。远程模型不可用，已切换为 deterministic；可直接重新开始分析。`);
-            } else {
-              setApiError(`${latestRun.error.message}${detail}`);
-            }
-          }
-          if (streamState.failure) setApiError(streamState.failure.message);
-          return;
-        } else {
-          setActiveStage('diagnosis');
-          setRunningStage('diagnosis');
-        }
-      } catch (error) {
-        if (version === runPollVersion.current) {
-          setRunningStage(null);
-          setApiError(error instanceof Error ? error.message : '无法读取 Agent 分析进度。');
-        }
-        return;
-      }
-      await new Promise<void>((resolve) => window.setTimeout(resolve, pollIntervalMs));
-      }
-    } finally {
-      streamAbort.abort();
-      await streamTask;
-    }
+    } finally { request.finish(); }
   };
 
   const activeReasoningNodes = selectedGroup.id === 'diagnosis'
@@ -475,6 +427,7 @@ export default function ResearchRunPage() {
     : run?.decision?.decision_trace ?? [];
   const activeStageOutput = selectedGroup.id === 'diagnosis' ? run?.diagnosis : run?.decision;
   const activeModelOutput = useMemo(() => {
+    if (activeStageOutput) return JSON.stringify(activeStageOutput, null, 2);
     const stage = selectedGroup.id === 'diagnosis' ? 'stage1' : 'stage2';
     const streamed = events
       .filter((event) => event.type === 'model_stream' && event.payload.stage === stage)
@@ -535,8 +488,8 @@ export default function ResearchRunPage() {
               <Search size={14} />
               <input
                 value={instrumentQuery}
-                onFocus={() => setInstrumentSuggestionsOpen(true)}
-                onBlur={() => window.setTimeout(() => setInstrumentSuggestionsOpen(false), 120)}
+                onFocus={() => { clearTimeout(blurTimer.current); setInstrumentSuggestionsOpen(true); }}
+                onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => setInstrumentSuggestionsOpen(false), 120); }}
                 onChange={(event) => {
                   setInstrumentQuery(event.target.value);
                   setInstrumentId('');
@@ -577,6 +530,7 @@ export default function ResearchRunPage() {
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
             {isRunning ? '分析中' : '开始分析'}
           </button>
+          {hasUnresolvedRun && <button type="button" className="research-data-button" onClick={() => { if (run) { setApiError(null); void watchRun(run); } }}>重试读取进度</button>}
           <span className={`research-run-gate${canStart ? ' is-ready' : ''}`}>{runReadiness}</span>
         </div>
       </div>
@@ -706,16 +660,18 @@ export default function ResearchRunPage() {
                 <button type="button" className={liveTurnTab === 'evidence' ? 'is-active' : ''} onClick={() => setLiveTurnTab('evidence')}>可审计依据</button>
               </nav>
               <div className="research-live-turn-card__body">
+                {streamWarning && <p role="status">{streamWarning}</p>}
+                {truncated && <p role="status">当前显示最近的事件窗口；完整审计记录保留在后端。</p>}
                 {liveTurnTab === 'progress' && <ol className="research-live-log" aria-live="polite">
                   {activeStageEvents.length === 0 && <li className="research-live-log__empty">创建回合后，这里会按后端真实事件显示快照、工具、模型阶段与校验状态。</li>}
-                  {activeStageEvents.slice(-18).map((event) => <li key={event.event_id} className={`research-live-log__item research-live-log__item--${event.type}`}>
+                  {activeStageEvents.slice(-18).map((event) => <li key={event.event_id} data-event-id={event.event_id} className={`research-live-log__item research-live-log__item--${event.type}`}>
                     <time>{new Date(event.timestamp).toLocaleTimeString('zh-CN', { hour12: false })}</time>
                     <div><span>{streamLabel(event)}</span><p>{eventText(event)}</p></div>
                   </li>)}
                   {isRunning && <li className="research-live-log__item research-live-log__item--waiting"><time>LIVE</time><div><span>后端事件流</span><p>正在接收模型与工具的实时状态…</p></div></li>}
                 </ol>}
                 {liveTurnTab === 'output' && <div className="research-live-output">
-                  <header><span>{selectedGroup.phase} · {selectedGroup.title}</span><small>{activeModelOutput ? (isRunning ? 'STREAMING' : 'FINAL') : 'WAITING'}</small></header>
+                  <header><span>{selectedGroup.phase} · {selectedGroup.title}</span><small>{activeStageOutput ? 'VALIDATED' : activeModelOutput ? (isRunning ? 'STREAMING' : 'PARTIAL') : 'WAITING'}</small></header>
                   {activeModelOutput
                     ? <pre aria-live="polite">{activeModelOutput}</pre>
                     : <p>模型将以 SSE 连续返回本阶段的可见结构化输出；完成后会由后端做语义校验。</p>}
