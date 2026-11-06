@@ -56,23 +56,23 @@ export type UserStrategy = UserStrategySummary & {
   bindings: UserStrategyBinding[];
 };
 
-export const listUserStrategies = () => request<{ strategies: UserStrategySummary[] }>('/v1/user-strategies');
-export const getUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}`);
-export const createUserStrategy = (name: string) => request<{ strategy: UserStrategy }>('/v1/user-strategies', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+export const listUserStrategies = (signal?: AbortSignal) => request<{ strategies: UserStrategySummary[] }>('/v1/user-strategies', { signal });
+export const getUserStrategy = (strategyId: string, signal?: AbortSignal) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}`, { signal });
+export const createUserStrategy = (name: string, signal?: AbortSignal) => request<{ strategy: UserStrategy }>('/v1/user-strategies', {
+  method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
 });
-export const saveUserStrategyDraft = (strategyId: string, sourceText: string) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/draft`, {
-  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_text: sourceText }),
+export const saveUserStrategyDraft = (strategyId: string, sourceText: string, signal?: AbortSignal) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/draft`, {
+  method: 'PUT', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_text: sourceText }),
 });
-export const validateUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy; validation: { valid: boolean; errors: StrategySourceIssue[]; validation_hash: string | null } }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/validate`, { method: 'POST' });
-export const publishUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/publish`, { method: 'POST' });
-export const setUserStrategyState = (strategyId: string, state: 'ACTIVE' | 'PAUSED' | 'ARCHIVED') => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/state`, {
-  method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state }),
+export const validateUserStrategy = (strategyId: string, signal?: AbortSignal) => request<{ strategy: UserStrategy; validation: { valid: boolean; errors: StrategySourceIssue[]; validation_hash: string | null } }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/validate`, { method: 'POST', signal });
+export const publishUserStrategy = (strategyId: string, signal?: AbortSignal) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/publish`, { method: 'POST', signal });
+export const setUserStrategyState = (strategyId: string, state: 'ACTIVE' | 'PAUSED' | 'ARCHIVED', signal?: AbortSignal) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/state`, {
+  method: 'PATCH', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state }),
 });
 export const bindUserStrategy = (strategyId: string, revision: number, payload: {
   channel: 'RESEARCH' | 'PAPER' | 'LIVE'; connection_id: string | null; account_binding_id: string | null; asset_class: AssetClass | null;
-}) => request<{ strategy: UserStrategy; route_preview: Record<string, unknown> }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/revisions/${revision}/binding`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+}, signal?: AbortSignal) => request<{ strategy: UserStrategy; route_preview: Record<string, unknown> }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}/revisions/${revision}/binding`, {
+  method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
 });
 
 export type StrategyRouteCatalog = { connections: TradingConnection[]; accounts: TradingAccountBinding[] };
