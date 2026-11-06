@@ -1,7 +1,10 @@
 import { Hand, Minus, RotateCcw, SlidersHorizontal, Trash2, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import type { CanonicalMarketBar, CanonicalTimeframe } from '../../services/marketApi';
+import CandlestickPaint from './CandlestickPaint';
+import { toPriceBars, type PriceBar } from './priceBars';
+import { useFrameActions } from '../../hooks/useFrameActions';
 
 const CHART = {
   width: 1000,
@@ -18,18 +21,6 @@ const VISIBLE_RANGE_PRESETS: Array<{ value: Exclude<VisibleRangePreset, 'custom'
   { value: 120, label: '120' },
   { value: 'all', label: '全部' },
 ];
-
-type PriceBar = {
-  index: number;
-  time: string;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number | null;
-  turnover: number | null;
-  volumeUnit: string;
-};
 
 type DrawTool = 'pan' | 'trendline' | 'horizontal';
 type Annotation =
@@ -280,40 +271,14 @@ function finiteRange(values: Array<number | null>, fallbackMin = 0, fallbackMax 
   return { min: min - padding, max: max + padding };
 }
 
-function toPriceBars(bars: CanonicalMarketBar[]): PriceBar[] {
-  return bars.reduce<PriceBar[]>((result, bar, index) => {
-    const open = Number(bar.open);
-    const high = Number(bar.high);
-    const low = Number(bar.low);
-    const close = Number(bar.close);
-    if (![open, high, low, close].every(Number.isFinite)) return result;
-    const parsedVolume = bar.volume === null ? null : Number(bar.volume);
-    const parsedTurnover = bar.turnover === null ? null : Number(bar.turnover);
-    result.push({
-      index: result.length,
-      time: bar.open_time,
-      open,
-      high,
-      low,
-      close,
-      // Some public FX sources intentionally leave volume empty because they
-      // do not expose a trustworthy traded-volume series. Keep it missing
-      // instead of rendering a misleading zero in a nominal LOT unit.
-      volume: parsedVolume !== null && Number.isFinite(parsedVolume) && parsedVolume >= 0 ? parsedVolume : null,
-      turnover: parsedTurnover !== null && Number.isFinite(parsedTurnover) ? parsedTurnover : null,
-      volumeUnit: bar.volume_unit,
-    });
-    return result;
-  }, []);
-}
-
 function defaultViewport(length: number): Viewport {
   return { span: Math.min(length, DEFAULT_VISIBLE_BARS), offset: 0 };
 }
 
 export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false, showIndicators = false }: Props) {
   const series = useMemo(() => toPriceBars(bars), [bars]);
-  const dataKey = `${series.length}:${series[0]?.time ?? ''}:${series.at(-1)?.time ?? ''}:${timeframe}`;
+  const dataKey = [bars[0]?.instrument_id, bars[0]?.source.provider_id, bars[0]?.source.mapping_version,
+    series.length, series[0]?.time, series.at(-1)?.time, timeframe].join(':');
   const [viewport, setViewport] = useState<Viewport>(() => defaultViewport(series.length));
   const [tool, setTool] = useState<DrawTool>('pan');
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -326,12 +291,18 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const { schedule: scheduleFrame, flush: flushFrame, cancel: cancelFrame } = useFrameActions();
+  const pendingWheel = useRef<{ factor: number; anchor: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const chartInstanceId = useId().replaceAll(':', '');
   const priceClipId = `interactive-candle-chart-price-clip-${chartInstanceId}`;
   const volumeClipId = `interactive-candle-chart-volume-clip-${chartInstanceId}`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    cancelFrame();pendingWheel.current = null;
+    const drag = dragRef.current;
+    if (drag && svgRef.current?.hasPointerCapture(drag.pointerId)) svgRef.current.releasePointerCapture(drag.pointerId);
+    dragRef.current = null;
     setViewport(defaultViewport(series.length));
     setAnnotations([]);
     setDraft(null);
@@ -361,7 +332,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const maxOffset = Math.max(0, count - span);
   const offset = clamp(Math.round(viewport.offset), 0, maxOffset);
   const start = Math.max(0, count - span - offset);
-  const visible = series.slice(start, start + span);
+  const visible = useMemo(() => series.slice(start, start + span), [series, start, span]);
   const activeIndicatorSet = new Set(selectedIndicators);
   const activeSubIndicatorIds = SUB_INDICATOR_IDS.filter((id) => activeIndicatorSet.has(id));
   const layout = createChartLayout(activeSubIndicatorIds);
@@ -434,6 +405,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     };
   };
   const selectVisibleRange = (preset: Exclude<VisibleRangePreset, 'custom'>) => {
+    cancelFrame();pendingWheel.current = null;
     const nextSpan = preset === 'all' ? count : Math.min(count, Math.max(minimumSpan, preset));
     setViewport({ span: nextSpan, offset: 0 });
     setVisibleRangePreset(preset);
@@ -484,14 +456,19 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       const rect = surface.getBoundingClientRect();
       if (!rect.width) return;
       const anchorX = (event.clientX - rect.left) / rect.width * CHART.width;
-      zoomAt(event.deltaY < 0 ? 0.82 : 1.22, anchorX);
+      pendingWheel.current = { factor: (pendingWheel.current?.factor ?? 1) * (event.deltaY < 0 ? 0.82 : 1.22), anchor: anchorX };
+      scheduleFrame('wheel', () => {
+        const wheel = pendingWheel.current;pendingWheel.current = null;
+        if (wheel) zoomAt(wheel.factor, wheel.anchor);
+      });
     };
 
     surface.addEventListener('wheel', handleNativeWheel, { passive: false });
     return () => surface.removeEventListener('wheel', handleNativeWheel);
-  }, [zoomAt]);
+  }, [zoomAt, scheduleFrame]);
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    flushFrame();
     if (event.button !== 0 || count === 0) return;
     const point = pointFromEvent(event);
     updateHover(point);
@@ -510,11 +487,10 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       : { id: -1, type: 'horizontal', price: startPoint.price });
   };
 
-  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const point = pointFromEvent(event);
+  const movePointer = (point: { x: number; y: number }, pointerId: number) => {
     updateHover(point);
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag || drag.pointerId !== pointerId) return;
     if (drag.kind === 'pan') {
       const deltaBars = (point.x - drag.startX) / plotWidth * drag.span;
       setViewport((current) => {
@@ -529,7 +505,13 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       : { id: -1, type: 'horizontal', price: end.price });
   };
 
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const point = pointFromEvent(event), pointerId = event.pointerId;
+    scheduleFrame('pointer', () => movePointer(point, pointerId));
+  };
+
   const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    flushFrame();
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const point = pointFromEvent(event);
@@ -597,13 +579,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
       <line x1={CHART.left} x2={plotRight} y1={pane.top - 15} y2={pane.top - 15} className="interactive-candle-chart__separator" />
       <text x={CHART.left} y={pane.top - 23} className="interactive-candle-chart__indicator-pane-label">{subPaneLabel(pane)}</text>
       {guideValues.map((value) => <g key={`${pane.id}-guide-${value}`}><line x1={CHART.left} x2={plotRight} y1={yForValue(value)} y2={yForValue(value)} className="interactive-candle-chart__sub-grid" /><text x={plotRight + 10} y={yForValue(value) + 4} className="interactive-candle-chart__axis">{pane.id === 'rsi' || pane.id === 'kdj' ? value.toFixed(0) : formatPrice(value, precision)}</text></g>)}
-      {pane.id === 'macd' && <>{visible.map((bar) => {
-        const value = macdValues.histogram[bar.index];
-        if (!Number.isFinite(value)) return null;
-        const zeroY = yForValue(0);
-        const y = yForValue(value);
-        return <rect key={`macd-histogram-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={Math.min(y, zeroY)} width={candleWidth} height={Math.max(1, Math.abs(zeroY - y))} className={value >= 0 ? 'interactive-candle-chart__histogram is-up' : 'interactive-candle-chart__histogram is-down'} />;
-      })}{line(macdValues.line, 'interactive-candle-chart__indicator-macd')}{line(macdValues.signal, 'interactive-candle-chart__indicator-signal')}</>}
+      {pane.id === 'macd' && <>{line(macdValues.line, 'interactive-candle-chart__indicator-macd')}{line(macdValues.signal, 'interactive-candle-chart__indicator-signal')}</>}
       {pane.id === 'rsi' && line(rsiValues, 'interactive-candle-chart__indicator-rsi')}
       {pane.id === 'kdj' && <>{line(kdjValues.k, 'interactive-candle-chart__indicator-k')}{line(kdjValues.d, 'interactive-candle-chart__indicator-d')}{line(kdjValues.j, 'interactive-candle-chart__indicator-j')}</>}
       {pane.id === 'atr' && line(atrValues, 'interactive-candle-chart__indicator-atr')}
@@ -658,7 +634,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onPointerLeave={() => { if (!dragRef.current) setHover(null); }}
+        onPointerLeave={() => { if (!dragRef.current) scheduleFrame('pointer', () => setHover(null)); }}
         onDoubleClick={() => setViewport(defaultViewport(count))}
       >
         <defs><clipPath id={priceClipId}><rect x={CHART.left} y={layout.priceTop} width={plotWidth} height={layout.priceHeight} /></clipPath><clipPath id={volumeClipId}><rect x={CHART.left} y={layout.volumeTop} width={plotWidth} height={layout.volumeHeight} /></clipPath></defs>
@@ -677,22 +653,14 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             const y = layout.volumeTop + layout.volumeHeight * fraction;
             return <g key={`volume-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={y} y2={y} className="interactive-candle-chart__volume-grid" /><text x={plotRight + 10} y={y + 4} className="interactive-candle-chart__axis">{formatCompact(value)}</text></g>;
           })}
-          <g clipPath={`url(#${volumeClipId})`}>{visible.map((bar) => {
-            if (bar.volume === null) return null;
-            const up = bar.close >= bar.open;
-            const y = yForVolume(bar.volume);
-            const isHovered = hover?.bar.index === bar.index;
-            return <rect key={`volume-${bar.index}`} x={xForIndex(bar.index) - candleWidth / 2} y={y} width={candleWidth} height={Math.max(1, layout.volumeTop + layout.volumeHeight - y)} className={`${up ? 'interactive-candle-chart__volume is-up' : 'interactive-candle-chart__volume is-down'}${isHovered ? ' is-hovered' : ''}`} />;
-          })}</g>
-          {activeIndicatorSet.has('volume_ma') && pointsFor(volumeMaValues, yForVolume) && <polyline points={pointsFor(volumeMaValues, yForVolume)} className="interactive-candle-chart__indicator-volume-ma" />}
         </> : <text x={(CHART.left + plotRight) / 2} y={layout.volumeTop + layout.volumeHeight / 2} textAnchor="middle" className="interactive-candle-chart__hint">当前数据源未提供真实成交量</text>}
+        <CandlestickPaint bars={visible} start={start} step={candleStep} candleWidth={candleWidth} height={layout.height}
+          priceTop={layout.priceTop} priceHeight={layout.priceHeight} priceMin={priceMin} priceMax={priceMax}
+          volumeTop={layout.volumeTop} volumeHeight={layout.volumeHeight} volumeMax={volumeMax} hovered={hover?.bar.index ?? null}
+          scale={renderScale} sar={activeIndicatorSet.has('sar') ? sarValues : undefined}
+          macd={(() => { const pane = layout.subPanes.find((item) => item.id === 'macd'); if (!pane) return undefined; const range = subPaneRange(pane); return { ...pane, ...range, values: macdValues.histogram }; })()} />
+        {hasReportedVolume && activeIndicatorSet.has('volume_ma') && pointsFor(volumeMaValues, yForVolume) && <polyline points={pointsFor(volumeMaValues, yForVolume)} className="interactive-candle-chart__indicator-volume-ma" />}
         <g clipPath={`url(#${priceClipId})`}>
-          {visible.map((bar) => {
-            const up = bar.close >= bar.open;
-            const bodyTop = yForPrice(Math.max(bar.open, bar.close));
-            const bodyBottom = yForPrice(Math.min(bar.open, bar.close));
-            return <g key={bar.index} className={up ? 'interactive-candle-chart__candle is-up' : 'interactive-candle-chart__candle is-down'}><line x1={xForIndex(bar.index)} x2={xForIndex(bar.index)} y1={yForPrice(bar.high)} y2={yForPrice(bar.low)} /><rect x={xForIndex(bar.index) - candleWidth / 2} y={bodyTop} width={candleWidth} height={Math.max(1.5, bodyBottom - bodyTop)} /></g>;
-          })}
           {activeIndicatorSet.has('ema') && pointsFor(emaValues, yForPrice) && <polyline points={pointsFor(emaValues, yForPrice)} className="interactive-candle-chart__indicator-ema" />}
           {activeIndicatorSet.has('ma5') && pointsFor(ma5Values, yForPrice) && <polyline points={pointsFor(ma5Values, yForPrice)} className="interactive-candle-chart__indicator-ma5" />}
           {activeIndicatorSet.has('ma10') && pointsFor(ma10Values, yForPrice) && <polyline points={pointsFor(ma10Values, yForPrice)} className="interactive-candle-chart__indicator-ma10" />}
@@ -701,10 +669,6 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
           {activeIndicatorSet.has('ma60') && pointsFor(ma60Values, yForPrice) && <polyline points={pointsFor(ma60Values, yForPrice)} className="interactive-candle-chart__indicator-ma60" />}
           {activeIndicatorSet.has('bollinger') && <>{pointsFor(bollingerValues.upper, yForPrice) && <polyline points={pointsFor(bollingerValues.upper, yForPrice)} className="interactive-candle-chart__indicator-bollinger" />}{pointsFor(bollingerValues.middle, yForPrice) && <polyline points={pointsFor(bollingerValues.middle, yForPrice)} className="interactive-candle-chart__indicator-bollinger-middle" />}{pointsFor(bollingerValues.lower, yForPrice) && <polyline points={pointsFor(bollingerValues.lower, yForPrice)} className="interactive-candle-chart__indicator-bollinger" />}</>}
           {activeIndicatorSet.has('vwap') && pointsFor(vwapValues, yForPrice) && <polyline points={pointsFor(vwapValues, yForPrice)} className="interactive-candle-chart__indicator-vwap" />}
-          {activeIndicatorSet.has('sar') && visible.map((bar) => {
-            const value = sarValues[bar.index];
-            return Number.isFinite(value) ? <rect key={`sar-${bar.index}`} x={xForIndex(bar.index) - 1.5} y={yForPrice(value) - 1.5} width="3" height="3" className="interactive-candle-chart__indicator-sar" /> : null;
-          })}
           {annotations.map(drawAnnotation)}
           {draft && drawAnnotation(draft)}
         </g>

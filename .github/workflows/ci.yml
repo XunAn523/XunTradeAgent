@@ -122,6 +122,8 @@ jobs:
         working-directory: frontend
       - run: pnpm check:bundle
         working-directory: frontend
+      - run: node scripts/build-chart-benchmark.mjs
+        working-directory: frontend
       - run: uv sync --locked --extra dev --extra browser --extra storage
         working-directory: backend
       - run: uv run --no-sync python -m playwright install --with-deps chromium
@@ -132,6 +134,17 @@ jobs:
         working-directory: backend
       - run: uv run --no-sync python -m pytest -q -m browser
         working-directory: backend
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: browser-performance-evidence
+          path: |
+            backend/var/validation/s08-chart/*.json
+            backend/var/validation/s08-chart/*.png
+            backend/var/validation/s08-routes/*.json
+            backend/var/validation/s08-routes/*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
   history-clickhouse:
     runs-on: ubuntu-latest

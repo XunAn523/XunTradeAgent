@@ -196,3 +196,5 @@ Flink 切换提交 `66e5050` 的 [Actions 42141190692](https://github.com/XunAn5
 前端 TypeScript 与生产构建通过，当前入口 gzip 137.66 kB；S08 的 132.75 kB 冻结预算仍未通过，后续按同条件比较。完整后端及本批远端结果随后登记。完整 Flink/ClickHouse/Paper 故障基线仍未完成，不能把这些组件和页面测试替代 P07-A01 至 A10 联合验收。
 
 最终完整非浏览器回归 `502 passed, 1 skipped, 6 deselected`，354.09 秒，包含实际 Kafka 只读积压及全部 PG 路由/恢复。唯一跳过为本机独立 ClickHouse，六项浏览器由 CI 执行，本地本批新增浏览器已单独通过。差异检查通过；本批代码为本记录所在提交，远端结果推送后登记。
+
+管理与观测提交 `b520c34` 的 [Actions 42163674818](https://github.com/XunAn523/XunTradeAgent/actions/runs/42163674818) 八个任务全部成功，包括 Kafka 实际积压、全部六项浏览器和两平台 Java 状态测试。
