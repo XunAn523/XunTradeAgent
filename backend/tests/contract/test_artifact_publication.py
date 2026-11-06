@@ -33,6 +33,44 @@ def crash_with_publication_lock(target):
     with publication_lock(target):os._exit(23)
 
 
+def hold_empty_lock_file(target,ready,release):
+    import os
+    from pathlib import Path
+    with Path(target).with_name(Path(target).name+'.lock').open('a+b') as stream:
+        if os.name=='nt':
+            import msvcrt
+            msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        ready.set()
+        assert release.wait(10)
+
+
+async def test_empty_sidecar_owned_by_another_process_waits_without_writing(tmp_path):
+    import multiprocessing
+    from platforms.shared.adapters.object_store.publication_lock import publication_lock
+    target=tmp_path/'empty-fixture'
+    context=multiprocessing.get_context('spawn')
+    ready,release=context.Event(),context.Event()
+    process=context.Process(target=hold_empty_lock_file,args=(str(target),ready,release))
+    process.start()
+    try:
+        assert await asyncio.to_thread(ready.wait,5)
+        assert target.with_name(target.name+'.lock').stat().st_size==0
+        with pytest.raises(TimeoutError):
+            with publication_lock(target,timeout=.05):
+                pytest.fail('A second process entered the owned range')
+        release.set()
+        await asyncio.to_thread(process.join,5)
+        assert process.exitcode==0
+        with publication_lock(target,timeout=.2):
+            assert target.with_name(target.name+'.lock').stat().st_size==0
+    finally:
+        release.set()
+        if process.is_alive():process.terminate();process.join(5)
+
+
 async def test_concurrent_same_content_writers_and_readers_see_one_complete_artifact(tmp_path):
     store=FilesystemArtifactStore(tmp_path)
     content=b'controlled concurrent immutable content\0'*8192

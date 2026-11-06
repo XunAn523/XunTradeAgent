@@ -208,3 +208,9 @@ Flink 切换提交 `66e5050` 的 [Actions 42141190692](https://github.com/XunAn5
 Python Schema/事件合同十项通过（0.21 秒）；真实 PG/Kafka 消费、因子传输、策略路由和成交观测相关二十一项通过（39.67 秒）。原文未知 tenant 在隔离 envelope 中省略，未放宽公共 envelope 的租户类型。新 Schema 已加入 CI 合同路径，compose 显式创建隔离主题。
 
 本批为组件前置验收，尚不把 P07-A08 或 S07 主步骤标为通过；实际 Flink/Kafka 隔离输出、旧集群 savepoint 升级及 P07-A01 至 A10 联合故障基线继续实施。原应用数据库和既有服务未更改。本批代码为本记录所在提交，远端结果推送后登记。
+
+## Windows 并发锁首次创建复验
+
+隔离输入提交 `f6ca70a` 的 [Actions 42175159951](https://github.com/XunAn523/XunTradeAgent/actions/runs/42175159951) 暴露既有 Windows 产物锁初始化竞争：另一进程已锁住空文件的首字节时，等待者在取得锁之前尝试初始化该字节，`flush` 抛出 PermissionError。本次删除不必要的初始化写入；保持原 inode、首字节锁范围、五秒上限和异常退出释放。Windows 允许锁定 EOF 之外范围，见 [Python msvcrt 文档](https://docs.python.org/3/library/msvcrt.html#msvcrt.locking)。
+
+新增独立子进程明确持有空文件锁的确定性回归：等待者应超时，释放后应正常获取，文件仍为空。隔离插件加载原 `f6ca70a` 实现时该回归确实以相同 PermissionError 失败（0.51 秒），当前实现通过。产物/进程启动相关十项通过（2.67 秒），基础后端 `328 passed, 194 deselected`（18.88 秒）。没有放宽锁上限、跳过 Windows 或仅重跑失败任务。本批为本记录所在提交，单独 push 后复验远端。

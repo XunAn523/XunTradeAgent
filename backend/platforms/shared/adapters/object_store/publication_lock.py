@@ -9,8 +9,8 @@ def publication_lock(target,*,timeout=5):
     # Keep the sidecar inode: unlinking a lock lets a third writer lock a new
     # inode while an existing waiter still owns the original one.
     with target.with_name(target.name+'.lock').open('a+b') as stream:
-        if os.fstat(stream.fileno()).st_size==0:
-            stream.write(b'\0');stream.flush()
+        # Windows byte-range locks may extend beyond EOF. Do not initialize a
+        # byte before locking: another process may already own that empty range.
         deadline=time.monotonic()+timeout
         while True:
             try:
