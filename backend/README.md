@@ -133,3 +133,7 @@ mvn -B -ntp -f jobs/flink/normalize-bars/pom.xml verify
 产物为 `jobs/flink/normalize-bars/target/normalize-bars.jar`。三项真实 Flink keyed-state 测试覆盖租户/来源/时间/修订隔离、重复抑制、冲突及 checkpoint 恢复；分区身份与 PG/Python 协议一致。形成中观察继续由网关缓存提供，已闭合行情才进入不可变事实与闭合事件流。
 
 默认消费者组升级为 `xuntrade-flink-normalize-bars-v2`，状态 UID 为 `series-revision-dedup-v2`。升级先停旧标准化和发布程序，迁移至 `0035`、构建/部署匹配版本，再恢复发布及处理。v1 的逐根 Integer 状态键不能直接当作 v2 的流内 String 状态恢复；保留旧 offset/savepoint 供核对，新组从可用保留区间读取，PG 下游按原业务身份抑制重放。历史跨分区乱序不能靠升级自动重排，进入隔离的触发按原证据审核。完整 Kafka/Flink/ClickHouse/Paper 故障矩阵继续按 S07 验收。
+
+## 消费隔离恢复
+
+迁移 `0036` 后，`python -m scripts.replay_market_deliveries list` 查看原隔离及最近恢复状态，`request --delivery-id <uuid> --reason "已核对的恢复原因"` 创建幂等队列请求，`status --replay-id <uuid>` 读取结果。另启 `python -m apps.trading_service.replay_market_worker` 执行，`--once` 用于单次验收；使用与普通 Paper 消费相同的数据库、ClickHouse 和 `PAPER_MATCHING_GROUP_ID`。恢复保留原失败及字节，不回退 Kafka offset，权限和业务去重仍生效。新消费写入的代次约束与旧程序不同，升级先停旧 worker，具体预算和部署顺序见[消费恢复合同](../docs/development/market-consumption.md)。

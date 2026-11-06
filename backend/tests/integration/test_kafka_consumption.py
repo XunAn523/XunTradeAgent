@@ -123,6 +123,49 @@ async def test_two_publishers_keep_adjacent_market_bars_in_one_ordered_partition
 
 @pytest.mark.integration
 @pytest.mark.kafka
+async def test_durable_replay_recovers_acknowledged_quarantine_without_rewinding_kafka(consumption,broker,fresh_database_url):
+    from aiokafka import AIOKafkaProducer
+    from platforms.shared.adapters.postgres.consumer_replay_repository import PostgresConsumerReplayRepository
+    from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsumer,ConsumptionBudget
+    from platforms.trading_hub.application.consumer_replay_worker import ConsumerReplayWorker
+    from aiokafka.structs import TopicPartition
+    state=consumption
+    group='xun-validation-'+uuid4().hex
+    state.repository.consumer_name=group
+    state.processor.budget=ConsumptionBudget(max_attempts=1)
+    state.reader.missing=100
+    consumer,keys=await receiver(broker,group)
+    producer=AIOKafkaProducer(bootstrap_servers=broker,acks='all')
+    await producer.start()
+    queue=PostgresConsumerReplayRepository(fresh_database_url,consumer_name=group)
+    async def commit(topic,partition,offset):
+        await consumer.commit({TopicPartition(topic,partition):offset})
+    try:
+        await producer.send_and_wait('market.bar.closed.v1',message().value,partition=0)
+        incoming=await asyncio.wait_for(consumer.getone(keys[0]),timeout=10)
+        original=await process_until_terminal(incoming,state.processor,commit,retry_seconds=.01)
+        assert original['state']=='QUARANTINED'
+        acknowledged=await consumer.committed(keys[0])
+        assert acknowledged==incoming.offset+1
+        request=await queue.submit(original['delivery_id'],reason='controlled projection became available',request_key='kafka-quarantine-replay')
+        state.reader.missing=0
+        worker=ConsumerReplayWorker(queue,lambda bound:ClosedBarConsumer(repository=bound,reader=state.reader,matcher=state.matcher))
+        recovered=await worker.run_once()
+        assert recovered['state']=='SUCCEEDED' and recovered['replay_id']==request['replay_id']
+        assert await consumer.committed(keys[0])==acknowledged
+        assert await state.connection.fetchval('select count(*) from core.test_consumer_effects')==1
+        await producer.send_and_wait('market.bar.closed.v1',incoming.value,partition=0)
+        duplicate=await asyncio.wait_for(consumer.getone(keys[0]),timeout=10)
+        result=await process_until_terminal(duplicate,state.processor,commit,retry_seconds=.01)
+        assert result['state']=='SUCCEEDED' and result['reason']=='DUPLICATE_BAR'
+        assert await state.connection.fetchval('select count(*) from core.test_consumer_effects')==1
+        assert (await state.repository.get(original['delivery_id']))['state']=='QUARANTINED'
+    finally:
+        await queue.close(); await producer.stop(); await consumer.stop()
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
 async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effect_occurs_once(consumption,broker,fresh_database_url,paper_market,monkeypatch):
     from datetime import timedelta
     from decimal import Decimal

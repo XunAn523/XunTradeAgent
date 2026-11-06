@@ -82,7 +82,7 @@ class ClosedBarConsumer:
         if len(history.bars)!=1:
             return await self.repository.quarantine(delivery['delivery_id'],'FACT_SCOPE_MISMATCH')
         bar=history.bars[0]
-        invalid=verify_fact(bar,event.payload)
+        invalid=verify_fact(bar,event.payload,now=await self.repository.now())
         if invalid=='FACT_QUALITY_NOT_READY':
             return await self._wait(delivery,invalid)
         if invalid:
@@ -112,7 +112,7 @@ class ClosedBarConsumer:
             max_seconds=self.budget.max_wait_seconds,max_attempts=self.budget.max_attempts)
 
 
-def verify_fact(bar,reference):
+def verify_fact(bar,reference,*,now=None):
     try:
         if (bar.source.provider_id!=reference.provider_id or bar.instrument_id!=reference.instrument_id
                 or bar.timeframe.value!=reference.timeframe or bar.open_time!=reference.open_time
@@ -120,7 +120,7 @@ def verify_fact(bar,reference):
             return 'FACT_SCOPE_MISMATCH'
         if not bar.is_closed or bar.quality_status.value!='AVAILABLE':
             return 'FACT_QUALITY_NOT_READY'
-        if bar.open_time.tzinfo is None or bar.close_time.tzinfo is None or bar.close_time<=bar.open_time or bar.close_time>datetime.now(timezone.utc):
+        if bar.open_time.tzinfo is None or bar.close_time.tzinfo is None or bar.close_time<=bar.open_time or bar.close_time>(now or datetime.now(timezone.utc)):
             return 'INVALID_FACT_TIMELINE'
         prices=[Decimal(str(getattr(bar,name))) for name in ('open','high','low','close')]
         open_,high,low,close=prices

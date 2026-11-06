@@ -1,0 +1,45 @@
+"""Explicit replay worker; no Kafka offset changes or implicit API execution."""
+import argparse
+import asyncio
+from contextlib import AsyncExitStack
+import logging
+import os
+import json
+
+from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
+from platforms.shared.adapters.postgres.consumer_replay_repository import PostgresConsumerReplayRepository
+from platforms.shared.runtime.database import resolve_database_url
+from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsumer,ConsumptionBudget
+from platforms.trading_hub.application.consumer_replay_worker import ConsumerReplayWorker
+from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
+
+
+async def main(once=False):
+    database_url=resolve_database_url()
+    repository=PostgresConsumerReplayRepository(database_url,consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1'))
+    reader=ClickHouseMarketFactStore(os.getenv('CLICKHOUSE_URL','http://localhost:8123'),os.getenv('CLICKHOUSE_USER','xuntradeagent'),
+        os.getenv('CLICKHOUSE_PASSWORD','xuntradeagent_dev_only'),connect_timeout=2,read_timeout=3,query_retries=0)
+    matcher=PostgresPaperMatchingService(database_url)
+    worker=ConsumerReplayWorker(repository,lambda bound:ClosedBarConsumer(repository=bound,reader=reader,matcher=matcher,
+        budget=ConsumptionBudget(max_wait_seconds=30,max_attempts=15,fact_timeout_seconds=3)))
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(repository.close);cleanup.push_async_callback(reader.close);cleanup.push_async_callback(matcher.close)
+        while True:
+            try:
+                result=await worker.run_once()
+                if once:
+                    return result
+            except Exception as error:
+                logging.getLogger(__name__).warning('Consumer replay worker will retry after %s',type(error).__name__)
+                if once:
+                    raise
+                result=None
+            await asyncio.sleep(0 if result else 1)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--once',action='store_true')
+    arguments=parser.parse_args()
+    result=asyncio.run(main(arguments.once))
+    if arguments.once:
+        print(json.dumps(result,ensure_ascii=False))
