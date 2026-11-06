@@ -21,7 +21,6 @@ import {
   type AssetClass,
   type CatalogInstrument,
   type CanonicalTimeframe,
-  type MarketBarsResult,
   type MarketProvider,
   type WatchlistGroup,
   type WatchlistItem,
@@ -29,8 +28,6 @@ import {
   addWatchlistItem,
   createWatchlistGroup,
   deleteWatchlistGroup,
-  getMarketBars,
-  isMarketCollectionPending,
   listMarketProviders,
   listWatchlistGroups,
   listWatchlistItems,
@@ -41,6 +38,9 @@ import {
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentAutocomplete';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
+import { useWatchlistCharts, type DetailChartState } from '../hooks/useWatchlistCharts';
+import { useRequestScope } from '../hooks/useRequestScope';
+import { useSerialPolling } from '../hooks/useSerialPolling';
 import {
   getRealtimePollingState,
   IDLE_MARKET_POLL_INTERVAL_MS,
@@ -49,14 +49,6 @@ import {
 
 type WatchlistCategory = 'ALL' | WatchlistMarketScope;
 type GroupFilter = 'all' | 'ungrouped' | string;
-type DetailChartState = {
-  result: MarketBarsResult | null;
-  loading: boolean;
-  error: string | null;
-};
-
-const WATCHLIST_DETAIL_BAR_LIMIT = 360;
-const INITIAL_CHART_RETRY_LIMIT = 24;
 
 const categories: { id: WatchlistCategory; label: string }[] = [
   { id: 'ALL', label: '全部' },
@@ -170,8 +162,7 @@ export default function WatchlistPage() {
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [catalogProviderId, setCatalogProviderId] = useState('');
   const [catalogQuery, setCatalogQuery] = useState('');
-  const [minuteChart, setMinuteChart] = useState<DetailChartState>({ result: null, loading: false, error: null });
-  const [dailyChart, setDailyChart] = useState<DetailChartState>({ result: null, loading: false, error: null });
+  const requests = useRequestScope();
   const navigate = useNavigate();
 
   const applyItems = useCallback((nextItems: WatchlistItem[]) => {
@@ -184,35 +175,40 @@ export default function WatchlistPage() {
   }, []);
 
   const loadWatchlist = useCallback(async () => {
+    const request = requests.begin('watchlist');
     setLoading(true);
     setError(null);
     try {
       const [itemResponse, groupResponse] = await Promise.all([
-        listWatchlistItems(),
-        listWatchlistGroups(),
+        listWatchlistItems(request.signal),
+        listWatchlistGroups(request.signal),
       ]);
+      if (!request.current()) return;
       applyItems(itemResponse.items);
       setGroups(groupResponse.groups);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '读取自选列表失败。');
+      if (request.current()) setError(reason instanceof Error ? reason.message : '读取自选列表失败。');
     } finally {
-      setLoading(false);
+      if (request.finish()) setLoading(false);
     }
-  }, [applyItems]);
+  }, [applyItems, requests]);
 
   const reloadGroups = useCallback(async () => {
-    const response = await listWatchlistGroups();
-    setGroups(response.groups);
-  }, []);
+    const request = requests.begin('groups');
+    try {
+      const response = await listWatchlistGroups(request.signal);
+      if (request.current()) setGroups(response.groups);
+    } finally { request.finish(); }
+  }, [requests]);
 
   useEffect(() => {
     void loadWatchlist();
   }, [loadWatchlist]);
 
   useEffect(() => {
-    let active = true;
-    void listMarketProviders().then((response) => {
-      if (!active) return;
+    const request = requests.begin('providers');
+    void listMarketProviders(request.signal).then((response) => {
+      if (!request.current()) return;
       const enabled = response.providers.filter((provider) => provider.status === 'ENABLED');
       setProviders(enabled);
       setCatalogProviderId((current) => (
@@ -221,22 +217,25 @@ export default function WatchlistPage() {
           : enabled.find((provider) => provider.supports_instrument_search)?.provider_id ?? ''
       ));
     }).catch(() => {
-      if (active) setProviders([]);
-    });
-    return () => { active = false; };
-  }, []);
+      if (request.current()) setProviders([]);
+    }).finally(() => { request.finish(); });
+    return () => requests.cancel('providers');
+  }, [requests]);
 
-  const refreshWatchlistQuotes = useCallback(async () => {
+  const refreshWatchlistQuotes = useCallback(async (signal?: AbortSignal) => {
+    const request = requests.begin('watchlist', signal);
     setRefreshingQuotes(true);
     try {
-      const response = await listWatchlistItems();
+      const response = await listWatchlistItems(request.signal);
+      if (!request.current()) return;
       applyItems(response.items);
     } catch {
       // Preserve the last valid quote snapshot while a public Provider recovers.
+      return false;
     } finally {
-      setRefreshingQuotes(false);
+      if (request.finish()) setRefreshingQuotes(false);
     }
-  }, [applyItems]);
+  }, [applyItems, requests]);
 
   const groupNames = useMemo(() => new Map(groups.map((group) => [group.group_id, group.name])), [groups]);
   const categoryItems = useMemo(
@@ -272,147 +271,21 @@ export default function WatchlistPage() {
     () => selected ? groups.filter((group) => belongsToGroupCategory(group, marketScopeForItem(selected), items)) : [],
     [groups, items, selected],
   );
-  const selectedInstrumentId = selected?.instrument_id ?? null;
   const selectedProviderId = selected?.provider_id ?? null;
   const selectedProvider = useMemo(
     () => providers.find((provider) => provider.provider_id === selectedProviderId) ?? null,
     [providers, selectedProviderId],
   );
-  const watchlistHasLiveSession = useMemo(() => items.some((item) => getRealtimePollingState({
-    providerId: item.provider_id,
-    assetClass: item.asset_class,
-    venueId: item.venue_id,
-  }).isTradingSession), [items]);
-
-  useEffect(() => {
-    let active = true;
-    const update = (setter: (state: DetailChartState) => void, state: DetailChartState) => {
-      if (active) setter(state);
-    };
-    const loadFrame = async (
-      timeframe: CanonicalTimeframe,
-      setter: (state: DetailChartState) => void,
-      unavailableMessage: string,
-    ) => {
-      if (!selectedInstrumentId || !selectedProviderId || !selectedProvider) return;
-      const supported = [...selectedProvider.native_timeframes, ...selectedProvider.derived_timeframes].includes(timeframe);
-      if (!supported) {
-        update(setter, { result: null, loading: false, error: unavailableMessage });
-        return;
-      }
-      update(setter, { result: null, loading: true, error: null });
-      try {
-        for (let attempt = 0; attempt < INITIAL_CHART_RETRY_LIMIT; attempt += 1) {
-          const result = await getMarketBars(selectedProviderId, selectedInstrumentId, timeframe, {
-            limit: WATCHLIST_DETAIL_BAR_LIMIT,
-          });
-          if (!isMarketCollectionPending(result)) {
-            update(setter, { result, loading: false, error: null });
-            return;
-          }
-          update(setter, {
-            result: null,
-            loading: true,
-            error: `${result.message} 正在自动重试（${attempt + 1}/${INITIAL_CHART_RETRY_LIMIT}）。`,
-          });
-          await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(500, result.retry_after_ms)));
-          if (!active) return;
-        }
-        update(setter, {
-          result: null,
-          loading: false,
-          error: 'K 线采集超时；保留当前自选标的，可稍后自动重新选择或切换数据源。',
-        });
-      } catch (reason) {
-        update(setter, {
-          result: null,
-          loading: false,
-          error: reason instanceof Error ? reason.message : '读取 K 线失败。',
-        });
-      }
-    };
-
-    if (!selectedInstrumentId || !selectedProviderId) {
-      setMinuteChart({ result: null, loading: false, error: null });
-      setDailyChart({ result: null, loading: false, error: null });
-    } else if (!selectedProvider) {
-      setMinuteChart({ result: null, loading: true, error: null });
-      setDailyChart({ result: null, loading: true, error: null });
-    } else {
-      void loadFrame('1m', setMinuteChart, '当前数据源未提供 1m K 线。');
-      void loadFrame('1d', setDailyChart, '当前数据源未提供日 K 线。');
-    }
-    return () => { active = false; };
-  }, [selectedInstrumentId, selectedProvider, selectedProviderId]);
-
-  useEffect(() => {
-    if (!selected || !selectedInstrumentId || !selectedProviderId || !selectedProvider?.native_timeframes.includes('1m')) return undefined;
-    const polling = getRealtimePollingState({
-      providerId: selectedProviderId,
-      assetClass: selected.asset_class,
-      venueId: selected.venue_id,
-    });
-    if (!polling.isTradingSession) return undefined;
-
-    let disposed = false;
-    let timer: number | undefined;
-    const refreshMinute = async () => {
-      try {
-        const result = await getMarketBars(selectedProviderId, selectedInstrumentId, '1m', {
-          cachePolicy: 'REFRESH',
-          limit: WATCHLIST_DETAIL_BAR_LIMIT,
-        });
-        if (!disposed && !isMarketCollectionPending(result)) {
-          setMinuteChart({ result, loading: false, error: null });
-        }
-      } catch {
-        // Retain the last good minute chart while a display-only public source recovers.
-      }
-    };
-    const schedule = () => {
-      timer = window.setTimeout(() => {
-        if (document.visibilityState === 'visible') void refreshMinute();
-        schedule();
-      }, polling.pollIntervalMs);
-    };
-    schedule();
-    return () => {
-      disposed = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [selected?.asset_class, selected?.venue_id, selectedInstrumentId, selectedProvider, selectedProviderId]);
-
-  useEffect(() => {
-    let disposed = false;
-    let timer: number | undefined;
-    let refreshing = false;
-    const schedule = async (refreshNow: boolean) => {
-      if (!disposed) setLiveRefreshActive(watchlistHasLiveSession);
-      if (refreshNow && watchlistHasLiveSession && document.visibilityState === 'visible' && !refreshing) {
-        refreshing = true;
-        try {
-          await refreshWatchlistQuotes();
-        } finally {
-          refreshing = false;
-        }
-      }
-      const waitMs = watchlistHasLiveSession ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS;
-      if (!disposed) timer = window.setTimeout(() => { void schedule(true); }, waitMs);
-    };
-    const refreshOnFocus = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (timer !== undefined) window.clearTimeout(timer);
-      void schedule(true);
-    };
-
-    void schedule(false);
-    document.addEventListener('visibilitychange', refreshOnFocus);
-    return () => {
-      disposed = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refreshOnFocus);
-    };
-  }, [refreshWatchlistQuotes, watchlistHasLiveSession]);
+  const { minuteChart, dailyChart } = useWatchlistCharts(selected, selectedProvider);
+  const quotesOpen = () => items.some((item) => getRealtimePollingState({
+    providerId: item.provider_id, assetClass: item.asset_class, venueId: item.venue_id,
+  }).isTradingSession);
+  useEffect(() => { setLiveRefreshActive(quotesOpen()); }, [items]);
+  useSerialPolling(loading ? null : 'watchlist-quotes', async (signal) => {
+    const live = quotesOpen();
+    setLiveRefreshActive(live);
+    if (live && !requests.pending('watchlist')) return refreshWatchlistQuotes(signal);
+  }, () => quotesOpen() ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
 
   const removeItem = async (item: WatchlistItem) => {
     setRemovingId(item.instrument_id);

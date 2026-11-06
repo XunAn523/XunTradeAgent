@@ -38,6 +38,7 @@ async def base_route(route):
     path=urlsplit(route.request.url).path
     if path=='/v1/market/providers':value={'providers':[PROVIDER]}
     elif path=='/v1/watchlist/items':value={'items':[instrument('600519'),instrument('600518')]}
+    elif path=='/v1/watchlist/groups':value={'groups':[]}
     elif path=='/v1/trading/connections':value={'connections':[{'connection_id':'controlled','broker_id':'paper',
         'display_name':'CONTROLLED_UI','execution_mode':'PAPER','state':'ENABLED'}]}
     elif path=='/v1/trading/connections/controlled/accounts':value={'accounts':[{'account_binding_id':name,

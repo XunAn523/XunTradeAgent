@@ -248,8 +248,8 @@ export function setWatchlistItemGroup(
   });
 }
 
-export function listWatchlistGroups(): Promise<{ groups: WatchlistGroup[] }> {
-  return request('/v1/watchlist/groups');
+export function listWatchlistGroups(signal?: AbortSignal): Promise<{ groups: WatchlistGroup[] }> {
+  return request('/v1/watchlist/groups', {}, { signal });
 }
 
 export function createWatchlistGroup(
