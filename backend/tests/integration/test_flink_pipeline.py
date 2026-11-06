@@ -180,7 +180,7 @@ async def test_real_v2_savepoint_upgrade_and_raw_quarantine(flink,pipeline_topic
         await producer.stop();await closed.stop();await rejected.stop();await store.close()
 
 
-async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,*,directory,clickhouse_url):
+async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,*,directory,clickhouse_url,fault_mode=None):
     from apps.operations_service.bootstrap import RuntimeOperations
     from apps.operations_service.kafka_observation import observe_kafka
     from platforms.data_hub.adapters.repositories.postgres.market_ingestion_repository import PostgresMarketIngestionRepository
@@ -240,6 +240,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         'KAFKA_BOOTSTRAP_SERVERS':pipeline_topics,'PAPER_MATCHING_GROUP_ID':group,'FLINK_NORMALIZER_GROUP_ID':normalizer,
         'CLICKHOUSE_URL':clickhouse_url,'CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
         'FLINK_REST_URL':'http://127.0.0.1:8081','OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
+    if fault_mode:environment['OUTBOX_LEASE_SECONDS']='1'
     for key,value in environment.items():monkeypatch.setenv(key,value)
     plan=runtime_plan()
     assert len(plan['workers'])==5 and plan['mode']=='PAPER'
@@ -276,11 +277,19 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
             return await b.connection.fetchval('select count(*) from trading.paper_market_bars')==300
         await wait_until(seed_processed,seconds=120)
         assert await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==0
+        fault=None
+        if fault_mode:
+            from tests.paper_pipeline_faults import PaperPipelineFault
+            fault=PaperPipelineFault(fault_mode,connection=b.connection,database=fresh_database_url,
+                broker=pipeline_topics,directory=directory,launcher=launcher,plan=plan,bars=bars,cleanup=cleanup)
         for index,bar in enumerate(bars):
+            if fault:await fault.before_bar(index)
             await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=(bar,))
+            if fault:await fault.after_ingested(index)
             async def signaled():
                 return await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==index+1
             await wait_until(signaled,seconds=40)
+            if fault:await fault.after_bar(index)
             await b.connection.execute("""update trading.orders o set submitted_at=(i.quote_snapshot->>'observed_at')::timestamptz
                 from trading.order_intents i where i.order_intent_id=o.order_intent_id and i.source_type='STRATEGY'""")
         assert await b.connection.fetchval('select net_quantity from trading.positions')==9900
@@ -359,21 +368,23 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
 @pytest.mark.integration
 @pytest.mark.kafka
 @pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
-@pytest.mark.parametrize('isolated',[False,True],ids=['baseline','fresh-owned-market-services'])
+@pytest.mark.parametrize('case',['baseline','fresh-owned-market-services','claim-before-send','ack-before-mark','stale-publisher','commit-before-ack'])
 async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
-        flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,isolated):
+        flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,case):
     from tests.pipeline_market_services import IsolatedMarketServices
     services=None
-    directory=flink.directory/('fresh-market-baseline' if isolated else 'baseline')
+    directory=flink.directory/case
     try:
-        if isolated:
-            services=IsolatedMarketServices(flink.directory)
+        if case!='baseline':
+            directory.mkdir(parents=True)
+            services=IsolatedMarketServices(directory)
             await asyncio.to_thread(services.start)
             await services.ready()
             await asyncio.to_thread(services.migrate)
             await create_topics(services.bootstrap)
         await run_paper_case(flink,services.bootstrap if services else pipeline_topics,bindings,mined,f1_fixture,
             fresh_database_url,monkeypatch,directory=directory,
-            clickhouse_url=services.clickhouse_url if services else 'http://127.0.0.1:18123')
+            clickhouse_url=services.clickhouse_url if services else 'http://127.0.0.1:18123',
+            fault_mode=case if case not in {'baseline','fresh-owned-market-services'} else None)
     finally:
         if services:await asyncio.to_thread(services.close)
