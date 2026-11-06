@@ -2,6 +2,8 @@
 
 后端统一由 uv 0.13.7 和 `backend/uv.lock` 管理，项目 Python 基线为 3.11。前端使用 Node 24.14.1、pnpm 10.33.0 和现有锁文件，版本同时记录在根目录 `.tool-versions`。Windows 启动脚本只调用项目 `.venv`。
 
+锁文件使用官方 `https://pypi.org/simple` 及 `files.pythonhosted.org` 分发地址，保留包版本和 SHA-256。原镜像在 CI 下载单个 wheel 时返回 403，已核对全部分发元数据后切换来源；不要以忽略锁或关闭哈希/TLS 检查解决下载问题。
+
 ## 后端安装和运行
 
 安装所需版本的 uv 后，在 `backend` 执行：

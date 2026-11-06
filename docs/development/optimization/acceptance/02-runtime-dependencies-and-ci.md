@@ -29,3 +29,11 @@
 Central/CDN 当前公布摘要与原固定值相同，真实 Central ZIP 下载、校验、解压成功；原已验证 ZIP 的独立重装同样成功，`mvn --version` 为 3.10.0。新四项测试覆盖网络回退、摘要错误拒绝、有限请求及越界归档拒绝，0.04 秒；用新下载的 Maven 执行真实 Flink `verify`，三项测试及打包通过（10.322 秒）。本批仅修复安装，不变更依赖版本和已有应用数据；远端结果推送后另记。
 
 安装修复 `50987c2` 的 [Actions 42161627999](https://github.com/XunAn523/XunTradeAgent/actions/runs/42161627999) 整体成功，包含 Linux/Windows 的 Flink 安装、三项状态测试及打包；其余六项任务同样通过。
+
+## PyPI 镜像 403 与锁定来源修复
+
+图表提交 `77ff0e0` 的 [Actions 42166790673](https://github.com/XunAn523/XunTradeAgent/actions/runs/42166790673) 七个任务成功（包含完整八项浏览器及性能），Kafka 任务在 `uv sync --locked` 下载 `referencing==0.37.0` 时遭镜像 403，尚未执行业务测试。该运行不能记录为整体通过。
+
+改为官方 PyPI registry 和官方文件分发 URL，未升级或降级包，全部 97 个名称/版本、依赖、1630 项分发哈希和大小均保持原值；用每个固定版本的官方 JSON 元数据逐项核对 URL、SHA-256 与大小，原报错 wheel 另行真实下载并复核哈希。没有关闭 TLS 或哈希检查，也没有改用忽略锁的安装。
+
+uv 0.13.7 的 `lock --check --offline` 通过；全新隔离环境按 dev、browser、storage、events 组冻结安装 57 个包成功（准备 14.39 秒、安装 3.34 秒，跳过根项目 editable 安装），从实际仓库使用该解释器执行基础测试 `320 passed, 193 deselected`（21.32 秒）。原项目 `.venv` 未被重新安装或替换。此批仅提交配置、锁定来源及记录，图表和请求层源代码不在本提交中改变；远端恢复结果推送后登记。
