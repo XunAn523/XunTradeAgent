@@ -228,3 +228,7 @@ CI 新增必需的 `Real Flink and Paper pipeline`，独立 PG 16、Kafka 3.8、
 本机 Java 八项通过（7.820 秒）；新容器归属/恢复保护三项通过（0.88 秒，该轮真实链路两项因本机缺少独立集群明确跳过）。真实 PG 路由和启动回归十二项通过（33.95 秒，未配置 broker 的一项 Kafka 跳过）；旧 jar 的固定源码提取和实际离线构建成功。真实集群升级和财务目标须由本批 push 后的第九项 CI 验证，当前不将它们或 P07-A01 至 A10 标为通过。产物保存在 CI 的 `real-flink-paper-pipeline-evidence`，包含作业、检查点、异常、容器日志和明确的 JSON 断言结果。
 
 提交前基础后端 `331 passed, 196 deselected`（20.39 秒），差异检查通过。工作站既有应用库、broker、Java 服务均未启停；此批为本记录所在提交，远端联合结果随后登记。
+
+`d96aaf8` 的 [Actions 42176955812](https://github.com/XunAn523/XunTradeAgent/actions/runs/42176955812) 联合任务首轮为 `1 passed, 1 error`（68.05 秒）。下载实际产物确认旧 savepoint id=1、is_savepoint=true，新作业恢复原 external_path；原修订重复通知为零，三根有效事实及八组隔离输入均通过真实 Kafka/ClickHouse 验证。财务基线在测试夹具初始化失败：新隔离标的 600518 没有登记在 market.instruments，外键明确拒绝；尚未到财务计算，未将本轮记为全绿。
+
+补齐新测试库中明确的 CONTROLLED_F1_FIXTURE 标的登记，不修改历史迁移或外键。原默认标的记录通过 ON CONFLICT DO NOTHING 保持原值；不同故障用例可使用独立标的，避免前一用例的真实 Flink 状态/ClickHouse 事实污染后一用例。原标的及新标的的实际四根行情财务、固定已发布因子重算和准备后证明损坏拒绝四项通过（14.10 秒）；此前只检查财务两项通过（4.66 秒）。本修复单独提交并 push，联合基线继续复验。

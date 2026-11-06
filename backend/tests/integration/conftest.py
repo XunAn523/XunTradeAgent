@@ -113,6 +113,9 @@ async def f1_fixture(fresh_database_url,tmp_path,request):
                 price,price+Decimal("0.02"),price-Decimal("0.02"),price,Decimal("1000000"),price*1000000,"CNY","LAST","SHARE",True,source))
         day+=timedelta(days=1)
     connection=await asyncpg.connect(fresh_database_url)
+    await connection.execute("""insert into market.instruments(instrument_id,asset_class,venue_id,symbol,display_name,quote_currency,volume_unit)
+        values($1,'EQUITY','CN.SSE',$2,'CONTROLLED_F1_FIXTURE','CNY','SHARE') on conflict(instrument_id) do nothing""",
+        instrument,instrument.rsplit(':',1)[-1])
     await connection.execute("""insert into market.market_calendars(calendar_id,version,timezone,source,effective_from)
         values ('CONTROLLED_F1','v1','Asia/Shanghai','CONTROLLED_F1_FIXTURE','2025-01-01')""")
     await connection.executemany("""insert into market.market_calendar_sessions(calendar_id,calendar_version,trading_date,

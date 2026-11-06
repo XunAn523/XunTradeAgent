@@ -72,6 +72,7 @@ async def routing(bindings,f1_fixture,fresh_database_url):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600519','EQUITY:CN.SSE:600518'],indirect=True)
 async def test_closed_events_route_actual_position_and_pending_delta_once(routing):
     r=routing
     first=await r.processor.process(incoming(r.bars[0]))
@@ -228,6 +229,7 @@ async def test_factor_use_restriction_blocks_new_signal_but_not_existing_order_m
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600519','EQUITY:CN.SSE:600518'],indirect=True)
 async def test_fixed_factor_is_evaluated_without_training_and_rechecked_after_preparation(routing,f1_fixture,mined):
     r=routing
     library,_,_,_,publication=mined
