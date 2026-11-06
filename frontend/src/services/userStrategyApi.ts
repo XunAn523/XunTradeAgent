@@ -1,7 +1,8 @@
 import type { AssetClass } from './marketApi';
 import type { TradingAccountBinding, TradingConnection } from './tradingApi';
 
-const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+import { requestJson as request } from './http';
+export { ApiError as UserStrategyApiError } from './http';
 
 export type StrategySourceIssue = { path: string; message: string };
 export type UserStrategyDraft = {
@@ -54,25 +55,6 @@ export type UserStrategy = UserStrategySummary & {
   revisions: UserStrategyRevision[];
   bindings: UserStrategyBinding[];
 };
-
-export class UserStrategyApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); this.name = 'UserStrategyApiError'; }
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers: { Accept: 'application/json', ...init.headers } });
-  } catch {
-    throw new UserStrategyApiError('无法连接策略编排 API，请确认后端已经启动。', 0);
-  }
-  const body = await response.json().catch(() => ({})) as T & { detail?: string | { msg?: string }[]; error?: { message?: string } };
-  if (!response.ok) {
-    const detail = Array.isArray(body.detail) ? body.detail.map((issue) => issue.msg ?? '字段无效').join('；') : body.detail;
-    throw new UserStrategyApiError(detail ?? body.error?.message ?? `请求失败（HTTP ${response.status}）。`, response.status);
-  }
-  return body;
-}
 
 export const listUserStrategies = () => request<{ strategies: UserStrategySummary[] }>('/v1/user-strategies');
 export const getUserStrategy = (strategyId: string) => request<{ strategy: UserStrategy }>(`/v1/user-strategies/${encodeURIComponent(strategyId)}`);

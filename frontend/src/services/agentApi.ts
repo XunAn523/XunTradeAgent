@@ -2,14 +2,8 @@ import type { CanonicalMarketBar, CanonicalTimeframe } from './marketApi';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
-type ApiErrorPayload = { error?: { code?: string; message?: string } };
-
-export class AgentApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
-    super(message);
-    this.name = 'AgentApiError';
-  }
-}
+import { ApiError as AgentApiError, requestJson as request } from './http';
+export { AgentApiError };
 
 export type AgentSourceProfile = {
   provider_id: string;
@@ -132,27 +126,6 @@ export type AgentModelProvider = {
   };
   credential_configured: boolean;
 };
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}${path}`, {
-      ...init,
-      headers: { Accept: 'application/json', ...init.headers },
-    });
-  } catch {
-    throw new AgentApiError('无法连接 Agent API。请确认后端已在 http://127.0.0.1:8000 启动。', 0);
-  }
-  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
-  if (!response.ok) {
-    throw new AgentApiError(
-      payload.error?.message ?? `Agent API 请求失败（HTTP ${response.status}）`,
-      response.status,
-      payload.error?.code,
-    );
-  }
-  return payload;
-}
 
 export function createAnalysisSnapshot(payload: {
   provider_id: string;

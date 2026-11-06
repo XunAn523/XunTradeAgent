@@ -92,75 +92,42 @@ export type SubmitTradingOrder = {
   quote_timeframe: CanonicalTimeframe;
 };
 
-type ApiErrorPayload = { error?: { code?: string; message?: string } };
+import { commandJson, requestJson as request } from './http';
+export { ApiError as TradingApiError } from './http';
 
-export class TradingApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
-    super(message);
-    this.name = 'TradingApiError';
-  }
+export function listTradingBrokers(signal?: AbortSignal): Promise<{ brokers: BrokerCapability[] }> {
+  return request('/v1/trading/brokers', { signal });
 }
 
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}${path}`, {
-      ...init,
-      headers: { Accept: 'application/json', ...init.headers },
-    });
-  } catch {
-    throw new TradingApiError('无法连接交易 API。请确认后端已启动。', 0);
-  }
-  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
-  if (!response.ok) {
-    throw new TradingApiError(
-      payload.error?.message ?? `交易 API 请求失败（HTTP ${response.status}）。`,
-      response.status,
-      payload.error?.code,
-    );
-  }
-  return payload;
+export function listTradingConnections(signal?: AbortSignal): Promise<{ connections: TradingConnection[] }> {
+  return request('/v1/trading/connections', { signal });
 }
 
-export function listTradingBrokers(): Promise<{ brokers: BrokerCapability[] }> {
-  return request('/v1/trading/brokers');
-}
-
-export function listTradingConnections(): Promise<{ connections: TradingConnection[] }> {
-  return request('/v1/trading/connections');
-}
-
-export function listTradingConnectionAccounts(connectionId: string): Promise<{ accounts: TradingAccountBinding[] }> {
-  return request(`/v1/trading/connections/${encodeURIComponent(connectionId)}/accounts`);
+export function listTradingConnectionAccounts(connectionId: string, signal?: AbortSignal): Promise<{ accounts: TradingAccountBinding[] }> {
+  return request(`/v1/trading/connections/${encodeURIComponent(connectionId)}/accounts`, { signal });
 }
 
 export function listTradingOrders(
   connectionId?: string,
   accountBindingId?: string,
+  signal?: AbortSignal,
 ): Promise<{ orders: TradingOrder[] }> {
   if (connectionId && accountBindingId) {
     const query = new URLSearchParams({ connection_id: connectionId, account_binding_id: accountBindingId });
-    return request(`/v1/trading/orders?${query.toString()}`);
+    return request(`/v1/trading/orders?${query.toString()}`, { signal });
   }
-  return request('/v1/trading/orders');
+  return request('/v1/trading/orders', { signal });
 }
 
-export function previewTradingRoute(order: SubmitTradingOrder): Promise<{ route_preview: TradingRoutePreview }> {
+export function previewTradingRoute(order: SubmitTradingOrder, signal?: AbortSignal): Promise<{ route_preview: TradingRoutePreview }> {
   return request('/v1/trading/route-preview', {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(order),
   });
 }
 
-export function submitTradingOrder(order: SubmitTradingOrder): Promise<{ order: TradingOrder }> {
-  return request('/v1/trading/orders', {
-    method: 'POST',
-    // The server persists this key with the order intent.  Retrying a timed-out
-    // request is therefore safe and cannot create a second Paper order.
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-    body: JSON.stringify(order),
-  });
+export function submitTradingOrder(order: SubmitTradingOrder, signal?: AbortSignal): Promise<{ order: TradingOrder }> {
+  return commandJson('/v1/trading/orders', order, signal);
 }

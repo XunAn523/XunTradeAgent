@@ -2,12 +2,12 @@
 const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); this.name = 'ApiError'; }
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name = 'ApiError'; }
 }
 
 async function fetchResponse(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   headers.set('X-Request-ID', crypto.randomUUID());
   const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
   let response: Response;
@@ -17,10 +17,10 @@ async function fetchResponse(path: string, init: RequestInit = {}): Promise<Resp
     throw new ApiError(signal.aborted ? '请求超时，可重试同一操作。' : '无法连接 API，请确认服务状态。', 0);
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { detail?: unknown; error?: { message?: string } } | null;
+    const body = await response.json().catch(() => null) as { detail?: unknown; error?: { message?: string; code?: string } } | null;
     const detail = typeof body?.detail === 'string' ? body.detail : Array.isArray(body?.detail)
       ? body.detail.map((item: { msg?: string }) => item.msg ?? '字段无效').join('；') : body?.error?.message;
-    throw new ApiError(detail ?? `请求失败（HTTP ${response.status}）`, response.status);
+    throw new ApiError(detail ?? `请求失败（HTTP ${response.status}）`, response.status, body?.error?.code);
   }
   return response;
 }
@@ -28,36 +28,63 @@ async function fetchResponse(path: string, init: RequestInit = {}): Promise<Resp
 export async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetchResponse(path, init);
   try { return await response.json() as T; }
-  catch { throw new ApiError('API 返回了无效的 JSON 响应。', 0); }
+  catch (error) {
+    if (init.signal?.aborted) throw new DOMException('请求已取消', 'AbortError');
+    if (error instanceof DOMException && error.name === 'AbortError') throw new ApiError('请求超时，可重试同一操作。', 0);
+    throw new ApiError('API 返回了无效的 JSON 响应。', 0);
+  }
 }
 
 export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
   return (await fetchResponse(path, init)).blob();
 }
 
-const memoryKeys = new Map<string, { body: string; key: string }>();
+type PendingCommand = { body: string; key: string };
+const memoryKeys = new Map<string, PendingCommand[]>();
+
+function canonicalBody(payload: unknown): string {
+  return JSON.stringify(payload, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
+}
+
+function pendingCommands(name: string): PendingCommand[] {
+  if (memoryKeys.has(name)) return memoryKeys.get(name)!;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(name) ?? 'null');
+    const entries: unknown[] = Array.isArray(stored) ? stored : stored ? [stored] : [];
+    const valid = entries.filter((value): value is PendingCommand => Boolean(value && typeof value === 'object'
+      && typeof (value as PendingCommand).body === 'string' && typeof (value as PendingCommand).key === 'string'));
+    memoryKeys.set(name, valid);return valid;
+  } catch { memoryKeys.set(name, []);return []; }
+}
+
+function storePending(name: string, values: PendingCommand[]) {
+  // An empty in-memory entry also prevents a failed storage removal reviving an old command.
+  memoryKeys.set(name, values);
+  try {
+    if (values.length) sessionStorage.setItem(name, JSON.stringify(values)); else sessionStorage.removeItem(name);
+  } catch { /* In-memory retry remains available. */ }
+}
 
 function commandKey(path: string, body: string) {
   const name = `xuntradeagent.pending:${path}`;
-  let prior = memoryKeys.get(name);
-  try { prior = JSON.parse(sessionStorage.getItem(name) ?? 'null') ?? prior; } catch { /* In-memory retry still works. */ }
-  const value = prior?.body === body ? prior : { body, key: crypto.randomUUID() };
-  memoryKeys.set(name, value);
-  try { sessionStorage.setItem(name, JSON.stringify(value)); } catch { /* Storage may be disabled. */ }
+  const pending = pendingCommands(name);
+  let value = pending.find((item) => {
+    try { return canonicalBody(JSON.parse(item.body)) === body; } catch { return false; }
+  });
+  if (!value) {
+    if (pending.length >= 100) throw new ApiError('有过多结果未确认的操作，请先核对并重试原操作。', 0);
+    value = { body, key: crypto.randomUUID() };pending.push(value);
+  }
+  storePending(name, pending);
   return { name, value };
 }
 
 export async function commandJson<T>(path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
-  const body = JSON.stringify(payload);
+  const body = canonicalBody(payload);
   const { name, value } = commandKey(path, body);
   const result = await requestJson<T>(path, { method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': value.key }, body });
-  if (memoryKeys.get(name)?.key === value.key) {
-    memoryKeys.delete(name);
-    try {
-      const stored = JSON.parse(sessionStorage.getItem(name) ?? 'null') as { key?: string } | null;
-      if (stored?.key === value.key) sessionStorage.removeItem(name);
-    } catch { /* Storage may be disabled. */ }
-  }
+  storePending(name, pendingCommands(name).filter((item) => item.key !== value.key));
   return result;
 }

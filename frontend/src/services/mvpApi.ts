@@ -1,6 +1,7 @@
 import type { CanonicalTimeframe } from './marketApi';
 
-const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+import { requestJson as request } from './http';
+export { ApiError as MvpApiError } from './http';
 
 export type FactorCoefficientSummary = { latest_factor_value: number; target_exposure: number; mean: number; stddev: number; positive_ratio: number; direction: 'LONG' | 'SHORT' | 'FLAT' };
 export type Factor = { factor_id: string; revision: number; formula: string; family: string; engine_id: string; state: 'DRAFT' | 'VALIDATED' | 'PUBLISHED' | 'REVOKED'; validation_origin?: string; validation_state?: string; can_publish?: boolean; metrics: Record<string, number>; coefficient_summary: FactorCoefficientSummary; coefficient_series: number[]; equity_curve: number[]; trades: Array<{ index: number; direction: string; price: number; exposure: number }>; snapshot_id: string; snapshot_hash: string };
@@ -87,20 +88,6 @@ export type Backtest = {
   execution_assumptions: Record<string, string>;
 };
 export type FactorEngine = { engine_id: string; display_name: string; status: 'READY' | 'UNAVAILABLE'; capabilities: string[]; requirements: string[]; message: string };
-
-export class MvpApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers: { Accept: 'application/json', ...init.headers } });
-  } catch { throw new MvpApiError('无法连接 MVP API，请确认后端已启动。', 0); }
-  const body = await response.json().catch(() => ({})) as T & { detail?: string; error?: { message?: string } };
-  if (!response.ok) throw new MvpApiError(body.detail ?? body.error?.message ?? `请求失败（HTTP ${response.status}）`, response.status);
-  return body;
-}
 
 export const listFactors = () => request<{ factors: Factor[] }>('/v1/factors');
 export const listFactorEngines = () => request<{ engines: FactorEngine[] }>('/v1/factor-engines');

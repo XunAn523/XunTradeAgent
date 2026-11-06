@@ -155,7 +155,7 @@ def test_browser_strategy_save_survives_api_restart() -> None:
                         unsaved = source + "# network failure retains this edit\n"
                         editor.fill(unsaved)
                         page.get_by_role("button", name="保存", exact=True).click()
-                        playwright.expect(page.get_by_text("无法连接策略编排 API，请确认后端已经启动。", exact=True)).to_be_visible()
+                        playwright.expect(page.get_by_text("无法连接 API，请确认服务状态。", exact=True)).to_be_visible()
                         playwright.expect(editor).to_have_value(unsaved)
                         page.unroute("**/v1/user-strategies/*/draft")
                         page.reload()

@@ -185,50 +185,19 @@ export type WatchlistGroup = {
   item_count: number;
 };
 
-type ApiErrorPayload = { error?: { code?: string; message?: string } };
-
-export class MarketApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code?: string,
-  ) {
-    super(message);
-    this.name = 'MarketApiError';
-  }
-}
-
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+import { requestJson } from './http';
+export { ApiError as MarketApiError } from './http';
 
 async function request<T>(
   path: string,
   query: Record<string, string | number | undefined> = {},
   init: RequestInit = {},
 ): Promise<T> {
-  const url = new URL(`${apiBaseUrl}${path}`);
+  const params = new URLSearchParams();
   Object.entries(query).forEach(([key, value]) => {
-    if (value !== undefined) url.searchParams.set(key, String(value));
+    if (value !== undefined) params.set(key, String(value));
   });
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      ...init,
-      headers: { Accept: 'application/json', ...init.headers },
-    });
-  } catch {
-    throw new MarketApiError('无法连接市场 API。请确认后端已在 http://127.0.0.1:8000 启动。', 0);
-  }
-
-  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
-  if (!response.ok) {
-    throw new MarketApiError(
-      payload.error?.message ?? `市场 API 请求失败（HTTP ${response.status}）`,
-      response.status,
-      payload.error?.code,
-    );
-  }
-  return payload;
+  return requestJson<T>(path + (params.size ? '?' + params.toString() : ''), init);
 }
 
 export function listMarketProviders(): Promise<{ providers: MarketProvider[] }> {

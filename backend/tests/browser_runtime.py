@@ -47,7 +47,7 @@ def stop(process):
         raise AssertionError("acceptance service process tree did not exit")
 
 
-def serve_api(listener,environment,log_path):
+def serve_api(listener,environment,log_path,app_target):
     """Spawn-safe target; retain the same owned listener across API restarts."""
     os.environ.clear()
     os.environ.update(environment)
@@ -57,12 +57,12 @@ def serve_api(listener,environment,log_path):
         # The retained Windows socket cannot be rebound to a replacement IOCP.
         # Use Uvicorn's supported custom selector loop for this test supervisor.
         loop='asyncio:SelectorEventLoop' if os.name=='nt' else 'auto'
-        uvicorn.Server(uvicorn.Config('apps.api.src.main:app',loop=loop)).run(sockets=[listener])
+        uvicorn.Server(uvicorn.Config(app_target,loop=loop)).run(sockets=[listener])
 
 
 class ApiProcess:
-    def __init__(self,listener,environment,log_path):
-        self.process=multiprocessing.get_context('spawn').Process(target=serve_api,args=(listener,environment,str(log_path)))
+    def __init__(self,listener,environment,log_path,app_target):
+        self.process=multiprocessing.get_context('spawn').Process(target=serve_api,args=(listener,environment,str(log_path),app_target))
         self.process.start()
         self.pid=self.process.pid
 
@@ -77,7 +77,7 @@ class ApiProcess:
 
 
 @asynccontextmanager
-async def browser_app(database_url,artifact_dir,directory,*,production=False):
+async def browser_app(database_url,artifact_dir,directory,*,production=False,app_target='apps.api.src.main:app'):
     backend=Path(__file__).resolve().parents[1]
     frontend=backend.parent/"frontend"
     directory.mkdir(parents=True,exist_ok=True)
@@ -96,7 +96,7 @@ async def browser_app(database_url,artifact_dir,directory,*,production=False):
         async def restart_api():
             nonlocal api
             await asyncio.to_thread(stop,api)
-            api=ApiProcess(listener,environment,api_log)
+            api=ApiProcess(listener,environment,api_log,app_target)
             await asyncio.to_thread(ready,api_url+"/healthz",api)
         try:
             await restart_api()
