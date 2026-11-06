@@ -1,7 +1,67 @@
 """Financial comparison for isolated runs; UUIDs and wall-clock audit times are metadata."""
 from datetime import date,datetime,timezone
+from copy import deepcopy
 from decimal import Decimal
 import json
+from platforms.trading_hub.domain.execution_contracts import execution_hash
+
+
+PROOF_SEMANTICS={'engine_id','evaluator_version','feature_hash','formula_hash','operator_hash','revision','selection_hash'}
+PROOF_IDENTITIES={'factor_id','run_id','report_hash','snapshot_hash','validation_report_id'}
+
+
+def economic_identity(value):
+    """Call only after validating original publications and materialized snapshot rows."""
+    result=deepcopy(value);strategy=result['strategy']
+    strategy['scope']['data_profile_id']='<controlled source profile>'
+    declarations=strategy['inputs']['factors']
+    proofs=strategy['runtime_contract']['factor_references']
+    if set(declarations)!=set(proofs):raise ValueError('Economic input factor aliases differ from their proofs')
+    for alias,proof in proofs.items():
+        if set(proof)!=PROOF_SEMANTICS|PROOF_IDENTITIES:raise ValueError('The factor comparison protocol changed')
+        marker='formula:'+proof['formula_hash']
+        declaration=declarations[alias]
+        if declaration['revision']!=proof['revision'] or declaration['factor_id'] not in {proof['factor_id'],marker}:
+            raise ValueError('Economic input factor declaration differs from its verified proof')
+        declaration['factor_id']=marker
+        proofs[alias]={key:proof[key] for key in sorted(PROOF_SEMANTICS)}|{'factor_id':marker}
+    return result
+
+
+def bars_content_hash(rows):
+    content=deepcopy(list(rows))
+    for row in content:
+        for key in ('open','high','low','close','volume','turnover'):
+            if isinstance(row[key],float):raise TypeError('Snapshot evidence cannot use binary floats')
+            if row[key] is not None:row[key]=exact_json(Decimal(row[key]))
+    return execution_hash(content)
+
+
+def difference_paths(left,right,path='$',limit=8):
+    if type(left) is not type(right):return [path]
+    if isinstance(left,dict):
+        paths=[]
+        for key in sorted(set(left)|set(right)):
+            paths.extend([path+'.'+key] if key not in left or key not in right else difference_paths(left[key],right[key],path+'.'+key,limit))
+            if len(paths)>=limit:break
+        return paths[:limit]
+    if isinstance(left,list):
+        if len(left)!=len(right):return [path+'.length']
+        paths=[]
+        for index,(one,two) in enumerate(zip(left,right)):
+            paths.extend(difference_paths(one,two,path+f'[{index}]',limit))
+            if len(paths)>=limit:break
+        return paths[:limit]
+    return [] if left==right else [path]
+
+
+def compare_baseline(record,golden):
+    actual=economic_identity(record['economic_input']);expected=economic_identity(golden['economic_input'])
+    actual_hash=execution_hash(actual);expected_hash=execution_hash(expected)
+    assert actual_hash==expected_hash,'Economic inputs differ at '+', '.join(difference_paths(actual,expected))
+    financial_hash=execution_hash(record['financial_state'])
+    assert financial_hash==golden['financial_hash'],'Financial state differs at '+', '.join(difference_paths(record['financial_state'],golden['financial_state']))
+    return {'comparison_version':'paper-economic-comparison-v1','input_hash':actual_hash,'financial_hash':financial_hash}
 
 
 def exact_json(value):

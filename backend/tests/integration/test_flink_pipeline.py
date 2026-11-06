@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 
 from tests.flink_pipeline_support import BACKEND,FlinkCluster,source_has_checkpointed_records,paper_api
-from tests.paper_pipeline_evidence import financial_state
+from tests.paper_pipeline_evidence import financial_state,bars_content_hash,compare_baseline
 from tests.integration.test_kafka_consumption import broker,receiver
 from tests.integration.test_paper_strategy_bindings import bindings,publish
 from tests.integration.test_factor_library import mined
@@ -217,15 +217,22 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
     job=await asyncio.to_thread(flink.run,BACKEND/'jobs/flink/normalize-bars/target/normalize-bars.jar',group=normalizer,
         bootstrap=pipeline_topics,clickhouse_url=clickhouse_url)
     async def caught_up():
-        rows=await observe_kafka(pipeline_topics,[('flink-normalizer',normalizer,'market.raw.normalized.v1')])
+        from aiokafka.errors import KafkaError
+        try:rows=await observe_kafka(pipeline_topics,[('flink-normalizer',normalizer,'market.raw.normalized.v1')])
+        except KafkaError as error:
+            (directory/'source-checkpoint-observation.json').write_text(json.dumps({'state':'UNAVAILABLE','error_class':type(error).__name__}))
+            return False
         (directory/'source-checkpoint-observation.json').write_text(json.dumps(rows,indent=2))
         return source_has_checkpointed_records(rows[0])
-    await wait_until(caught_up)
-    # Initialize only this new random group, before the production subscriber starts.
-    initialization,partitions=await receiver(pipeline_topics,group)
     try:
-        await initialization.commit({key:await initialization.position(key) for key in partitions})
-    finally:await initialization.stop()
+        await wait_until(caught_up)
+        # Initialize only this new random group, before the production subscriber starts.
+        initialization,partitions=await receiver(pipeline_topics,group)
+        try:await initialization.commit({key:await initialization.position(key) for key in partitions})
+        finally:await initialization.stop()
+    except BaseException:
+        await cancel_job(flink,job)
+        raise
     environment={'DATABASE_URL':fresh_database_url,'MVP_RESEARCH_BACKEND':'postgres','STRATEGY_STATE_BACKEND':'postgres',
         'TRADING_STATE_BACKEND':'postgres','PAPER_STRATEGY_ROUTING_ENABLED':'1','FACTOR_MINING_ENABLED':'1',
         'CONSUMER_REPLAY_ENABLED':'1','MARKET_INGESTION_BACKEND':'postgres','MARKET_FACT_STORE':'clickhouse',
@@ -285,12 +292,18 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         assert await b.connection.fetchval('select count(*) from trading.paper_fill_observations')==3
         assert await b.connection.fetchval('select count(*) from factor.mining_runs')==1
         signals=await b.connection.fetch('select * from strategy.paper_signal_runs order by open_time')
-        for row in signals:
+        snapshot_content=[]
+        from platforms.data_hub.domain.data_use import DataUse
+        for index,row in enumerate(signals):
             assert row['state']=='SUCCEEDED'
             assert execution_hash(json.loads(row['input_json']))==row['input_hash']
             assert execution_hash(json.loads(row['result_json']))==row['result_hash']
             comparison=await library.evaluate(str(publication.factor_id),publication.revision,snapshot_id=str(row['dataset_snapshot_id']))
             assert json.loads(row['input_json'])['factor_context']['momentum']==comparison['values'][-1]
+            _,materialized=await f1_fixture.snapshots.read_rows(str(row['dataset_snapshot_id']),DataUse.PAPER)
+            content_hash=bars_content_hash(materialized)
+            assert content_hash==bars_content_hash([bar.to_dict() for bar in (*f1_fixture.bars,*bars[:index+1])])
+            snapshot_content.append(content_hash)
         read=await facts.read_closed_bars(provider_id='parquet_replay',instrument_id=bars[0].instrument_id,timeframe='1d',limit=1000)
         assert len(read.bars)==304
         final=await wait_until(ready)
@@ -306,11 +319,10 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         await wait_until(caught_up)
         checkpoint=await wait_until(lambda:completed_checkpoint(flink,job))
         financial=await financial_state(b.connection)
-        factor,_=await library.load_reference(str(publication.factor_id),publication.revision)
+        factor,proof=await library.load_reference(str(publication.factor_id),publication.revision)
+        assert proof['snapshot_hash']==f1_fixture.snapshot['snapshot_hash']
         canonical=(await b.authoring.get(strategy))['revisions'][0]['canonical_definition']
         canonical=json.loads(json.dumps(canonical))
-        canonical['scope']['data_profile_id']='<controlled source profile>'
-        canonical['inputs']['factors']['momentum']['factor_id']='formula:'+factor['formula_hash']
         definition=factor['execution_definition']
         if isinstance(definition,str):definition=json.loads(definition)
         economic_input={'bars':[bar.to_dict() for bar in (*f1_fixture.bars,*bars)],'factor_definition':definition,
@@ -321,9 +333,8 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
             'financial_state':financial,'financial_hash':execution_hash(financial)}
         (directory/'paper-financial-baseline.json').write_text(json.dumps(record,indent=2))
         golden=json.loads((BACKEND/'tests/fixtures/paper-normal-baseline-v1.json').read_text())
-        assert record['economic_input']==golden['economic_input'],'Economic inputs differ from the accepted baseline'
-        assert record['financial_state']==golden['financial_state'],'Financial state differs from the accepted baseline'
-        assert record['input_hash']==golden['input_hash'] and record['financial_hash']==golden['financial_hash']
+        comparison=compare_baseline(record,golden)
+        (directory/'paper-baseline-comparison.json').write_text(json.dumps({**comparison,'materialized_snapshot_hashes':snapshot_content},indent=2))
         (directory/'paper-baseline.json').write_text(json.dumps({
             'input_kind':'CONTROLLED_F1_FIXTURE','seed_bars':300,'decision_bars':4,'facts':304,
             'factor_run_id':study['run_id'],'factor_id':str(publication.factor_id),'factor_revision':publication.revision,

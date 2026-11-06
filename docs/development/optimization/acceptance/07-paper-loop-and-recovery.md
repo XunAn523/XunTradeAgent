@@ -296,3 +296,11 @@ HTTP 修复 `d3728fb` 的 [Actions 42179603538](https://github.com/XunAn523/XunT
 容器保护与固定基线十四项通过（0.92 秒，真实集群三项本机明确跳过）；加入事务快照后的财务/保护最终十六项通过（2.85 秒）。新空环境等价重放及真实 Docker 生命周期待本批 push 后验证；P07-A01 至 A10 仍未提前通过。本批代码为本记录所在提交，基础与远端结果随后登记。
 
 基础后端最终 `364 passed, 204 deselected`（23.86 秒）。差异检查通过，固定夹具为 272715 字节的受控合成数据；自有容器移除同时清理其匿名卷，检查点绑定目录仍保留，未对原服务执行清理。
+
+### 独立重放的发布身份与冷协调器
+
+`af20776` 的 [Actions 42190787222](https://github.com/XunAn523/XunTradeAgent/actions/runs/42190787222) 其余八任务成功，联合任务 `1 passed, 2 failed`（146.33 秒）。一例比较失败于编译合同内每次分配的 factor/run/validation UUID 与报告、快照证明摘要；另一例在新 broker 的协调器尚未初始化时收到 GroupCoordinatorNotAvailable。未修改固定夹具或将本轮记为通过。
+
+增加版本化 `paper-economic-comparison-v1`：执行仍使用实际 UUID 和原始发布证明，先验证已发布原修订与原训练快照，再从每份实际决策 Parquet 读取所有行情，逐字段核对原三百根与当前因果前缀。比较投影仅消除经验证的分配身份，保留 engine/evaluator/feature/formula/operator/revision/selection 全部语义；声明与证明须同一因子、同一修订，新增未知证明字段直接拒绝。归一化输入摘要为 `35fb6f246d5adad8f0b3af3e8ad43c8b0cbb0dd2fb2457d5354191da7c476bea`，原夹具输入/财务摘要及所有金额、费用、实际时点不变。
+
+冷协调器异常在原六十秒观察窗口内重试，产物保留 UNAVAILABLE 和异常类，不伪造 offset 或零积压；初始化失败仍取消自己提交的作业。合同及容器/集群保护 `16 passed`（0.43 秒）。负例确认公式/特征/执行器变化、错误因子关联、未知证明语义、实际行情变化和二进制浮点均拒绝。本批代码为本记录所在提交，实际独立重放等待 push 后的联合任务验收。
