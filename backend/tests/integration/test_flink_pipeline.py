@@ -192,6 +192,10 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
     b=bindings
     library,_,_,study,publication=mined
     await library.publish(publication,'pipeline-fixed-factor-publication')
+    new_publication=None
+    if fault_mode=='new-factor-revision':
+        from tests.paper_pipeline_policy_faults import prepare_independent_revision
+        new_publication=await prepare_independent_revision(mined,f1_fixture,b.connection)
     b.authoring._factor_library=library;b.service.factor_library=library
     source=b.source.replace('inputs={"ema_fast": 6, "ema_slow": 20}',
         'inputs='+repr({'factors':{'momentum':{'factor_id':str(publication.factor_id),'revision':publication.revision}}})).replace(
@@ -241,6 +245,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         'CLICKHOUSE_URL':clickhouse_url,'CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
         'FLINK_REST_URL':'http://127.0.0.1:8081','OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
     if fault_mode:environment['OUTBOX_LEASE_SECONDS']='1'
+    if fault_mode=='invalid-notifications':environment['PAPER_FACT_MAX_ATTEMPTS']='1'
     for key,value in environment.items():monkeypatch.setenv(key,value)
     plan=runtime_plan()
     assert len(plan['workers'])==5 and plan['mode']=='PAPER'
@@ -278,16 +283,25 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         await wait_until(seed_processed,seconds=120)
         assert await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==0
         fault=None
+        paused=fault_mode in {'paused-strategy','paused-binding'}
+        expected_signals=3 if paused else 4
+        expected_quarantine=3 if fault_mode=='invalid-notifications' else 0
         if fault_mode:
             from tests.paper_pipeline_faults import PaperPipelineFault
-            fault=PaperPipelineFault(fault_mode,connection=b.connection,database=fresh_database_url,
-                broker=pipeline_topics,directory=directory,launcher=launcher,plan=plan,bars=bars,cleanup=cleanup,facts=facts)
+            from tests.paper_pipeline_policy_faults import PaperPolicyFault
+            context={'connection':b.connection,'database':fresh_database_url,'broker':pipeline_topics,
+                'directory':directory,'launcher':launcher,'plan':plan,'bars':bars,'cleanup':cleanup,'facts':facts}
+            if fault_mode in PaperPipelineFault.MODES:fault=PaperPipelineFault(fault_mode,**context)
+            else:fault=PaperPolicyFault(fault_mode,**context,seed_bars=f1_fixture.bars,binding=binding,authoring=b.authoring,
+                bindings=b.service,library=library,new_publication=new_publication)
         for index,bar in enumerate(bars):
             if fault:await fault.before_bar(index)
             await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=(bar,))
             if fault:await fault.after_ingested(index)
             async def signaled():
-                return await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==index+1
+                count=index+1-(1 if paused and index>=1 else 0)
+                return (await b.connection.fetchval('select count(*) from trading.paper_market_bars')==301+index
+                    and await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==count)
             await wait_until(signaled,seconds=40)
             if fault:await fault.after_bar(index)
             await b.connection.execute("""update trading.orders o set submitted_at=(i.quote_snapshot->>'observed_at')::timestamptz
@@ -299,11 +313,15 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         assert await b.connection.fetchval('select count(*) from trading.orders')==2
         assert await b.connection.fetchval('select count(*) from trading.fills')==3
         assert await b.connection.fetchval('select count(*) from trading.paper_fill_observations')==3
-        assert await b.connection.fetchval('select count(*) from factor.mining_runs')==1
+        assert await b.connection.fetchval('select count(*) from factor.mining_runs')==(2 if new_publication else 1)
         signals=await b.connection.fetch('select * from strategy.paper_signal_runs order by open_time')
         snapshot_content=[]
         from platforms.data_hub.domain.data_use import DataUse
-        for index,row in enumerate(signals):
+        for row in signals:
+            index=next(index for index,bar in enumerate(bars) if bar.open_time==row['open_time'])
+            if fault_mode=='revoked-research' and index==1:
+                assert row['state']=='BLOCKED' and json.loads(row['result_json'])['reason']=='SOURCE_USE_DENIED'
+                continue
             assert row['state']=='SUCCEEDED'
             assert execution_hash(json.loads(row['input_json']))==row['input_hash']
             assert execution_hash(json.loads(row['result_json']))==row['result_hash']
@@ -316,16 +334,21 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         read=await facts.read_closed_bars(provider_id='parquet_replay',instrument_id=bars[0].instrument_id,timeframe='1d',limit=1000)
         assert len(read.bars)==304
         final=await wait_until(ready)
-        assert final['queues']['consumption']['unresolved_quarantine']==0
-        assert final['queues']['strategies']['decisions_24h']==4
-        api_final=await wait_until(lambda:http_ready(4))
+        assert final['queues']['consumption']['unresolved_quarantine']==expected_quarantine
+        assert final['queues']['strategies']['decisions_24h']==expected_signals
+        api_final=await wait_until(lambda:http_ready(expected_signals))
         api_orders=await api.get('/v1/trading/orders',params={'connection_id':'paper_local','account_binding_id':'paper_default'})
         api_signals=await api.get('/v1/paper-strategies/'+binding['binding_id']+'/signals',params={'limit':20,'offset':0})
         assert api_orders.status_code==api_signals.status_code==200
-        assert len(api_orders.json()['orders'])==2 and len(api_signals.json()['signals'])==4
+        assert len(api_orders.json()['orders'])==2 and len(api_signals.json()['signals'])==expected_signals
         (directory/'paper-api-observations.json').write_text(json.dumps({
-            'initial_readiness':api_initial,'final_readiness':api_final,'orders':2,'signals':4},indent=2))
+            'initial_readiness':api_initial,'final_readiness':api_final,'orders':2,'signals':expected_signals},indent=2))
         await wait_until(caught_up)
+        async def paper_caught_up():
+            rows=await observe_kafka(pipeline_topics,[('paper-matching',group,'market.bar.closed.v1')])
+            (directory/'paper-offset-observation.json').write_text(json.dumps(rows,indent=2))
+            return source_has_checkpointed_records(rows[0])
+        await wait_until(paper_caught_up)
         checkpoint=await wait_until(lambda:completed_checkpoint(flink,job))
         financial=await financial_state(b.connection)
         factor,proof=await library.load_reference(str(publication.factor_id),publication.revision)
@@ -369,7 +392,8 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
 @pytest.mark.kafka
 @pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
 @pytest.mark.parametrize('case',['baseline','fresh-owned-market-services','claim-before-send','ack-before-mark','stale-publisher',
-    'commit-before-ack','projection-late','before-financial-commit','duplicate-dispatch'])
+    'commit-before-ack','projection-late','before-financial-commit','duplicate-dispatch',
+    'invalid-notifications','paused-strategy','paused-binding','revoked-research','new-factor-revision'])
 async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
         flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,case):
     from tests.pipeline_market_services import IsolatedMarketServices
