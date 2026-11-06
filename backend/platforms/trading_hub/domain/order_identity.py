@@ -44,7 +44,7 @@ def order_request_hash(intent,*,source_type='MANUAL',source_id=None):
     instrument=portable(intent.instrument_id,160)
     if intent.quote.instrument_id!=instrument or intent.asset_class.value!=instrument.split(':',1)[0]:
         raise TradingOrderValidationError('order instrument and quote scope do not match')
-    if source_type not in {'MANUAL','AGENT','STRATEGY'}:
+    if source_type not in {'MANUAL','AGENT','STRATEGY','PROTECTION'}:
         raise TradingOrderValidationError('unknown order source type')
     material={'version':ORDER_REQUEST_VERSION,'source_type':source_type,
         'source_id':portable(source_id,512) if source_id is not None else None,

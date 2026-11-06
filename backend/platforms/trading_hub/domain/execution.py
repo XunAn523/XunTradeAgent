@@ -153,6 +153,12 @@ def sellable_quantity(wanted: Decimal, account: Account, config: ExecutionConfig
     return max(whole, with_odd)
 
 
+def can_settle_sell(cash:Decimal,quantity:Decimal,price:Decimal,config:ExecutionConfig,*,progress:FeeProgress=FeeProgress())->bool:
+    notional=_notional(quantity,price,config)
+    fees,_=incremental_fees('SELL',notional,config,progress)
+    return cash+notional>=fees
+
+
 def validate_order_quantity(side: str, quantity: Decimal, account: Account, config: ExecutionConfig) -> None:
     if quantity <= 0 or quantity > config.maximum_order_quantity:
         raise ValueError("order quantity is outside the supported range")

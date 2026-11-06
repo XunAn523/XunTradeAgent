@@ -1,12 +1,9 @@
-"""Explicit versioned-order fixtures while production broker cutover is pending."""
-from dataclasses import replace
+"""Production versioned orders with an explicitly controlled test acceptance time."""
 from decimal import Decimal
-import json
 from uuid import uuid4
 
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.trading_hub.adapters.brokers.paper.postgres_broker import PostgresPaperBroker
-from platforms.trading_hub.application.paper_execution_context import freeze_paper_context
 from platforms.trading_hub.domain.execution_contracts import PAPER_STORAGE_BROKER_ID
 from platforms.trading_hub.domain.models import OrderIntent,OrderSide,OrderType,QuoteSnapshot,TimeInForce
 
@@ -24,16 +21,11 @@ async def versioned_order(database_url,connection,previous,*,quantity='100',side
         accepted=await broker.submit(intent)
     finally:
         await broker.close()
-    # This is controlled new-order setup, not an application migration of
-    # historical open orders. The application broker is wired in a later batch.
+    # Only the controlled test clock is moved. Production acceptance already
+    # froze the policy and stored the new broker identity transactionally.
     async with connection.transaction():
-        frozen=await freeze_paper_context(connection,ACCOUNT,intent)
-        await connection.execute("""update trading.order_intents set execution_profile_revision=$2,execution_config=$3::jsonb,
-            execution_config_hash=$4,execution_context=$5::jsonb,execution_context_hash=$6 where order_intent_id=
-            (select order_intent_id from trading.orders where order_id=$1::uuid)""",accepted.order_id,frozen['revision'],
-            json.dumps(frozen['configuration']),frozen['configuration_hash'],json.dumps(frozen['context']),frozen['context_hash'])
-        await connection.execute('update trading.orders set broker_id=$2,submitted_at=$3 where order_id=$1::uuid',
-            accepted.order_id,PAPER_STORAGE_BROKER_ID,previous.close_time)
+        await connection.execute('update trading.orders set submitted_at=$2 where order_id=$1::uuid',
+            accepted.order_id,previous.close_time)
     return accepted
 
 

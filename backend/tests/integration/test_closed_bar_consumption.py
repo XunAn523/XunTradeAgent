@@ -171,7 +171,7 @@ async def test_expired_data_wait_has_persisted_timeout_and_original_failure_reas
 
 
 @pytest.mark.integration
-async def test_real_paper_matcher_can_join_receipt_transaction(consumption,fresh_database_url):
+async def test_real_paper_matcher_can_join_receipt_transaction(consumption,fresh_database_url,paper_market):
     from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
     state=consumption
     matcher=PostgresPaperMatchingService(fresh_database_url)

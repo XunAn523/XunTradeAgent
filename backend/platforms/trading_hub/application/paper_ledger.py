@@ -14,7 +14,7 @@ from platforms.trading_hub.adapters.brokers.paper.order_records import intent_fr
 from platforms.trading_hub.application.paper_execution_context import decoded,paper_session
 from platforms.trading_hub.domain.execution import (
     Account,FeeProgress,number,rounded,apply_fill,affordable_buy,sellable_quantity,
-    validate_order_quantity,fill_price,liquidity_quantity,protective_exit,
+    validate_order_quantity,fill_price,protective_exit,can_settle_sell,
 )
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig,PAPER_STORAGE_BROKER_ID,PAPER_ORDER_POLICY,execution_hash
 from platforms.trading_hub.domain.order_identity import ORDER_REQUEST_VERSION,order_request_hash
@@ -79,14 +79,14 @@ class PostgresPaperLedger:
                 unsettled.append((opened,lot['remaining_quantity']))
         return Account(number(balance['available_cash']),quantity,available,tuple(unsettled),session),position,lots
 
-    async def fill_order(self,connection,order_id,bar,*,previous_close):
+    async def fill_order(self,connection,order_id,bar,*,previous_close,suppress_buy=False):
         if not connection.is_in_transaction():
             raise ValueError('Paper ledger requires an active transaction')
         with localcontext() as arithmetic:
             arithmetic.prec=128
-            return await self._fill(connection,order_id,bar,previous_close)
+            return await self._fill(connection,order_id,bar,previous_close,suppress_buy)
 
-    async def _fill(self,connection,order_id,bar,previous_close):
+    async def _fill(self,connection,order_id,bar,previous_close,suppress_buy):
         row=await self.order(connection,order_id)
         config,context=self.configuration(row)
         total_requested=number(row['quantity'])
@@ -103,6 +103,8 @@ class PostgresPaperLedger:
         account_row=await connection.fetchrow("select state,base_currency from trading.accounts where account_id=$1::uuid and tenant_id=$2::uuid for update",row['account_id'],LOCAL_TENANT_ID)
         if account_row is None or account_row['state']!='ACTIVE' or account_row['base_currency']!='CNY':
             raise ValueError('PAPER_ACCOUNT_NOT_ACTIVE')
+        # A blocked account lock may cross a source permission expiry.
+        await paper_session(connection,bar,context)
         locked=await self.order(connection,order_id,lock=True)
         if locked['account_id']!=row['account_id']:
             raise ValueError('PAPER_ACCOUNT_CHANGED')
@@ -162,6 +164,14 @@ class PostgresPaperLedger:
         progress=await connection.fetchrow('select * from trading.paper_order_progress where order_id=$1::uuid',order_id)
         filled=progress['filled_quantity'] if progress else Decimal(0)
         fee_state=FeeProgress(progress['cumulative_notional'],progress['cumulative_commission'],progress['cumulative_tax'],row['side']) if progress else FeeProgress()
+        actual=await connection.fetchrow('''select coalesce(sum(quantity),0) as quantity,
+            coalesce(sum(round(quantity*price*$2::numeric/$3::numeric)*$3::numeric),0) as notional,
+            coalesce(sum(fee),0) as fees from trading.fills where order_id=$1::uuid''',order_id,config.contract_multiplier,config.cash_precision)
+        if (actual['quantity']!=filled or actual['notional']!=fee_state.notional
+                or actual['fees']!=fee_state.commission+fee_state.tax
+                or fee_state.commission!=(rounded(max(config.minimum_commission,fee_state.notional*config.commission_rate),config.cash_precision) if filled else Decimal(0))
+                or fee_state.tax!=(rounded(fee_state.notional*config.sell_tax_rate,config.cash_precision) if row['side']=='SELL' else Decimal(0))):
+            raise ValueError('PAPER_PERSISTENT_FEE_PROGRESS_MISMATCH')
         wanted=number(row['quantity'])-filled
         if wanted<=0:
             raise ValueError('PAPER_ORDER_PROGRESS_MISMATCH')
@@ -177,11 +187,18 @@ class PostgresPaperLedger:
         price,price_reason=fill_price(side=row['side'],order_type=row['order_type'],bar=bar.to_dict(),config=config,
             limit_price=row['limit_price'],previous_close=previous_close,trigger_price=trigger)
         quantity=Decimal(0)
-        if row['side']=='BUY' and await connection.fetchval("select exists(select 1 from trading.protective_exit_rules where account_id=$1::uuid and instrument_id=$2 and state='EXIT_PENDING')",row['account_id'],bar.instrument_id):
-            price_reason='PROTECTION_EXIT_PENDING'
+        if row['side']=='BUY' and (suppress_buy or await connection.fetchval("select exists(select 1 from trading.protective_exit_rules where account_id=$1::uuid and instrument_id=$2 and state='EXIT_PENDING')",row['account_id'],bar.instrument_id)):
+            price_reason='PROTECTION_EXIT_PRIORITY' if suppress_buy else 'PROTECTION_EXIT_PENDING'
             price=None
         if price is not None:
             quantity=affordable_buy(account.cash,desired,price,config,progress=fee_state) if row['side']=='BUY' else sellable_quantity(desired,account,config)
+            if not quantity:
+                price_reason=('VOLUME_PARTICIPATION_EXHAUSTED' if desired<=0 else
+                    'INSUFFICIENT_CASH_OR_BUY_LOT' if row['side']=='BUY' else
+                    'NO_SETTLED_AVAILABLE_QUANTITY' if not account.available else 'SELL_LOT_CONSTRAINT')
+            elif row['side']=='SELL' and not can_settle_sell(account.cash,quantity,price,config,progress=fee_state):
+                quantity=Decimal(0)
+                price_reason='INSUFFICIENT_CASH_FOR_SELL_FEES'
         receipt={'version':'paper-ledger-v1','order_id':order_id,'account_id':str(row['account_id']),
             'provider_id':bar.source.provider_id,'instrument_id':bar.instrument_id,'timeframe':bar.timeframe.value,
             'execution_bar_open':bar.open_time.isoformat(),'bar_revision':bar.revision,'bar_hash':bar_hash,
@@ -282,11 +299,11 @@ class PostgresPaperLedger:
         await connection.execute("update trading.account_balances set available_cash=$2,updated_at=clock_timestamp() where account_id=$1::uuid and currency='CNY'",row['account_id'],after.cash)
         if row['side']=='BUY' and (row['stop_loss_price'] is not None or row['take_profit_price'] is not None):
             old=await connection.fetchrow('select state from trading.protective_exit_rules where origin_order_id=$1::uuid for update',row['order_id'])
-            if old and old['state']!='ACTIVE':
+            if old and old['state']!='V1_ACTIVE':
                 raise ValueError('PAPER_COMPLETED_PROTECTION_CANNOT_REOPEN')
             await connection.execute("""insert into trading.protective_exit_rules(protective_exit_id,tenant_id,account_id,instrument_id,
                 origin_order_id,entry_side,remaining_quantity,stop_loss_price,take_profit_price,state,created_at)
-                values($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,'BUY',$6,$7,$8,'ACTIVE',$9) on conflict(origin_order_id)
+                values($1::uuid,$2::uuid,$3::uuid,$4,$5::uuid,'BUY',$6,$7,$8,'V1_ACTIVE',$9) on conflict(origin_order_id)
                 do update set remaining_quantity=trading.protective_exit_rules.remaining_quantity+excluded.remaining_quantity""",
                 new_uuid7(),LOCAL_TENANT_ID,row['account_id'],bar.instrument_id,row['order_id'],quantity,row['stop_loss_price'],row['take_profit_price'],bar.close_time)
         return fill_id
@@ -302,12 +319,12 @@ class PostgresPaperLedger:
             dedup_key=f'{order_id}:{sequence}',tenant_id=LOCAL_TENANT_ID),aggregate_type='order',aggregate_id=order_id,connection=connection)
 
     async def _sync_protection(self,connection,row,bar):
-        rules=await connection.fetch("select * from trading.protective_exit_rules where account_id=$1::uuid and instrument_id=$2 and state in ('ACTIVE','EXIT_PENDING') for update",row['account_id'],bar.instrument_id)
+        rules=await connection.fetch("select * from trading.protective_exit_rules where account_id=$1::uuid and instrument_id=$2 and state in ('V1_ACTIVE','EXIT_PENDING') for update",row['account_id'],bar.instrument_id)
         for rule in rules:
             remaining=await connection.fetchval("""select coalesce(sum(l.remaining_quantity),0) from trading.position_lots l
                 join trading.fills f on f.fill_id=l.open_fill_id where f.order_id=$1::uuid""",rule['origin_order_id'])
             state=rule['state'] if remaining else 'TRIGGERED' if rule['exit_order_id']==row['order_id'] else 'CANCELLED'
-            await connection.execute("update trading.protective_exit_rules set remaining_quantity=$2,state=$3,triggered_at=case when $2=0 then $4::timestamptz else triggered_at end where protective_exit_id=$1::uuid",rule['protective_exit_id'],remaining,state,bar.close_time)
+            await connection.execute("update trading.protective_exit_rules set remaining_quantity=$2::numeric,state=$3,triggered_at=case when $2::numeric=0 then $4::timestamptz else triggered_at end where protective_exit_id=$1::uuid",rule['protective_exit_id'],remaining,state,bar.close_time)
             if not remaining:
                 for identity in (rule['origin_order_id'],rule['exit_order_id']):
                     if identity is None or identity==row['order_id']:

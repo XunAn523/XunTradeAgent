@@ -10,6 +10,7 @@ from platforms.data_hub.application.data_policy import resolve_profile,profile_p
 from platforms.data_hub.domain.closed_bar_event import decode_event,digest
 from platforms.data_hub.domain.data_use import DataUse,require_data_use,DataUseDeniedError
 from platforms.shared.adapters.postgres.consumer_repository import TERMINAL
+from platforms.shared.kernel.errors import TradingOrderValidationError
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ class ClosedBarConsumer:
             return await self.repository.apply(delivery['delivery_id'],effects)
         except DataUseDeniedError:
             return await self.repository.quarantine(delivery['delivery_id'],'DATA_USE_DENIED')
-        except ValueError:
+        except (ValueError,TradingOrderValidationError):
             return await self.repository.quarantine(delivery['delivery_id'],'MATCH_INPUT_REJECTED')
         except Exception as exc:
             logging.getLogger(__name__).warning('Paper matching retry: %s; frames=%s',type(exc).__name__,

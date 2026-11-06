@@ -54,6 +54,16 @@ class TradingOrderService:
     async def list_orders(self, broker_id: str) -> list[dict[str, object]]:
         return [order.to_dict() for order in await self._brokers.create(broker_id).list_orders()]
 
+    async def cancel(self,broker_id,order_id):
+        cancel=getattr(self._brokers.create(broker_id),'cancel',None)
+        if cancel is None:
+            raise TradingBrokerNotAvailableError('The selected adapter does not support persistent order cancellation')
+        return (await cancel(order_id)).to_dict()
+
+    async def execution_preview(self,broker_id,intent):
+        preview=getattr(self._brokers.create(broker_id),'preview',None)
+        return await preview(intent) if preview is not None else None
+
     async def existing(self,broker_id: str,intent:OrderIntent):
         lookup=getattr(self._brokers.create(broker_id),'existing',None)
         if lookup is None:

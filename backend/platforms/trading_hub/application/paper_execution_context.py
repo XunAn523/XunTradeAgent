@@ -54,6 +54,17 @@ async def freeze_paper_context(connection,account_id,intent):
         'context':context,'context_hash':execution_hash(context)}
 
 
+async def bind_paper_scope(connection,account_id,frozen):
+    """Caller owns the account lock. A scope change needs explicit reconciliation."""
+    context=frozen['context']
+    await connection.execute("""insert into trading.paper_execution_scopes(account_id,instrument_id,provider_id,
+        timeframe,calendar_id,calendar_version) values($1::uuid,$2,$3,$4,$5,$6) on conflict do nothing""",
+        account_id,context['instrument_id'],context['provider_id'],context['timeframe'],context['calendar_id'],context['calendar_version'])
+    scope=await connection.fetchrow('select * from trading.paper_execution_scopes where account_id=$1::uuid and instrument_id=$2',account_id,context['instrument_id'])
+    if any(scope[key]!=context[key] for key in ('provider_id','timeframe','calendar_id','calendar_version')):
+        raise TradingOrderValidationError('Paper instrument scope is already bound to a different source or calendar')
+
+
 async def paper_session(connection,bar,context):
     if (context.get('version')!='paper-execution-context-v1' or context.get('calendar_timezone')!='Asia/Shanghai'
             or (context['provider_id'],context['instrument_id'],context['timeframe'])!=(bar.source.provider_id,bar.instrument_id,bar.timeframe.value)

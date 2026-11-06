@@ -20,7 +20,7 @@ from tests.market_consumer_support import bar
 
 @pytest.mark.integration
 @pytest.mark.parametrize('change',['quantity','side','limit','stop','take','tif','provider','timeframe'])
-async def test_conflicting_order_identity_cannot_reuse_old_receipt(fresh_database_url,change):
+async def test_conflicting_order_identity_cannot_reuse_old_receipt(fresh_database_url,paper_market,change):
     paper=PostgresPaperBroker(fresh_database_url)
     original=replace(intent(),client_order_id='stable-paper-request')
     changes={'quantity':{'quantity':Decimal('200')},'side':{'side':OrderSide.SELL},
@@ -42,7 +42,7 @@ async def test_conflicting_order_identity_cannot_reuse_old_receipt(fresh_databas
 
 
 @pytest.mark.integration
-async def test_parallel_order_creation_has_one_intent_event_and_original_quote(fresh_database_url):
+async def test_parallel_order_creation_has_one_intent_event_and_original_quote(fresh_database_url,paper_market):
     paper=PostgresPaperBroker(fresh_database_url)
     original=replace(intent(),client_order_id='parallel-paper-request')
     try:
@@ -64,7 +64,7 @@ async def test_parallel_order_creation_has_one_intent_event_and_original_quote(f
 
 
 @pytest.mark.integration
-async def test_legacy_order_without_hash_compares_original_fields_before_backfill(fresh_database_url):
+async def test_legacy_order_without_hash_compares_original_fields_before_backfill(fresh_database_url,paper_market):
     import asyncpg
     paper=PostgresPaperBroker(fresh_database_url)
     original=replace(intent(),client_order_id='legacy-order-request')
@@ -87,7 +87,7 @@ async def test_legacy_order_without_hash_compares_original_fields_before_backfil
 
 
 @pytest.mark.integration
-async def test_http_retry_reads_receipt_before_quote_or_current_order_permission(fresh_database_url,monkeypatch):
+async def test_http_retry_reads_receipt_before_quote_or_current_order_permission(fresh_database_url,paper_market,monkeypatch):
     monkeypatch.setenv('DATABASE_URL',fresh_database_url)
     monkeypatch.setenv('TRADING_STATE_BACKEND','postgres')
     app=create_app()
@@ -115,7 +115,7 @@ async def test_http_retry_reads_receipt_before_quote_or_current_order_permission
 
 
 @pytest.mark.integration
-async def test_suspended_account_can_read_receipt_but_cannot_accept_new_request(fresh_database_url):
+async def test_suspended_account_can_read_receipt_but_cannot_accept_new_request(fresh_database_url,paper_market):
     paper=PostgresPaperBroker(fresh_database_url)
     original=replace(intent(),client_order_id='suspended-account-request')
     try:

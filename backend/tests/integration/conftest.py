@@ -58,6 +58,35 @@ async def market_snapshot(fresh_database_url,tmp_path):
 
 
 @pytest_asyncio.fixture
+async def paper_market(fresh_database_url):
+    """Small explicitly registered test calendar, without snapshot side effects."""
+    import asyncpg
+    from dataclasses import replace
+    from datetime import timedelta
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from tests.market_consumer_support import bar
+    current=bar()
+    previous=replace(current,open_time=current.open_time-timedelta(days=2),close_time=current.close_time-timedelta(days=2),
+        open=Decimal('10'),high=Decimal('10.1'),low=Decimal('9.9'),close=Decimal('10'))
+    following=replace(current,open_time=current.open_time+timedelta(days=1),close_time=current.close_time+timedelta(days=1),
+        open=Decimal('9.5'),high=Decimal('10'),low=Decimal('9.46'),close=Decimal('9.6'))
+    connection=await asyncpg.connect(fresh_database_url)
+    try:
+        await connection.execute("""insert into market.market_calendars(calendar_id,version,timezone,source,effective_from)
+            values('CONTROLLED_PAPER','v1','Asia/Shanghai','CONTROLLED_PAPER_FIXTURE','2024-01-01')""")
+        await connection.executemany("""insert into market.market_calendar_sessions(calendar_id,calendar_version,trading_date,
+            session_no,open_at,close_at,is_trading_day) values('CONTROLLED_PAPER','v1',$1,1,$2,$3,true)""",
+            [(row.open_time.date(),row.open_time,row.close_time) for row in (previous,current,following)])
+        await connection.execute("""insert into market.instrument_trading_specs(instrument_id,spec_version,effective_from,
+            quantity_unit,quantity_increment,min_quantity,price_increment,market_calendar_id,market_calendar_version)
+            values($1,'controlled-paper-v1',clock_timestamp()-interval '1 day','SHARE',100,100,.01,'CONTROLLED_PAPER','v1')""",current.instrument_id)
+    finally:
+        await connection.close()
+    return SimpleNamespace(previous=previous,current=current,following=following)
+
+
+@pytest_asyncio.fixture
 async def f1_fixture(fresh_database_url,tmp_path):
     """Controlled daily OHLCV with explicit fixture sessions, never market history."""
     pytest.importorskip("pyarrow")

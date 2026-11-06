@@ -6,6 +6,7 @@ from platforms.trading_hub.domain.execution_contracts import ExecutionConfig
 from platforms.trading_hub.domain.execution import (
     Account, FeeProgress, advance_session, apply_fill, affordable_buy, sellable_quantity,
     validate_order_quantity, fill_price, protective_exit,
+    can_settle_sell,
 )
 
 
@@ -39,6 +40,11 @@ def test_cumulative_commission_and_sell_tax_are_not_recharged_per_fill():
     after, progress, two = apply_fill(after, side="SELL", quantity=980, price=10, config=cfg, progress=progress)
     assert D(one["fees"]) + D(two["fees"]) == 110
     assert after.cash == 10890
+
+
+def test_small_sale_cannot_settle_fees_by_creating_negative_cash():
+    assert not can_settle_sell(D(0),D(1),D(1),config())
+    assert can_settle_sell(D(4),D(1),D(1),config())
 
 
 def test_t_plus_one_and_available_quantity():

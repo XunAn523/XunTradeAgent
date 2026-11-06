@@ -90,7 +90,7 @@ class SimulatedCrash(BaseException):
 
 @pytest.mark.integration
 @pytest.mark.kafka
-async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effect_occurs_once(consumption,broker,fresh_database_url,monkeypatch):
+async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effect_occurs_once(consumption,broker,fresh_database_url,paper_market,monkeypatch):
     from datetime import timedelta
     from decimal import Decimal
     from platforms.data_hub.domain.instrument import AssetClass
@@ -108,6 +108,7 @@ async def test_real_kafka_ack_lost_db_marker_retransmits_but_transactional_effec
     await second.start()
     paper=PostgresPaperBroker(fresh_database_url)
     matcher=PostgresPaperMatchingService(fresh_database_url)
+    await matcher.match_closed_bar(paper_market.previous)
     current=bar()
     quote=QuoteSnapshot('parquet_replay',current.instrument_id,current.timeframe,current.open,current.open_time-timedelta(days=1),'controlled-quote')
     order=await paper.submit(OrderIntent(current.instrument_id,AssetClass.EQUITY,OrderSide.BUY,OrderType.MARKET,Decimal('100'),

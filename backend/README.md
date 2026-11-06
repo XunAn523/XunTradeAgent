@@ -8,6 +8,8 @@ EastMoney 的公开行情 CDN 可能对个别编号节点（如 `82.push2`）直
 
 用户策略可对指定发布修订和固定快照进行单次研究评估并读取持久化结果，支持冻结因子修订及真实持仓反馈，见[求值合同](../docs/development/user-strategy-runtime.md)。自动 Paper 路由继续按第七步验收。
 
+PostgreSQL Paper 的新委托已接入共享费用、数量、资金、T+1、部分成交及所属批次保护，限定已登记规格/日历的 CN 普通主板日频研究模型。旧订单保持可读，普通未完成委托可幂等取消；内存模式是进程内演示。支持范围、前收盘依据和管理 API 见[共享成交合同](../docs/development/execution-and-backtest.md)。自动策略绑定、传输顺序及完整故障恢复仍按第七步实施。
+
 数据用途和快照预检见[服务端合同](../docs/development/data-use-and-preflight.md)。公共行情可用于观察和冻结后的研究，Paper/订单权限独立校验；旧无来源证明的快照保留读取，新执行重新冻结。新接口 `POST /v1/factor-data-preflight` 返回 F1 分段与拒绝原因，不以运行下限替代正式评价门槛。
 
 版本、配置隔离、可选依赖与 CI 入口见[开发环境说明](../docs/development/runtime.md)。

@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from datetime import datetime,timezone
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
@@ -168,6 +169,13 @@ async def list_connections(
     return {"connections": await services.connections.list_connections()}
 
 
+@router.post('/orders/{order_id}/cancel')
+async def cancel_order(order_id:UUID,services:TradingServices=Depends(get_trading_services)):
+    # The first persistent model has one local account; never accept an arbitrary
+    # account or external broker override on the management endpoint.
+    return {'order':await services.orders.cancel('paper_simulator',str(order_id))}
+
+
 @router.get("/connections/{connection_id}/accounts")
 async def list_connection_accounts(
     connection_id: str,
@@ -188,6 +196,7 @@ async def preview_order_route(
     capability = trading_services.orders.preview_route(broker_id, intent.asset_class)
     # Private validation is deliberately reused by submit rather than copied.
     trading_services.orders._validate(intent, trading_services.orders.capability(broker_id))
+    execution=await trading_services.orders.execution_preview(broker_id,intent)
     return {
         "route_preview": {
             "valid": True,
@@ -196,6 +205,7 @@ async def preview_order_route(
             "account_binding_id": request.account_binding_id,
             "capability": capability,
             "quote": intent.quote.to_dict(),
+            'execution':execution,
         }
     }
 

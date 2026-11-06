@@ -119,6 +119,11 @@ class BrokerOrder:
     submitted_at: datetime
     broker_order_id: str | None
     message: str
+    filled_quantity: Decimal | None = None
+    total_fees: Decimal | None = None
+    execution_version: str | None = None
+    source_type: str = 'MANUAL'
+    source_id: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -139,4 +144,9 @@ class BrokerOrder:
             "broker_order_id": self.broker_order_id,
             "client_order_id": self.intent.client_order_id,
             "message": self.message,
+            'filled_quantity':str(self.filled_quantity) if self.filled_quantity is not None else None,
+            'total_fees':str(self.total_fees) if self.total_fees is not None else None,
+            'execution_version':self.execution_version,
+            'source_type':self.source_type,
+            'source_id':self.source_id,
         }
