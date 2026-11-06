@@ -107,7 +107,7 @@ class PaperPolicyFault:
             prior=await self.facts.read_closed_bars(**query)
             conflict=replace(seed,close=seed.close+Decimal('.01'))
             event=EventEnvelope.create('market.raw.normalized.v1',{'asset_class':'EQUITY','ingestion_batch_id':str(uuid4()),
-                'bar':conflict.to_dict()},tenant_id=LOCAL_TENANT_ID)
+                'bar':conflict.to_dict()},tenant_id=LOCAL_TENANT_ID,dedup_key='controlled-conflict:'+uuid4().hex)
             wire=json.dumps(event.to_dict()).encode()
             await producer.send_and_wait(event.event_type,wire,key=market_stream_key(LOCAL_TENANT_ID,event.event_type,event.payload).encode())
             rejected_event=json.loads((await asyncio.wait_for(rejected.getone(),15)).value)
@@ -123,7 +123,8 @@ class PaperPolicyFault:
                 'open_time':bar.open_time.isoformat(),'revision':bar.revision}
             events=[]
             for changes,version in (({'provider_id':'controlled-unknown-source'},1),({'revision':bar.revision+1},1),({},99)):
-                event=EventEnvelope.create('market.bar.closed.v1',{**reference,**changes},tenant_id=LOCAL_TENANT_ID)
+                event=EventEnvelope.create('market.bar.closed.v1',{**reference,**changes},tenant_id=LOCAL_TENANT_ID,
+                    dedup_key='controlled-invalid-notification:'+uuid4().hex)
                 value=event.to_dict();value['schema_version']=version
                 raw=json.dumps(value).encode()
                 await producer.send_and_wait(event.event_type,raw)

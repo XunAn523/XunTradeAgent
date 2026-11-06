@@ -364,3 +364,9 @@ SQL 故障在 consumer_market_effects 插入前的独立测试库触发器中暂
 行情服务操作逐次验证随机归属标签。数据库只接受专用 CI 注入的完整 service container ID、当前 run 标签、测试库配置及 55432 映射；缺少或变化均拒绝，不查找或暂停工作站数据库。恢复回调在暂停前登记，异常也先恢复自有服务再读取有界五秒诊断，异步清理继续执行其他作业/worker。数据库中断与 ingestion 并发，恢复任务保证异常路径解除暂停；不停止或更换用户服务。
 
 新增归属负例与既有保护/基线合同 `27 passed`（0.46 秒）。本机没有 Docker，三种实际中断明确留待专用必需 CI，不能把归属测试记为中断恢复通过。由于完整独立场景增至十七例，测试步骤总上限增加至二十五分钟、任务三十分钟；所有单次故障/请求/决策及原财务、性能标准不变。本批为本记录所在提交。
+
+### 联合场景协议参数与 CI 表达式修正
+
+`6a14853` 的 [Actions 42198510665](https://github.com/XunAn523/XunTradeAgent/actions/runs/42198510665) 其余八任务成功，联合任务 `9 passed, 1 failed`（595.55 秒）：新增真实提交前硬退出和十次事件/并发路由均已通过完整财务比较；提前通知在构造时遗漏 EventEnvelope.create 必需 dedup_key，尚未进入等待测试。为此及随后加入的受控错误输入明确填写各自事件身份，不修改生产事件合同。
+
+`89f268e` 的 [Actions 42199666835](https://github.com/XunAn523/XunTradeAgent/actions/runs/42199666835) 在 workflow 求值阶段失败，未创建任何任务。将 service ID 表达式从 job env 移至实际测试 step env；[GitHub 官方上下文表](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability) 明确 job env 不提供 job 上下文，step env 提供。服务归属校验保持原强度。两项修正独立提交并 push 后复验，未将未运行的中断测试记为通过。

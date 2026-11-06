@@ -121,7 +121,8 @@ class PaperPipelineFault:
             from aiokafka import AIOKafkaProducer
             reference={'provider_id':self.bars[0].source.provider_id,'instrument_id':self.bars[0].instrument_id,
                 'timeframe':self.bars[0].timeframe.value,'open_time':self.bars[0].open_time.isoformat(),'revision':self.bars[0].revision}
-            event=EventEnvelope.create('market.bar.closed.v1',reference,tenant_id=LOCAL_TENANT_ID,causation_id=self.event)
+            event=EventEnvelope.create('market.bar.closed.v1',reference,tenant_id=LOCAL_TENANT_ID,
+                causation_id=self.event,dedup_key='controlled-early-notification:'+self.event)
             producer=AIOKafkaProducer(bootstrap_servers=self.broker,acks='all')
             await producer.start()
             try:metadata=await producer.send_and_wait(event.event_type,json.dumps(event.to_dict()).encode())
