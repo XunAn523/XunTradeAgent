@@ -1,14 +1,14 @@
-import { useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import type { PriceBar } from './priceBars';
 
 type Pane = { top: number; height: number; min: number; max: number; values: number[] };
 type Props = { bars: PriceBar[]; start: number; step: number; candleWidth: number; height: number;
   priceTop: number; priceHeight: number; priceMin: number; priceMax: number;
-  volumeTop: number; volumeHeight: number; volumeMax: number; hovered: number | null;
+  volumeTop: number; volumeHeight: number; volumeMax: number;
   macd?: Pane; sar?: number[]; scale: number };
 
 /** Paint every original visible observation in order; SVG retains axes and hit testing. */
-export default function CandlestickPaint(props: Props) {
+function CandlestickPaint(props: Props) {
   const reference = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const canvas = reference.current;
@@ -31,25 +31,35 @@ export default function CandlestickPaint(props: Props) {
       context.save();context.beginPath();context.rect(8, top, 916, height);context.clip();draw();context.restore();
     };
     clip(props.priceTop, props.priceHeight, () => {
+      let direction: boolean | null = null, wicks = new Path2D(), bodies = new Path2D();
+      const flush = () => {
+        if (direction === null) return;
+        context.fillStyle = context.strokeStyle = direction ? profit : loss;
+        context.stroke(wicks);context.fill(bodies);context.stroke(bodies);
+        wicks = new Path2D();bodies = new Path2D();
+      };
       for (const bar of props.bars) {
         const x = xFor(bar.index), top = yFor(Math.max(bar.open, bar.close));
-        context.fillStyle = context.strokeStyle = bar.close >= bar.open ? profit : loss;
-        context.beginPath();context.moveTo(x, yFor(bar.high));context.lineTo(x, yFor(bar.low));context.stroke();
+        const up = bar.close >= bar.open;
+        // Opaque adjacent candles of the same color share a path. Direction
+        // boundaries retain the original overlap order; no bar is sampled out.
+        if (direction !== null && up !== direction) flush();
+        direction = up;wicks.moveTo(x, yFor(bar.high));wicks.lineTo(x, yFor(bar.low));
         const bodyHeight = Math.max(1.5, yFor(Math.min(bar.open, bar.close)) - top);
-        context.fillRect(x - props.candleWidth / 2, top, props.candleWidth, bodyHeight);
-        context.strokeRect(x - props.candleWidth / 2, top, props.candleWidth, bodyHeight);
+        bodies.rect(x - props.candleWidth / 2, top, props.candleWidth, bodyHeight);
       }
+      flush();
       if (props.sar) for (const bar of props.bars) {
         const value = props.sar[bar.index];
         if (Number.isFinite(value)) { context.fillStyle = '#f1c96b';context.fillRect(xFor(bar.index) - 1.5, yFor(value) - 1.5, 3, 3); }
       }
     });
     clip(props.volumeTop, props.volumeHeight, () => {
+      context.globalAlpha = .58;
       for (const bar of props.bars) {
         if (bar.volume === null) continue;
         const barHeight = bar.volume / props.volumeMax * props.volumeHeight;
         context.fillStyle = bar.close >= bar.open ? profit : loss;
-        context.globalAlpha = props.hovered === bar.index ? 1 : .58;
         context.fillRect(xFor(bar.index) - props.candleWidth / 2, props.volumeTop + props.volumeHeight - barHeight,
           props.candleWidth, Math.max(1, barHeight));
       }
@@ -72,3 +82,5 @@ export default function CandlestickPaint(props: Props) {
     <canvas ref={reference} aria-hidden="true" className="interactive-candle-chart__paint" style={{ display: 'block', width: 1000, height: props.height }} />
   </foreignObject>;
 }
+
+export default memo(CandlestickPaint);

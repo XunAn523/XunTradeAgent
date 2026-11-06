@@ -49,6 +49,9 @@ async def test_ten_thousand_chart_interactions_preserve_raw_input():
                           const surface=document.querySelector('.interactive-candle-chart__surface');
                           const afterPaint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
                           const wheel=[],pan=[];
+                          let canvasPaints=0;
+                          const originalClear=CanvasRenderingContext2D.prototype.clearRect;
+                          CanvasRenderingContext2D.prototype.clearRect=function(...args){canvasPaints++;return originalClear.apply(this,args)};
                           await afterPaint();
                           for(let i=0;i<40;i++) {
                             let rect=svg.getBoundingClientRect();
@@ -62,7 +65,8 @@ async def test_ten_thousand_chart_interactions_preserve_raw_input():
                             svg.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:x+(i%2?8:-8),clientY:y,pointerId:1}));
                             await afterPaint();pan.push(performance.now()-start);
                           }
-                          return {wheel,hover:pan,svgNodes:svg.querySelectorAll('*').length};
+                          CanvasRenderingContext2D.prototype.clearRect=originalClear;
+                          return {wheel,hover:pan,canvasPaints,svgNodes:svg.querySelectorAll('*').length};
                         }''')
                         # Trusted mouse capture proves actual viewport panning, including React's paint.
                         axes_before=await chart.locator('.interactive-candle-chart__axis').all_text_contents()
@@ -80,9 +84,11 @@ async def test_ten_thousand_chart_interactions_preserve_raw_input():
                         assert hashlib.sha256(after.encode()).hexdigest()==before and not errors,errors
                         p95=lambda values:sorted(values)[int(len(values)*.95)-1]
                         report={'viewport':[width,height],'bars':10000,'input_sha256':before,'wheel_ms':samples['wheel'],
-                            'pan_ms':pan,'hover_ms':samples['hover'],'wheel_p95_ms':p95(samples['wheel']),'pan_p95_ms':p95(pan),'svg_nodes':samples['svgNodes']}
+                            'pan_ms':pan,'hover_ms':samples['hover'],'wheel_p95_ms':p95(samples['wheel']),'pan_p95_ms':p95(pan),
+                            'canvas_paints':samples['canvasPaints'],'svg_nodes':samples['svgNodes']}
                         reports.append(report)
                         if label=='acceptance':
+                            assert 1<=samples['canvasPaints']<=45,'Hover must not repaint every candle after each wheel update'
                             painted=await page.evaluate('''() => {
                               const canvas=document.querySelector('canvas');
                               const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;

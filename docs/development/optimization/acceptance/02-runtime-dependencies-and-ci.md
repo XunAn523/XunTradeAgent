@@ -37,3 +37,5 @@ Central/CDN 当前公布摘要与原固定值相同，真实 Central ZIP 下载�
 改为官方 PyPI registry 和官方文件分发 URL，未升级或降级包，全部 97 个名称/版本、依赖、1630 项分发哈希和大小均保持原值；用每个固定版本的官方 JSON 元数据逐项核对 URL、SHA-256 与大小，原报错 wheel 另行真实下载并复核哈希。没有关闭 TLS 或哈希检查，也没有改用忽略锁的安装。
 
 uv 0.13.7 的 `lock --check --offline` 通过；全新隔离环境按 dev、browser、storage、events 组冻结安装 57 个包成功（准备 14.39 秒、安装 3.34 秒，跳过根项目 editable 安装），从实际仓库使用该解释器执行基础测试 `320 passed, 193 deselected`（21.32 秒）。原项目 `.venv` 未被重新安装或替换。此批仅提交配置、锁定来源及记录，图表和请求层源代码不在本提交中改变；远端恢复结果推送后登记。
+
+来源修复 `0453d7a` 的 [Actions 42168288298](https://github.com/XunAn523/XunTradeAgent/actions/runs/42168288298) 八项任务全部成功，包含实际 Kafka 用例及原图表性能。后续图表负载超标独立记录在 S08，不将其归为依赖安装失败。

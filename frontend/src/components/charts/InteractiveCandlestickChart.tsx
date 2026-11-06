@@ -593,6 +593,16 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     return <line key={annotation.id} x1={xForIndex(annotation.start.index)} y1={yForPrice(annotation.start.price)} x2={xForIndex(annotation.end.index)} y2={yForPrice(annotation.end.price)} className="interactive-candle-chart__trendline" />;
   };
 
+  const paint = useMemo(() => {
+    const pane = layout.subPanes.find((item) => item.id === 'macd');
+    return { bars: visible, start, step: candleStep, candleWidth, height: layout.height,
+      priceTop: layout.priceTop, priceHeight: layout.priceHeight, priceMin, priceMax,
+      volumeTop: layout.volumeTop, volumeHeight: layout.volumeHeight, volumeMax, scale: renderScale,
+      sar: selectedIndicators.includes('sar') ? sarValues : undefined,
+      macd: pane ? { ...pane, ...subPaneRange(pane), values: macdValues.histogram } : undefined };
+  }, [visible, start, candleStep, candleWidth, layout.height, layout.priceTop, layout.priceHeight,
+    layout.volumeTop, layout.volumeHeight, priceMin, priceMax, volumeMax, renderScale, selectedIndicators, sarValues, macdValues]);
+
   return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}${layout.subPanes.length ? ' interactive-candle-chart--has-sub-panes' : ''}`}>
     <div className="interactive-candle-chart__toolbar" aria-label="K 线图交互工具">
       <div className="interactive-candle-chart__tools">
@@ -654,11 +664,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             return <g key={`volume-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={y} y2={y} className="interactive-candle-chart__volume-grid" /><text x={plotRight + 10} y={y + 4} className="interactive-candle-chart__axis">{formatCompact(value)}</text></g>;
           })}
         </> : <text x={(CHART.left + plotRight) / 2} y={layout.volumeTop + layout.volumeHeight / 2} textAnchor="middle" className="interactive-candle-chart__hint">当前数据源未提供真实成交量</text>}
-        <CandlestickPaint bars={visible} start={start} step={candleStep} candleWidth={candleWidth} height={layout.height}
-          priceTop={layout.priceTop} priceHeight={layout.priceHeight} priceMin={priceMin} priceMax={priceMax}
-          volumeTop={layout.volumeTop} volumeHeight={layout.volumeHeight} volumeMax={volumeMax} hovered={hover?.bar.index ?? null}
-          scale={renderScale} sar={activeIndicatorSet.has('sar') ? sarValues : undefined}
-          macd={(() => { const pane = layout.subPanes.find((item) => item.id === 'macd'); if (!pane) return undefined; const range = subPaneRange(pane); return { ...pane, ...range, values: macdValues.histogram }; })()} />
+        <CandlestickPaint {...paint} />
+        {hover && hover.bar.volume !== null && <g clipPath={`url(#${volumeClipId})`}><rect
+          x={xForIndex(hover.bar.index) - candleWidth / 2} y={yForVolume(hover.bar.volume)} width={candleWidth}
+          height={Math.max(1, layout.volumeTop + layout.volumeHeight - yForVolume(hover.bar.volume))}
+          className={`interactive-candle-chart__volume is-hovered ${hover.bar.close >= hover.bar.open ? 'is-up' : 'is-down'}`} /></g>}
         {hasReportedVolume && activeIndicatorSet.has('volume_ma') && pointsFor(volumeMaValues, yForVolume) && <polyline points={pointsFor(volumeMaValues, yForVolume)} className="interactive-candle-chart__indicator-volume-ma" />}
         <g clipPath={`url(#${priceClipId})`}>
           {activeIndicatorSet.has('ema') && pointsFor(emaValues, yForPrice) && <polyline points={pointsFor(emaValues, yForPrice)} className="interactive-candle-chart__indicator-ema" />}
