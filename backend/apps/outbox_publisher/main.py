@@ -13,6 +13,7 @@ from uuid import uuid4
 from platforms.shared.adapters.postgres.outbox_repository import PostgresOutboxRepository
 from platforms.shared.runtime.database import resolve_database_url
 from platforms.shared.kernel.market_stream import MARKET_EVENTS,market_stream_key
+from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 
 try:
     from prometheus_client import Counter, Gauge
@@ -155,15 +156,19 @@ class KafkaOutboxPublisher:
 
 
 async def _run(once: bool) -> None:
+    from apps.market_gateway.config import MarketGatewaySettings
+    MarketGatewaySettings.from_environment()
     publisher = KafkaOutboxPublisher(PublisherSettings.from_environment())
-    await publisher.start()
     try:
-        while True:
-            count = await publisher.publish_once()
-            if once:
-                print(f"published {count} event(s)")
-                return
-            await asyncio.sleep(0 if count else publisher._settings.poll_seconds)
+        async with WorkerHeartbeat(publisher._settings.database_url,'outbox-publisher',worker_id=publisher._worker_id) as health:
+            await asyncio.wait_for(publisher.start(),timeout=15)
+            health.mark('READY')
+            while True:
+                count = await publisher.publish_once()
+                if once:
+                    print(f"published {count} event(s)")
+                    return
+                await asyncio.sleep(0 if count else publisher._settings.poll_seconds)
     finally:
         await publisher.close()
 

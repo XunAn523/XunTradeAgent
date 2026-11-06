@@ -37,3 +37,7 @@ def get_strategy_authoring_services(request: Request) -> StrategyAuthoringServic
 
 def get_factor_mining_services(request: Request) -> FactorMiningServices:
     return request.app.state.factor_mining_services
+
+
+def get_runtime_operations(request:Request):
+    return request.app.state.runtime_operations

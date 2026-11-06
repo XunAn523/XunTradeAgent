@@ -12,6 +12,7 @@ from platforms.factor_hub.adapters.mining_artifacts import MiningArtifacts
 from platforms.factor_hub.adapters.phase_capabilities import compute_environment
 from platforms.factor_hub.adapters.postgres_mining_repository import PostgresMiningRepository
 from platforms.factor_hub.application.mining_worker import MiningWorker
+from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 
 
 def preparation_environment(settings):
@@ -42,12 +43,14 @@ async def run(once=False):
     worker=MiningWorker(repository=repository,artifacts=artifacts,snapshots=snapshots,
         preparation_environment=preparation_environment(settings),directory=Path(__file__).resolve().parents[2]/"var/factor_mining",enabled=True)
     try:
-        while True:
-            worked=await worker.run_once()
-            if once:
-                return
-            if not worked:
-                await asyncio.sleep(0.5)
+        async with WorkerHeartbeat(settings.database_url,'factor-mining') as health:
+            health.mark('READY')
+            while True:
+                worked=await worker.run_once()
+                if once:
+                    return
+                if not worked:
+                    await asyncio.sleep(0.5)
     finally:
         await repository.close()
         await artifacts.close()

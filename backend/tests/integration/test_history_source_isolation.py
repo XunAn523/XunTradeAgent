@@ -22,6 +22,15 @@ async def test_history_keeps_source_revision_and_nullable_values() -> None:
     assert parsed.hostname in {"127.0.0.1", "localhost"} and parsed.port == 18123
     pytest.importorskip("clickhouse_connect")
     store = ClickHouseMarketFactStore(url, "default", "test-only")
+    from apps.market_gateway.config import MarketGatewaySettings
+    from apps.mvp_service.config import MvpResearchSettings
+    from apps.operations_service.bootstrap import RuntimeOperations
+    health=RuntimeOperations(MarketGatewaySettings(market_fact_store='clickhouse',clickhouse_url=url,
+        clickhouse_user='default',clickhouse_password='test-only'),MvpResearchSettings())
+    try:
+        assert (await health._probe('clickhouse'))['state']=='UP'
+    finally:
+        await health.close()
     instrument = "EQUITY:TEST:" + uuid4().hex
     bars = AnalysisInputGateway._builtin_replay_bars(instrument, CanonicalTimeframe.D1, 3)
     a = tuple(replace(bar, source=replace(bar.source, provider_id="source_a"), volume=None) for bar in bars)

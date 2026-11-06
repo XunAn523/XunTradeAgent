@@ -15,6 +15,7 @@ const navigation = [
   { to: '/backtests', label: '回测', icon: BarChart3, group: '研究与策略' },
   { to: '/terminal', label: '交易终端', icon: TrendingUp, group: '交易', mobilePrimary: true },
   { to: '/paper', label: 'Paper 审计', icon: BarChart3, group: '交易' },
+  { to: '/runtime', label: '运行与恢复', icon: Workflow, group: '运行' },
 ];
 
 export default function AppShell({ children }: AppShellProps) {

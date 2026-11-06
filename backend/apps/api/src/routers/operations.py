@@ -1,0 +1,44 @@
+from uuid import UUID
+
+from fastapi import APIRouter,Depends,Header,Query
+from pydantic import BaseModel,ConfigDict,Field
+
+from apps.api.src.dependencies import get_runtime_operations
+from platforms.shared.kernel.errors import DataHubError
+
+router=APIRouter(prefix='/v1/runtime',tags=['runtime-operations'])
+
+
+class RuntimeRecordNotFound(DataHubError):
+    code='RUNTIME_RECORD_NOT_FOUND'
+    status_code=404
+
+
+class ReplayRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    reason:str=Field(min_length=1,max_length=500)
+
+
+@router.get('/status')
+async def runtime_status(operations=Depends(get_runtime_operations)):
+    return await operations.status()
+
+
+@router.get('/consumer-deliveries')
+async def consumer_deliveries(limit:int=Query(20,ge=1,le=100),offset:int=Query(0,ge=0,le=1000000),operations=Depends(get_runtime_operations)):
+    return {'deliveries':await operations.recovery().list_deliveries(limit=limit,offset=offset)}
+
+
+@router.post('/consumer-deliveries/{delivery_id}/replays',status_code=202)
+async def replay_delivery(delivery_id:UUID,body:ReplayRequest,
+        idempotency_key:str=Header(alias='Idempotency-Key',min_length=8,max_length=120),operations=Depends(get_runtime_operations)):
+    request=await operations.recovery().submit(str(delivery_id),reason=body.reason,request_key=idempotency_key)
+    return {'replay':request}
+
+
+@router.get('/consumer-replays/{replay_id}')
+async def replay_status(replay_id:UUID,operations=Depends(get_runtime_operations)):
+    result=await operations.recovery().get_request(str(replay_id))
+    if result is None:
+        raise RuntimeRecordNotFound('Recovery request was not found in this consumer scope')
+    return {'replay':result}

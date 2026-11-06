@@ -91,6 +91,26 @@ class SimulatedCrash(BaseException):
 
 @pytest.mark.integration
 @pytest.mark.kafka
+async def test_runtime_probe_checks_real_broker_without_joining_business_group(broker,monkeypatch,tmp_path):
+    from apps.market_gateway.config import MarketGatewaySettings
+    from apps.mvp_service.config import MvpResearchSettings
+    from apps.operations_service.bootstrap import RuntimeOperations
+    monkeypatch.setenv('KAFKA_BOOTSTRAP_SERVERS',broker)
+    service=RuntimeOperations(MarketGatewaySettings(),MvpResearchSettings(artifact_local_dir=tmp_path))
+    service.required['kafka']=True
+    try:
+        result=await service._probe('kafka')
+        assert result['state']=='UP' and result['error_class'] is None
+        monkeypatch.setenv('KAFKA_BOOTSTRAP_SERVERS','127.0.0.1:1')
+        async with asyncio.timeout(4):
+            unavailable=await service._probe('kafka')
+        assert unavailable['state']=='UNAVAILABLE' and unavailable['error_class']
+    finally:
+        await service.close()
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
 async def test_two_publishers_keep_adjacent_market_bars_in_one_ordered_partition(fresh_database_url,broker):
     from tests.integration.test_ordered_market_publication import append
     from platforms.shared.kernel.market_stream import market_stream_key

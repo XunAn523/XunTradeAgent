@@ -53,6 +53,7 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 
 - `GET /healthz`
 - `GET /readyz`
+- `GET /v1/runtime/status`、前端 `/runtime`：依赖、独立 worker 与队列状态；就绪失败返回 503，存活接口保持独立。恢复接口只入队，另启恢复 worker。配置、预算及模式见[运行状态合同](../docs/development/runtime-health.md)。
 - `GET /v1/market/providers`
 - `GET /v1/market/instruments?provider_id=eastmoney_public&query=600519`
 - `GET /v1/market/bars?provider_id=eastmoney_public&instrument_id=EQUITY:CN.SSE:600519&timeframe=5m&limit=120`

@@ -11,6 +11,7 @@ from platforms.shared.adapters.postgres.consumer_repository import PostgresConsu
 from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsumer,ConsumptionBudget
 from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
 from platforms.shared.runtime.database import resolve_database_url
+from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 
 
 class PartitionOwnershipLost(RuntimeError):
@@ -36,6 +37,8 @@ async def process_until_terminal(message,processor,commit_offset,*,retry_seconds
 
 
 async def main():
+    from apps.market_gateway.config import MarketGatewaySettings
+    MarketGatewaySettings.from_environment()
     from aiokafka import AIOKafkaConsumer
     from aiokafka.errors import CommitFailedError,IllegalStateError
     from aiokafka.structs import TopicPartition
@@ -65,7 +68,9 @@ async def main():
         cleanup.push_async_callback(matcher.close)
         cleanup.push_async_callback(repository.close)
         cleanup.push_async_callback(consumer.stop)
-        await consumer.start()
+        health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'paper-matching',scope_name=group_id))
+        await asyncio.wait_for(consumer.start(),timeout=15)
+        health.mark('READY')
         async for message in consumer:
             try:
                 await process_until_terminal(message,processor,commit_offset)

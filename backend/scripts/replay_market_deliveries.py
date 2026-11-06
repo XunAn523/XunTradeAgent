@@ -24,6 +24,8 @@ async def execute(args):
 
 
 def main():
+    from apps.market_gateway.config import MarketGatewaySettings
+    MarketGatewaySettings.from_environment()
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--consumer-name',default=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1'))
     actions=parser.add_subparsers(dest='action',required=True)

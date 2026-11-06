@@ -9,12 +9,15 @@ import json
 from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
 from platforms.shared.adapters.postgres.consumer_replay_repository import PostgresConsumerReplayRepository
 from platforms.shared.runtime.database import resolve_database_url
+from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 from platforms.trading_hub.application.closed_bar_consumer import ClosedBarConsumer,ConsumptionBudget
 from platforms.trading_hub.application.consumer_replay_worker import ConsumerReplayWorker
 from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
 
 
 async def main(once=False):
+    from apps.market_gateway.config import MarketGatewaySettings
+    MarketGatewaySettings.from_environment()
     database_url=resolve_database_url()
     repository=PostgresConsumerReplayRepository(database_url,consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1'))
     reader=ClickHouseMarketFactStore(os.getenv('CLICKHOUSE_URL','http://localhost:8123'),os.getenv('CLICKHOUSE_USER','xuntradeagent'),
@@ -24,12 +27,16 @@ async def main(once=False):
         budget=ConsumptionBudget(max_wait_seconds=30,max_attempts=15,fact_timeout_seconds=3)))
     async with AsyncExitStack() as cleanup:
         cleanup.push_async_callback(repository.close);cleanup.push_async_callback(reader.close);cleanup.push_async_callback(matcher.close)
+        health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'consumer-replay',scope_name=repository.consumer_name))
+        health.mark('READY')
         while True:
             try:
                 result=await worker.run_once()
+                health.mark('READY')
                 if once:
                     return result
             except Exception as error:
+                health.mark('DEGRADED',type(error).__name__)
                 logging.getLogger(__name__).warning('Consumer replay worker will retry after %s',type(error).__name__)
                 if once:
                     raise

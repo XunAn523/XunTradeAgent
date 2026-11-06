@@ -1,0 +1,173 @@
+"""Mode-aware bounded probes and durable worker/queue observations."""
+import asyncio
+from copy import deepcopy
+from datetime import datetime,timezone
+import os
+import time
+
+from apps.market_gateway.config import MarketGatewaySettings
+from apps.mvp_service.config import MvpResearchSettings
+from platforms.shared.adapters.postgres.runtime_status_repository import RuntimeStatusRepository
+from platforms.shared.adapters.postgres.consumer_replay_repository import PostgresConsumerReplayRepository
+from platforms.shared.kernel.errors import DataHubError
+from platforms.shared.runtime.worker_heartbeat import COMPONENTS
+
+
+class RuntimeNotEnabled(DataHubError):
+    code='RUNTIME_NOT_ENABLED'
+    status_code=503
+
+
+class RuntimeSchemaMissing(RuntimeError):
+    pass
+
+
+class RuntimeOperations:
+    def __init__(self,market=None,research=None,*,probes=None,cache_seconds=2):
+        self.market=market or MarketGatewaySettings.from_environment()
+        self.research=research or MvpResearchSettings.from_environment()
+        self.consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1')
+        self.paper=os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres'
+        self.events=self.paper or self.market.market_ingestion_backend=='postgres' or self.flag('EVENT_PUBLISHING_ENABLED')
+        self.research_enabled=self.research.backend=='postgres'
+        self.mining=self.research_enabled and self.flag('FACTOR_MINING_ENABLED')
+        self.replay_enabled=self.paper and self.flag('CONSUMER_REPLAY_ENABLED')
+        self.pg=bool(self.research.database_url) or self.events or self.research_enabled or any(os.getenv(key,'').casefold()=='postgres' for key in
+            ('CATALOG_BACKEND','WATCHLIST_BACKEND','MARKET_INGESTION_BACKEND','AGENT_RUN_BACKEND','TRADING_STATE_BACKEND','STRATEGY_STATE_BACKEND','MVP_RESEARCH_BACKEND'))
+        self.required={'postgres':self.pg,'redis':self.market.cache_backend=='redis',
+            'clickhouse':self.paper or self.market.market_fact_store=='clickhouse' or self.market.market_ingestion_backend=='postgres',
+            'kafka':self.events,'artifacts':self.pg}
+        self.repository=RuntimeStatusRepository(self.research.database_url,self.consumer_name) if self.pg else None
+        self.replays=PostgresConsumerReplayRepository(self.research.database_url,consumer_name=self.consumer_name) if self.pg else None
+        self.probes=probes or {'postgres':self._postgres,'redis':self._redis,'clickhouse':self._clickhouse,
+            'kafka':self._kafka,'artifacts':self._artifacts}
+        self.cache_seconds=cache_seconds
+        self._lock=asyncio.Lock();self._cached=None;self._cached_at=0
+
+    @staticmethod
+    def flag(name):
+        value=os.getenv(name,'0').casefold()
+        if value not in {'0','1','true','false'}:
+            raise ValueError(name+' must be 0 or 1')
+        return value in {'1','true'}
+
+    def recovery(self):
+        if self.replays is None or not self.research.database_url:
+            raise RuntimeNotEnabled('Persistent operations require configured PostgreSQL')
+        return self.replays
+
+    async def _probe(self,name):
+        if not self.required[name]:
+            return {'dependency':name,'required':False,'state':'NOT_REQUIRED','latency_ms':None,'error_class':None}
+        start=time.perf_counter()
+        try:
+            async with asyncio.timeout(2.5):
+                await self.probes[name]()
+            state,error='UP',None
+        except Exception as problem:
+            state,error='UNAVAILABLE',type(problem).__name__
+        return {'dependency':name,'required':True,'state':state,'error_class':error,'latency_ms':round((time.perf_counter()-start)*1000,1)}
+
+    async def status(self):
+        async with self._lock:
+            if self._cached is not None and time.monotonic()-self._cached_at<self.cache_seconds:
+                return deepcopy(self._cached)
+            dependencies=await asyncio.gather(*(self._probe(name) for name in self.required))
+            statistics=None
+            if self.repository and next(row for row in dependencies if row['dependency']=='postgres')['state']=='UP':
+                try:
+                    async with asyncio.timeout(2.5):
+                        statistics=await self.repository.snapshot()
+                except Exception as error:
+                    pg=next(row for row in dependencies if row['dependency']=='postgres')
+                    pg.update(state='UNAVAILABLE',error_class=type(error).__name__)
+            required_workers={'outbox-publisher':self.events,'paper-matching':self.paper,'consumer-replay':self.replay_enabled,
+                'factor-mining':self.mining,'versioned-backtest':self.research_enabled}
+            if statistics and statistics['replays']['queued']+statistics['replays']['running']:
+                required_workers['consumer-replay']=True
+            workers=[]
+            for component in sorted(COMPONENTS):
+                scope=self.consumer_name if component in {'paper-matching','consumer-replay'} else ''
+                row=next((item for item in statistics['workers'] if item['component']==component and item['scope_name']==scope),None) if statistics else None
+                fresh=bool(row and row['fresh_ready'])
+                state='READY' if fresh else ('STALE' if row['age_seconds']>20 else row['latest_state']) if row else 'UNKNOWN' if self.pg and statistics is None else 'MISSING'
+                if not required_workers[component] and not row:
+                    state='NOT_REQUIRED'
+                workers.append({'component':component,'required':required_workers[component],'state':state,
+                    'fresh_instances':row['fresh_instances'] if row else None if self.pg and statistics is None else 0,'last_seen_at':row['last_seen_at'] if row else None,
+                    'age_seconds':row['age_seconds'] if row else None,'error_class':row['error_class'] if row else None})
+            ready=all(not item['required'] or item['state']=='UP' for item in dependencies) and all(not item['required'] or item['state']=='READY' for item in workers)
+            result={'status':'ready' if ready else 'not_ready','mode':'PAPER' if self.paper else 'RESEARCH' if self.research_enabled else 'PERSISTENT' if self.pg else 'LOCAL_DEMO',
+                'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
+                'dependencies':dependencies,'workers':workers,'queues':{key:statistics[key] if statistics else None for key in ('outbox','consumption','replays')}}
+            self._cached,self._cached_at=result,time.monotonic()
+            return deepcopy(result)
+
+    async def _postgres(self):
+        if not self.research.database_url:
+            raise RuntimeNotEnabled('PostgreSQL is required by the selected mode')
+        import asyncpg
+        connection=await asyncpg.connect(self.research.database_url,timeout=1,command_timeout=1)
+        try:
+            if await connection.fetchval("select to_regclass('core.worker_heartbeats')") is None:
+                raise RuntimeSchemaMissing('Apply the current runtime migrations')
+            await connection.fetchval('select 1')
+        finally:
+            await connection.close()
+
+    async def _redis(self):
+        from redis.asyncio import Redis
+        client=Redis.from_url(self.market.redis_url,socket_connect_timeout=1,socket_timeout=1,retry_on_timeout=False)
+        try:
+            await client.ping()
+        finally:
+            await client.aclose()
+
+    async def _kafka(self):
+        from aiokafka.admin import AIOKafkaAdminClient
+        client=AIOKafkaAdminClient(bootstrap_servers=os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),request_timeout_ms=1000)
+        try:
+            await client.start()
+            await client.describe_cluster()
+        finally:
+            await client.close()
+
+    async def _clickhouse(self):
+        from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
+        store=ClickHouseMarketFactStore(self.market.clickhouse_url,self.market.clickhouse_user,self.market.clickhouse_password,
+            connect_timeout=1,read_timeout=1,query_retries=0)
+        client=None
+        try:
+            client=await store._get_client()
+            value=await asyncio.to_thread(client.command,'SELECT 1')
+            if str(value).strip()!='1':
+                raise RuntimeError('Unexpected fact-store probe')
+        finally:
+            if client is not None:
+                await asyncio.to_thread(client.close)
+            await store.close()
+
+    async def _artifacts(self):
+        if self.research.artifact_store=='filesystem':
+            path=self.research.artifact_local_dir
+            if not path.is_dir() or not os.access(path,os.R_OK|os.W_OK):
+                raise RuntimeError('Artifact directory is unavailable')
+        elif self.research.artifact_store=='s3':
+            def check():
+                import boto3
+                from botocore.config import Config
+                if not self.research.s3_access_key or not self.research.s3_secret_key:
+                    raise RuntimeError('Artifact credentials are not configured')
+                client=boto3.client('s3',endpoint_url=self.research.s3_endpoint_url,aws_access_key_id=self.research.s3_access_key,
+                    aws_secret_access_key=self.research.s3_secret_key,config=Config(connect_timeout=1,read_timeout=1,retries={'max_attempts':0}))
+                try:
+                    client.head_bucket(Bucket=self.research.s3_bucket)
+                finally:
+                    client.close()
+            await asyncio.to_thread(check)
+        else:
+            raise RuntimeError('Unknown artifact mode')
+
+    async def close(self):
+        if self.repository: await self.repository.close()
+        if self.replays: await self.replays.close()

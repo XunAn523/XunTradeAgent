@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/layout/AppShell';
 import WorkspacePage from './pages/WorkspacePage';
@@ -9,6 +10,7 @@ import PaperTradingPage from './pages/PaperTradingPage';
 import TradingTerminalPage from './pages/TradingTerminalPage';
 import WatchlistPage from './pages/WatchlistPage';
 import StrategyPage from './pages/StrategyPage';
+const RuntimePage = lazy(() => import('./pages/RuntimePage'));
 
 export default function App() {
   return (
@@ -24,6 +26,7 @@ export default function App() {
         <Route path="/backtest" element={<Navigate to="/backtests" replace />} />
         <Route path="/terminal" element={<TradingTerminalPage />} />
         <Route path="/paper" element={<PaperTradingPage />} />
+        <Route path="/runtime" element={<Suspense fallback={<p role="status">正在加载运行状态…</p>}><RuntimePage /></Suspense>} />
         <Route path="*" element={<Navigate to="/workspace" replace />} />
       </Routes>
     </AppShell>

@@ -8,6 +8,7 @@ from apps.mvp_service.config import MvpResearchSettings
 from platforms.factor_hub.adapters.phase_capabilities import compute_environment
 from platforms.trading_hub.adapters.backtest_repository import BacktestRepository
 from platforms.trading_hub.application.backtest_worker import BacktestWorker
+from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 
 
 def preparation_environment(settings):
@@ -27,12 +28,14 @@ async def run(once=False):
     worker = BacktestWorker(repository,preparation_environment=preparation_environment(settings),
         directory=Path(__file__).resolve().parents[2]/"var/backtests")
     try:
-        while True:
-            worked = await worker.run_once()
-            if once:
-                return
-            if not worked:
-                await asyncio.sleep(.5)
+        async with WorkerHeartbeat(settings.database_url,'versioned-backtest') as health:
+            health.mark('READY')
+            while True:
+                worked = await worker.run_once()
+                if once:
+                    return
+                if not worked:
+                    await asyncio.sleep(.5)
     finally:
         await repository.close()
 
