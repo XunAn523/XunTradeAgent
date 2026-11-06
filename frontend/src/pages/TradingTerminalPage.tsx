@@ -27,7 +27,6 @@ import { getRealtimePollingState, IDLE_MARKET_POLL_INTERVAL_MS, LIVE_MARKET_POLL
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentAutocomplete';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
-import './pages.css';
 
 const timeframeOptions: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
 

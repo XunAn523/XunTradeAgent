@@ -6,8 +6,6 @@ import FactorRevision from '../components/research/FactorRevision';
 import LegacyResearch from '../components/research/LegacyResearch';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { isMiningTerminal, listMining, listResearchFactors, miningCapabilities } from '../services/miningApi';
-import './pages.css';
-import './research.css';
 
 export default function FactorMiningPage() {
   const [params, setParams] = useSearchParams();

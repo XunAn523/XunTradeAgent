@@ -77,7 +77,7 @@ class ApiProcess:
 
 
 @asynccontextmanager
-async def browser_app(database_url,artifact_dir,directory):
+async def browser_app(database_url,artifact_dir,directory,*,production=False):
     backend=Path(__file__).resolve().parents[1]
     frontend=backend.parent/"frontend"
     directory.mkdir(parents=True,exist_ok=True)
@@ -100,7 +100,7 @@ async def browser_app(database_url,artifact_dir,directory):
             await asyncio.to_thread(ready,api_url+"/healthz",api)
         try:
             await restart_api()
-            web=subprocess.Popen([shutil.which("node"),str(frontend/"node_modules/vite/bin/vite.js"),"--host","127.0.0.1",
+            web=subprocess.Popen([shutil.which("node"),str(frontend/"node_modules/vite/bin/vite.js"),*(['preview'] if production else []),"--host","127.0.0.1",
                 "--port",web_url.rsplit(":",1)[1],"--strictPort"],cwd=frontend,env=environment,stdin=subprocess.DEVNULL,
                 stdout=web_log,stderr=subprocess.STDOUT,creationflags=flags)
             await asyncio.to_thread(ready,web_url,web)

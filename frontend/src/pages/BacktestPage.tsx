@@ -4,8 +4,6 @@ import BacktestReport from '../components/research/BacktestReport';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { cancelReplay, createReplay, getReplay, isReplayTerminal, listReplays, type ReplayMode, type ReplayRequest, type ReplayRun } from '../services/backtestApi';
 import { requestJson } from '../services/http';
-import './pages.css';
-import './research.css';
 
 type Choice = { id: string; revision: number; label: string; mode: ReplayMode };
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;

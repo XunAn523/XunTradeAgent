@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { createConsumerReplay, getConsumerReplay, getDeliveries, getRuntime, replayEnded, type Delivery } from '../services/runtimeApi';
-import './pages.css';
-import './research.css';
 
 const queueNames: Record<string, string> = { outbox: '事件发布', consumption: '行情处理', replays: '人工恢复', strategies: '策略与撮合观测' };
 const labels: Record<string, string> = { pending: '待发布', retrying: '重试中', dead: '死信', leased: '处理中', expired_leases: '过期租约',

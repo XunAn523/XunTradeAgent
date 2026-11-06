@@ -19,8 +19,6 @@ import {
   type TradingAccountBinding,
   type TradingConnection,
 } from '../services/tradingApi';
-import './pages.css';
-import './strategy.css';
 import UserStrategyEvaluationPanel from '../components/strategy/UserStrategyEvaluationPanel';
 import { Link } from 'react-router-dom';
 

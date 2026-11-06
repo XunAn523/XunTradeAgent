@@ -46,7 +46,6 @@ import {
   IDLE_MARKET_POLL_INTERVAL_MS,
   LIVE_MARKET_POLL_INTERVAL_MS,
 } from '../features/market-canvas/tradingSession';
-import './pages.css';
 
 type WatchlistCategory = 'ALL' | WatchlistMarketScope;
 type GroupFilter = 'all' | 'ungrouped' | string;

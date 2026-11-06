@@ -39,9 +39,6 @@ import {
 } from '../services/marketApi';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
-import './pages.css';
-import './research-workbench.css';
-import './research-data-actions.css';
 
 type StageKey = 'diagnosis' | 'decision';
 type LiveTurnTab = 'progress' | 'output' | 'evidence';

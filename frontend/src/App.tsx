@@ -1,20 +1,21 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/layout/AppShell';
-import WorkspacePage from './pages/WorkspacePage';
-import ResearchRunPage from './pages/ResearchRunPage';
-import MarketCanvasPage from './pages/MarketCanvasPage';
-import FactorMiningPage from './pages/FactorMiningPage';
-import BacktestPage from './pages/BacktestPage';
-import PaperTradingPage from './pages/PaperTradingPage';
-import TradingTerminalPage from './pages/TradingTerminalPage';
-import WatchlistPage from './pages/WatchlistPage';
-import StrategyPage from './pages/StrategyPage';
+const WorkspacePage = lazy(() => import('./pages/WorkspacePage'));
+const ResearchRunPage = lazy(() => import('./pages/ResearchRunPage'));
+const MarketCanvasPage = lazy(() => import('./pages/MarketCanvasPage'));
+const FactorMiningPage = lazy(() => import('./pages/FactorMiningPage'));
+const BacktestPage = lazy(() => import('./pages/BacktestPage'));
+const PaperTradingPage = lazy(() => import('./pages/PaperTradingPage'));
+const TradingTerminalPage = lazy(() => import('./pages/TradingTerminalPage'));
+const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
+const StrategyPage = lazy(() => import('./pages/StrategyPage'));
 const RuntimePage = lazy(() => import('./pages/RuntimePage'));
 
 export default function App() {
   return (
     <AppShell>
+      <Suspense fallback={<p role="status">正在加载页面…</p>}>
       <Routes>
         <Route path="/workspace" element={<WorkspacePage />} />
         <Route path="/watchlist" element={<WatchlistPage />} />
@@ -26,9 +27,10 @@ export default function App() {
         <Route path="/backtest" element={<Navigate to="/backtests" replace />} />
         <Route path="/terminal" element={<TradingTerminalPage />} />
         <Route path="/paper" element={<PaperTradingPage />} />
-        <Route path="/runtime" element={<Suspense fallback={<p role="status">正在加载运行状态…</p>}><RuntimePage /></Suspense>} />
+        <Route path="/runtime" element={<RuntimePage />} />
         <Route path="*" element={<Navigate to="/workspace" replace />} />
       </Routes>
+      </Suspense>
     </AppShell>
   );
 }

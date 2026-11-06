@@ -1,7 +1,6 @@
 import { BarChart3, FlaskConical, Workflow } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getWorkspaceOverview } from '../services/mvpApi';
-import './pages.css';
 
 export default function WorkspacePage() {
   const [overview, setOverview] = useState<{ factor_runs: number; factors: number; published_factors: number; strategies: number; backtests: number; updated_at: string } | null>(null); const [notice, setNotice] = useState('正在读取工作区真实投影。');
