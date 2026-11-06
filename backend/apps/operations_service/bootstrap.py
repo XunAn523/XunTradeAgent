@@ -37,11 +37,11 @@ class RuntimeOperations:
             ('CATALOG_BACKEND','WATCHLIST_BACKEND','MARKET_INGESTION_BACKEND','AGENT_RUN_BACKEND','TRADING_STATE_BACKEND','STRATEGY_STATE_BACKEND','MVP_RESEARCH_BACKEND'))
         self.required={'postgres':self.pg,'redis':self.market.cache_backend=='redis',
             'clickhouse':self.paper or self.routing or self.market.market_fact_store=='clickhouse' or self.market.market_ingestion_backend=='postgres',
-            'kafka':self.events,'artifacts':self.pg}
+            'kafka':self.events,'flink':self.market.market_ingestion_backend=='postgres','artifacts':self.pg}
         self.repository=RuntimeStatusRepository(self.research.database_url,self.consumer_name) if self.pg else None
         self.replays=PostgresConsumerReplayRepository(self.research.database_url,consumer_name=self.consumer_name) if self.pg else None
         self.probes=probes or {'postgres':self._postgres,'redis':self._redis,'clickhouse':self._clickhouse,
-            'kafka':self._kafka,'artifacts':self._artifacts}
+            'kafka':self._kafka,'flink':self._flink,'artifacts':self._artifacts}
         self.cache_seconds=cache_seconds
         self._lock=asyncio.Lock();self._cached=None;self._cached_at=0
 
@@ -70,6 +70,7 @@ class RuntimeOperations:
             state,error='UNAVAILABLE',type(problem).__name__
         result={'dependency':name,'required':True,'state':state,'error_class':error,'latency_ms':round((time.perf_counter()-start)*1000,1)}
         if name=='kafka':result['streams']=observation if state=='UP' and isinstance(observation,list) else None
+        if name=='flink':result['job']=observation if state=='UP' and isinstance(observation,dict) else None
         return result
 
     async def status(self):
@@ -141,7 +142,12 @@ class RuntimeOperations:
         if self.paper or self.routing:groups.append(('paper-matching',self.consumer_name,'market.bar.closed.v1'))
         if self.market.market_ingestion_backend=='postgres':
             groups.append(('flink-normalizer',os.getenv('FLINK_NORMALIZER_GROUP_ID','xuntrade-flink-normalize-bars-v2'),'market.raw.normalized.v1'))
-        return await observe_kafka(os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),groups)
+        topics=('market.raw.rejected.v1',) if self.market.market_ingestion_backend=='postgres' else ()
+        return await observe_kafka(os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),groups,required_topics=topics)
+
+    async def _flink(self):
+        from apps.operations_service.flink_observation import observe_flink
+        return await observe_flink(self.market.flink_rest_url)
 
     async def _clickhouse(self):
         from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore

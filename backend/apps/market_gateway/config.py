@@ -44,6 +44,7 @@ _LOCAL_ENV_KEYS = frozenset({
     "PAPER_STRATEGY_ROUTING_ENABLED",
     "PAPER_MATCHING_GROUP_ID",
     "FLINK_NORMALIZER_GROUP_ID",
+    "FLINK_REST_URL",
     "KAFKA_BOOTSTRAP_SERVERS",
     "PAPER_FACT_WAIT_SECONDS",
     "PAPER_FACT_MAX_ATTEMPTS",
@@ -112,6 +113,7 @@ class MarketGatewaySettings:
     clickhouse_user: str = "xuntradeagent"
     clickhouse_password: str = "xuntradeagent_dev_only"
     market_ingestion_backend: str = "disabled"
+    flink_rest_url: str = "http://localhost:8082"
 
     @classmethod
     def from_environment(cls) -> "MarketGatewaySettings":
@@ -142,4 +144,5 @@ class MarketGatewaySettings:
             clickhouse_user=os.getenv("CLICKHOUSE_USER", "xuntradeagent"),
             clickhouse_password=os.getenv("CLICKHOUSE_PASSWORD", "xuntradeagent_dev_only"),
             market_ingestion_backend=market_ingestion_backend,
+            flink_rest_url=os.getenv("FLINK_REST_URL","http://localhost:8082"),
         )

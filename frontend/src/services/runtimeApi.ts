@@ -2,7 +2,8 @@ import { commandJson, requestJson } from './http';
 
 export type RuntimeStatus = {
   status: string; mode: string; checked_at: string;
-  dependencies: Array<{ dependency: string; required: boolean; state: string; latency_ms: number | null; error_class: string | null }>;
+  dependencies: Array<{ dependency: string; required: boolean; state: string; latency_ms: number | null; error_class: string | null;
+    job?: { job_id: string; job_name: string; state: string; checkpoints_completed: number; last_checkpoint_at: string; checkpoint_age_seconds: number } | null }>;
   workers: Array<{ component: string; required: boolean; state: string; age_seconds: number | null; error_class: string | null }>;
   queues: Record<'outbox' | 'consumption' | 'replays' | 'strategies', Record<string, number | string | null> | null>;
   streams: Array<{ component: string; topic: string; state: string; lag_records: number | null; partitions: Array<{ partition: number; state: string; beginning_offset: number; end_offset: number; committed_offset: number | null; lag_records: number | null }> }> | null;

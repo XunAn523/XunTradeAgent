@@ -10,6 +10,12 @@ def runtime_metrics(snapshot):
                 if item['required']:
                     dependencies.add_metric([item['dependency']],int(item['state']=='UP'))
             yield dependencies
+            flink=next((row.get('job') for row in snapshot['dependencies'] if row['dependency']=='flink' and row['state']=='UP'),None)
+            if flink:
+                for field in ('checkpoint_age_seconds','checkpoints_completed'):
+                    checkpoint=GaugeMetricFamily('xuntrade_runtime_flink_'+field,'Confirmed normalizer checkpoint observation')
+                    checkpoint.add_metric([],flink[field])
+                    yield checkpoint
             workers=GaugeMetricFamily('xuntrade_runtime_worker_ready','Confirmed fresh required worker',labels=['component'])
             for item in snapshot['workers']:
                 if item['required']:

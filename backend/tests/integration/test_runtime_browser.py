@@ -8,6 +8,7 @@ import pytest
 from platforms.shared.adapters.postgres.consumer_replay_repository import PostgresConsumerReplayRepository
 from tests.browser_runtime import browser_app
 from tests.integration.test_consumer_replay import quarantined,worker_for
+from tests.contract.test_flink_observation import flink_rest
 
 
 @pytest.mark.browser
@@ -59,3 +60,32 @@ async def test_runtime_browser_recovery_retry_and_restart(consumption,fresh_data
                     await browser.close()
     finally:
         await repository.close()
+
+
+@pytest.mark.browser
+@pytest.mark.integration
+async def test_runtime_browser_shows_only_current_confirmed_flink_checkpoint(fresh_database_url,tmp_path,monkeypatch,flink_rest):
+    from playwright.async_api import async_playwright,expect
+    for key,value in {'MARKET_INGESTION_BACKEND':'postgres','FLINK_REST_URL':flink_rest.url,
+            'CLICKHOUSE_URL':'http://127.0.0.1:1','KAFKA_BOOTSTRAP_SERVERS':'127.0.0.1:1'}.items():
+        monkeypatch.setenv(key,value)
+    directory=Path(__file__).resolve().parents[2]/'var/validation/s07-flink-health'
+    async with browser_app(fresh_database_url,tmp_path,directory) as app:
+        async with async_playwright() as playwright:
+            browser=await playwright.chromium.launch(channel=os.getenv('XUNTRADE_BROWSER_CHANNEL','msedge'),headless=True)
+            try:
+                page=await browser.new_page(viewport={'width':1440,'height':1100})
+                await page.goto(app.web_url+'/runtime')
+                checkpoint=page.get_by_test_id('runtime-flink-checkpoint')
+                await expect(checkpoint).to_contain_text('已完成 2 次检查点',timeout=15000)
+                await expect(page.get_by_test_id('runtime-status')).to_contain_text('尚未就绪')
+                assert 'PRIVATE_CHECKPOINT_PATH' not in await page.locator('body').inner_text()
+                await page.screenshot(path=str(directory/'checkpoint-desktop.png'),full_page=True)
+                await page.set_viewport_size({'width':390,'height':844})
+                await page.screenshot(path=str(directory/'checkpoint-mobile.png'),full_page=True)
+                flink_rest.jobs[0]['state']='FAILED'
+                await page.get_by_role('button',name='刷新状态',exact=True).click()
+                await expect(checkpoint).to_have_count(0,timeout=15000)
+                await expect(page.get_by_text('FlinkJobUnavailable',exact=True)).to_be_visible()
+                await expect(page.get_by_test_id('runtime-status')).to_contain_text('尚未就绪')
+            finally:await browser.close()

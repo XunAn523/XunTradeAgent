@@ -6,7 +6,7 @@ from collections import defaultdict
 class KafkaTopicUnavailable(RuntimeError):pass
 
 
-async def observe_kafka(bootstrap_servers,groups):
+async def observe_kafka(bootstrap_servers,groups,*,required_topics=()):
     from aiokafka.admin import AIOKafkaAdminClient
     from aiokafka.structs import TopicPartition
     from aiokafka.protocol.metadata import MetadataRequest
@@ -15,11 +15,12 @@ async def observe_kafka(bootstrap_servers,groups):
     async with AsyncExitStack() as cleanup:
         cleanup.push_async_callback(admin.close)
         await admin.start();await admin.describe_cluster()
-        if not groups:return []
+        requested={topic for _,_,topic in groups}|set(required_topics)
+        if not requested:return []
         # aiokafka 0.15 does not expose a consumer auto-create switch. Use only
         # its pinned read protocols, with creation explicitly disabled, and no
         # consumer instance, subscription, assignment or commit machinery.
-        response=await admin._send_request(MetadataRequest(sorted({topic for _,_,topic in groups}),allow_auto_topic_creation=False))
+        response=await admin._send_request(MetadataRequest(sorted(requested),allow_auto_topic_creation=False))
         if response.API_VERSION<4:raise KafkaTopicUnavailable('Broker does not support read-only metadata observation')
         metadata=response.to_object()['topics']
         partitions={}
@@ -31,7 +32,7 @@ async def observe_kafka(bootstrap_servers,groups):
             for row in item['partitions']:
                 if row.get('error_code') or row['leader']<0:raise KafkaTopicUnavailable('Stream partition leader is unavailable')
                 leaders[row['leader']][item['topic']].append(row['partition'])
-        if set(partitions)!={topic for _,_,topic in groups}:raise KafkaTopicUnavailable('Required stream metadata is missing')
+        if set(partitions)!=requested:raise KafkaTopicUnavailable('Required stream metadata is missing')
         async def bounds(timestamp):
             result={}
             for leader,topics in leaders.items():

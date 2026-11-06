@@ -220,11 +220,11 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         'MARKET_CACHE_BACKEND':'memory','ARTIFACT_STORE':'filesystem','ARTIFACT_LOCAL_DIR':str(f1_fixture.root),
         'KAFKA_BOOTSTRAP_SERVERS':pipeline_topics,'PAPER_MATCHING_GROUP_ID':group,'FLINK_NORMALIZER_GROUP_ID':normalizer,
         'CLICKHOUSE_URL':'http://127.0.0.1:18123','CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
-        'OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
+        'FLINK_REST_URL':'http://127.0.0.1:8081','OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
     for key,value in environment.items():monkeypatch.setenv(key,value)
     plan=runtime_plan()
     assert len(plan['workers'])==5 and plan['mode']=='PAPER'
-    launcher=WorkerLauncher(BACKEND,directory=tmp_path/'owned-paper-workers')
+    launcher=WorkerLauncher(BACKEND,directory=flink.directory/('paper-workers-'+group))
     health=RuntimeOperations(cache_seconds=0)
     ingestion=PostgresMarketIngestionRepository(fresh_database_url)
     facts=ClickHouseMarketFactStore('http://127.0.0.1:18123','default','test-only')
@@ -278,7 +278,21 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
             'orders':2,'fills':3,'net_quantity':9900,'cash':str(cash),'cash_ledger':str(cash),
             'checkpoints_completed':checkpoint['counts']['completed'],'initial_readiness':initial,'final_readiness':final},indent=2))
     finally:
-        for row in reversed(started):
-            await asyncio.to_thread(launcher.stop,row['component'],row['module'])
-        await health.close();await ingestion.close();await facts.close()
-        await cancel_job(flink,job)
+        try:
+            evidence={
+                'delivery_counts':[dict(row) for row in await b.connection.fetch('select state,reason,count(*) from core.consumer_deliveries group by state,reason')],
+                'recent_deliveries':[dict(row) for row in await b.connection.fetch('select state,reason,failure_reason,retry_attempt_count,reference_json from core.consumer_deliveries order by first_seen_at desc limit 12')],
+                'outbox_counts':[dict(row) for row in await b.connection.fetch('select event_type,publish_status,count(*) from core.outbox_events group by event_type,publish_status')],
+                'signals':[dict(row) for row in await b.connection.fetch('select state,result_json from strategy.paper_signal_runs order by open_time')],
+                'paper_bars':await b.connection.fetchval('select count(*) from trading.paper_market_bars'),
+                'orders':await b.connection.fetchval('select count(*) from trading.orders'),
+                'fills':await b.connection.fetchval('select count(*) from trading.fills'),
+            }
+        except Exception as error:evidence={'evidence_error_class':type(error).__name__}
+        (flink.directory/'paper-database-observations.json').write_text(json.dumps(evidence,default=str,indent=2))
+        try:
+            for row in reversed(started):
+                await asyncio.to_thread(launcher.stop,row['component'],row['module'])
+        finally:
+            await health.close();await ingestion.close();await facts.close()
+            await cancel_job(flink,job)

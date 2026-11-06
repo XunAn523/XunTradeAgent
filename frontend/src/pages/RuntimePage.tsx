@@ -25,6 +25,7 @@ export default function RuntimePage() {
   const runtime = useTaskPolling('runtime', getRuntime, neverEnds);
   const deliveries = useTaskPolling(runtime.value?.mode && runtime.value.mode !== 'LOCAL_DEMO' ? String(offset) : null, getDeliveries, neverEnds);
   const replay = useTaskPolling(params.get('replay'), getConsumerReplay, replayEnded);
+  const flink = runtime.value?.dependencies.find((item) => item.dependency === 'flink')?.job;
   useEffect(() => () => command.current?.abort(), []);
 
   const recover = async () => {
@@ -53,6 +54,7 @@ export default function RuntimePage() {
       <div className="research-table"><table><thead><tr><th>依赖</th><th>状态</th><th>响应（毫秒）</th><th>原因</th></tr></thead><tbody>
         {runtime.value?.dependencies.map((item) => <tr key={item.dependency}><td>{item.dependency}</td><td>{item.required ? item.state : '当前模式不需要'}</td><td>{item.latency_ms ?? '—'}</td><td>{item.error_class ?? '—'}</td></tr>)}
       </tbody></table></div>
+      {flink && <p data-testid="runtime-flink-checkpoint">行情处理运行中 · 已完成 {flink.checkpoints_completed} 次检查点 · 最近完成 {flink.last_checkpoint_at} · 距今 {flink.checkpoint_age_seconds.toFixed(1)} 秒</p>}
       <div className="research-table"><table><thead><tr><th>服务</th><th>状态</th><th>最近心跳距今（秒）</th><th>原因</th></tr></thead><tbody>
         {runtime.value?.workers.map((item) => <tr key={item.component}><td>{workerNames[item.component] ?? item.component}</td><td>{item.required ? item.state : `${item.state}（可选）`}</td><td>{item.age_seconds == null ? '—' : item.age_seconds.toFixed(1)}</td><td>{item.error_class ?? '—'}</td></tr>)}
       </tbody></table></div>

@@ -91,6 +91,23 @@ class SimulatedCrash(BaseException):
 
 @pytest.mark.integration
 @pytest.mark.kafka
+async def test_required_topic_probe_never_creates_a_missing_isolation_topic(broker):
+    from aiokafka.admin import AIOKafkaAdminClient
+    from apps.operations_service.kafka_observation import observe_kafka,KafkaTopicUnavailable
+    missing='xun-validation-missing-'+uuid4().hex
+    admin=AIOKafkaAdminClient(bootstrap_servers=broker,request_timeout_ms=5000)
+    await admin.start()
+    try:
+        assert missing not in await admin.list_topics()
+        assert await observe_kafka(broker,[],required_topics=('market.raw.normalized.v1',))==[]
+        with pytest.raises(KafkaTopicUnavailable):
+            await observe_kafka(broker,[],required_topics=(missing,))
+        assert missing not in await admin.list_topics()
+    finally:await admin.close()
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
 async def test_runtime_probe_checks_real_broker_without_joining_business_group(broker,monkeypatch,tmp_path):
     from apps.market_gateway.config import MarketGatewaySettings
     from apps.mvp_service.config import MvpResearchSettings

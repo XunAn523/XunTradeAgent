@@ -12,7 +12,7 @@
 | 配置 DATABASE_URL 或任一 PostgreSQL 状态后端 | PostgreSQL、当前迁移、产物目录或 S3 bucket |
 | MARKET_CACHE_BACKEND=redis | Redis PING |
 | MARKET_FACT_STORE=clickhouse | ClickHouse SELECT 1 |
-| MARKET_INGESTION_BACKEND=postgres | PostgreSQL、Kafka、ClickHouse、事件发布 worker |
+| MARKET_INGESTION_BACKEND=postgres | PostgreSQL、Kafka、ClickHouse、Flink 作业及检查点、事件发布 worker |
 | TRADING_STATE_BACKEND=postgres | 上述持久化依赖、事件发布和当前消费者组的 Paper 撮合 worker |
 | MVP_RESEARCH_BACKEND=postgres | 版本回测 worker |
 | 上项加 FACTOR_MINING_ENABLED=1 | 因子挖掘 worker |
@@ -61,3 +61,13 @@ python -m apps.trading_service.replay_market_worker
 策略观测统计最近 24 小时的信号、受阻、不可用、失败及新增委托数量；订单 ID 仍只出现在记录中。消费延迟为最近 1000 份业务效果的 PG 提交观测时间减行情闭合时间；成交延迟为最近 1000 份 `0040` 观测的数据库记录时间减闭合时间。均返回 p95 秒数，缺测为 null。这些是行情闭合至处理的总延迟，历史回放会包含历史时间差，不能解释为网络耗时或撮合 CPU 性能。旧成交不补造时间，新增观测与成交同事务。指标增加固定 component 的 Kafka lag/lag_known 和上述 p95，缺测时省略数值。
 
 健康、恢复、实际积压、信号与成交观测已经具备组件测试；完整 Kafka/Flink/ClickHouse/Paper 故障矩阵仍继续联合验证。Flink 的存活和 checkpoint 不由这五类心跳代表。回退可保留新增表和索引并暂停自动绑定；`0036` 的消费写入兼容边界继续生效，不与旧消费程序混跑。
+
+## Flink 作业与检查点
+
+采集模式额外读取 `FLINK_REST_URL`（默认 `http://localhost:8082`，对应开发 compose 端口）。只读 `/jobs/overview` 及目标作业的 `/checkpoints`，不提交、取消或重启作业。URL 不接受嵌入凭据、query 或 fragment；本地配置文件只读取明确允许的这个键。演示/纯研究模式不探测 Flink。
+
+必须恰有一个非终态的 `xuntradeagent-market-bar-normalizer-v1`，且为 RUNNING；同名作业重复运行、RESTARTING、缺失或已失败均未就绪。历史已停止/失败的作业不冒充当前实例。当前作业至少有一次 COMPLETED 检查点，完成时间距今不超过 120 秒，未来偏移不超过 5 秒；无检查点和陈旧检查点分别报告明确的异常类。首次启动等待第一份成功检查点后才可能 ready。
+
+每个 REST 请求限制一秒和 1 MiB，逐段读取按绝对期限约束，持续慢速返回字节也不能无限续期；全部探测仍有原 2.5 秒总预算。公开 job 摘要只含作业身份、运行状态、成功次数及最后完成时点/年龄，不含 savepoint/checkpoint 文件路径。状态页展示已确认的检查点，失败后不保留旧摘要冒充当前状态。指标增加 `xuntrade_runtime_flink_checkpoint_age_seconds` 和 `xuntrade_runtime_flink_checkpoints_completed`，不可用时省略数值；原 dependency_up 的 flink 项为零。
+
+Kafka 探测同时要求 `market.raw.rejected.v1` 存在且分区 leader 可读；缺失时只报告不可用，metadata 明确禁止自动创建，也不会用新消费者组产生偏移。详细输入隔离与部署顺序见[原始输入合同](normalizer-input.md)。此处没有把隔离主题的保留条数称为未处理积压，也没有把健康失败当作自动撤销既有订单的指令。
