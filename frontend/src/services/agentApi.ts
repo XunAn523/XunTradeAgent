@@ -2,7 +2,7 @@ import type { CanonicalMarketBar, CanonicalTimeframe } from './marketApi';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
-import { ApiError as AgentApiError, requestJson as request } from './http';
+import { ApiError as AgentApiError, requestJson as request, bodyCommandJson } from './http';
 import { AgentEventParser } from './agentEventStream';
 export { AgentApiError };
 
@@ -161,13 +161,25 @@ export function createAgentRun(workspaceId: string, payload: {
   objective: string;
   parent_run_id?: string | null;
   model_provider_id?: string;
-  idempotency_key: string;
+  idempotency_key?: string;
 }, signal?: AbortSignal): Promise<{ created: boolean; run: AgentRun }> {
-  return request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/runs`, {
+  const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/runs`;
+  const valid = (value: unknown) => {
+    const receipt = value as { created?: unknown; run?: Partial<AgentRun> } | null;
+    const run = receipt?.run;
+    return typeof receipt?.created === 'boolean' && typeof run?.run_id === 'string' && Boolean(run.run_id)
+      && typeof run.state === 'string' && run.workspace_id === workspaceId && run.mode === payload.mode
+      && run.snapshot?.snapshot_id === payload.snapshot_id && run.snapshot?.snapshot_hash === payload.snapshot_hash;
+  };
+  if (payload.idempotency_key === undefined) return bodyCommandJson(path, payload, signal, valid);
+  return request<{ created: boolean; run: AgentRun }>(path, {
     method: 'POST',
     signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+  }).then((receipt) => {
+    if (!valid(receipt)) throw new AgentApiError('API 返回了不匹配的 Agent 运行收据。', 0, 'API_COMMAND_ACK_INVALID');
+    return receipt;
   });
 }
 

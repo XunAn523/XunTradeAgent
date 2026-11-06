@@ -383,7 +383,6 @@ export default function ResearchRunPage() {
         snapshot_hash: snapshot.snapshot_hash,
         objective: objective.trim(),
         model_provider_id: selectedModelProviderId || undefined,
-        idempotency_key: crypto.randomUUID(),
       });
       setRun(response.run);
       setEvents([]);

@@ -30,7 +30,7 @@ export async function requestJson<T>(path: string, init: RequestInit = {}): Prom
   try { return await response.json() as T; }
   catch (error) {
     if (init.signal?.aborted) throw new DOMException('请求已取消', 'AbortError');
-    if (error instanceof DOMException && error.name === 'AbortError') throw new ApiError('请求超时，可重试同一操作。', 0);
+    if (error instanceof DOMException && ['AbortError', 'TimeoutError'].includes(error.name)) throw new ApiError('请求超时，可重试同一操作。', 0);
     throw new ApiError('API 返回了无效的 JSON 响应。', 0);
   }
 }
@@ -80,11 +80,24 @@ function commandKey(path: string, body: string) {
   return { name, value };
 }
 
-export async function commandJson<T>(path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+async function sendCommand<T>(path: string, payload: unknown, signal: AbortSignal | undefined, bodyKey: boolean,
+  validate?: (value: unknown) => boolean): Promise<T> {
   const body = canonicalBody(payload);
   const { name, value } = commandKey(path, body);
+  const wire = bodyKey ? canonicalBody({ ...(payload as Record<string, unknown>), idempotency_key: value.key }) : body;
   const result = await requestJson<T>(path, { method: 'POST', signal,
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': value.key }, body });
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': value.key }, body: wire });
+  if (validate && !validate(result)) throw new ApiError('API 返回了不匹配的操作收据。', 0, 'API_COMMAND_ACK_INVALID');
   storePending(name, pendingCommands(name).filter((item) => item.key !== value.key));
   return result;
+}
+
+export function commandJson<T>(path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+  return sendCommand(path, payload, signal, false);
+}
+
+/** Agent's existing contract carries the same stable key in its JSON body. */
+export function bodyCommandJson<T>(path: string, payload: Record<string, unknown>, signal?: AbortSignal,
+  validate?: (value: unknown) => boolean): Promise<T> {
+  return sendCommand(path, payload, signal, true, validate);
 }
