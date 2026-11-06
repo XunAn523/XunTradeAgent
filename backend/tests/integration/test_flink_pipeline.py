@@ -180,7 +180,7 @@ async def test_real_v2_savepoint_upgrade_and_raw_quarantine(flink,pipeline_topic
         await producer.stop();await closed.stop();await rejected.stop();await store.close()
 
 
-async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,*,directory,clickhouse_url,fault_mode=None):
+async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,*,directory,clickhouse_url,fault_mode=None,services=None):
     from apps.operations_service.bootstrap import RuntimeOperations
     from apps.operations_service.kafka_observation import observe_kafka
     from platforms.data_hub.adapters.repositories.postgres.market_ingestion_repository import PostgresMarketIngestionRepository
@@ -246,6 +246,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         'FLINK_REST_URL':'http://127.0.0.1:8081','OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
     if fault_mode:environment['OUTBOX_LEASE_SECONDS']='1'
     if fault_mode=='invalid-notifications':environment['PAPER_FACT_MAX_ATTEMPTS']='1'
+    if fault_mode=='kafka-outage':environment['OUTBOX_SEND_TIMEOUT_SECONDS']='1'
     for key,value in environment.items():monkeypatch.setenv(key,value)
     plan=runtime_plan()
     assert len(plan['workers'])==5 and plan['mode']=='PAPER'
@@ -259,6 +260,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
     cleanup.push_async_callback(ingestion.close)
     cleanup.push_async_callback(health.close)
     started=[]
+    fault=None
     try:
         for row in plan['workers']:
             started.append(row)
@@ -282,16 +284,18 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
             return await b.connection.fetchval('select count(*) from trading.paper_market_bars')==300
         await wait_until(seed_processed,seconds=120)
         assert await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==0
-        fault=None
         paused=fault_mode in {'paused-strategy','paused-binding'}
         expected_signals=3 if paused else 4
         expected_quarantine=3 if fault_mode=='invalid-notifications' else 0
         if fault_mode:
             from tests.paper_pipeline_faults import PaperPipelineFault
             from tests.paper_pipeline_policy_faults import PaperPolicyFault
+            from tests.paper_pipeline_outages import PaperDependencyOutage
             context={'connection':b.connection,'database':fresh_database_url,'broker':pipeline_topics,
                 'directory':directory,'launcher':launcher,'plan':plan,'bars':bars,'cleanup':cleanup,'facts':facts}
             if fault_mode in PaperPipelineFault.MODES:fault=PaperPipelineFault(fault_mode,**context)
+            elif fault_mode in PaperDependencyOutage.MODES:
+                fault=PaperDependencyOutage(fault_mode,**context,services=services,api=api)
             else:fault=PaperPolicyFault(fault_mode,**context,seed_bars=f1_fixture.bars,binding=binding,authoring=b.authoring,
                 bindings=b.service,library=library,new_publication=new_publication)
         for index,bar in enumerate(bars):
@@ -373,17 +377,23 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
             'orders':2,'fills':3,'net_quantity':9900,'cash':str(cash),'cash_ledger':str(cash),
             'checkpoints_completed':checkpoint['counts']['completed'],'initial_readiness':initial,'final_readiness':final},indent=2))
     finally:
+        restore_error=None
+        if fault is not None and hasattr(fault,'restore'):
+            try:await fault.restore()
+            except Exception as error:restore_error=type(error).__name__
         try:
-            evidence={
-                'delivery_counts':[dict(row) for row in await b.connection.fetch('select state,reason,count(*) from core.consumer_deliveries group by state,reason')],
-                'recent_deliveries':[dict(row) for row in await b.connection.fetch('select state,reason,failure_reason,retry_attempt_count,reference_json from core.consumer_deliveries order by first_seen_at desc limit 12')],
-                'outbox_counts':[dict(row) for row in await b.connection.fetch('select event_type,publish_status,count(*) from core.outbox_events group by event_type,publish_status')],
-                'signals':[dict(row) for row in await b.connection.fetch('select state,result_json from strategy.paper_signal_runs order by open_time')],
-                'paper_bars':await b.connection.fetchval('select count(*) from trading.paper_market_bars'),
-                'orders':await b.connection.fetchval('select count(*) from trading.orders'),
-                'fills':await b.connection.fetchval('select count(*) from trading.fills'),
-            }
+            async with asyncio.timeout(5):
+                evidence={
+                    'delivery_counts':[dict(row) for row in await b.connection.fetch('select state,reason,count(*) from core.consumer_deliveries group by state,reason')],
+                    'recent_deliveries':[dict(row) for row in await b.connection.fetch('select state,reason,failure_reason,retry_attempt_count,reference_json from core.consumer_deliveries order by first_seen_at desc limit 12')],
+                    'outbox_counts':[dict(row) for row in await b.connection.fetch('select event_type,publish_status,count(*) from core.outbox_events group by event_type,publish_status')],
+                    'signals':[dict(row) for row in await b.connection.fetch('select state,result_json from strategy.paper_signal_runs order by open_time')],
+                    'paper_bars':await b.connection.fetchval('select count(*) from trading.paper_market_bars'),
+                    'orders':await b.connection.fetchval('select count(*) from trading.orders'),
+                    'fills':await b.connection.fetchval('select count(*) from trading.fills'),
+                }
         except Exception as error:evidence={'evidence_error_class':type(error).__name__}
+        if restore_error:evidence['restore_error_class']=restore_error
         (directory/'paper-database-observations.json').write_text(json.dumps(evidence,default=str,indent=2))
         await cleanup.aclose()
 
@@ -393,7 +403,8 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
 @pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
 @pytest.mark.parametrize('case',['baseline','fresh-owned-market-services','claim-before-send','ack-before-mark','stale-publisher',
     'commit-before-ack','projection-late','before-financial-commit','duplicate-dispatch',
-    'invalid-notifications','paused-strategy','paused-binding','revoked-research','new-factor-revision'])
+    'invalid-notifications','paused-strategy','paused-binding','revoked-research','new-factor-revision',
+    'kafka-outage','clickhouse-outage','postgres-outage'])
 async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
         flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,case):
     from tests.pipeline_market_services import IsolatedMarketServices
@@ -410,6 +421,6 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         await run_paper_case(flink,services.bootstrap if services else pipeline_topics,bindings,mined,f1_fixture,
             fresh_database_url,monkeypatch,directory=directory,
             clickhouse_url=services.clickhouse_url if services else 'http://127.0.0.1:18123',
-            fault_mode=case if case not in {'baseline','fresh-owned-market-services'} else None)
+            fault_mode=case if case not in {'baseline','fresh-owned-market-services'} else None,services=services)
     finally:
         if services:await asyncio.to_thread(services.close)

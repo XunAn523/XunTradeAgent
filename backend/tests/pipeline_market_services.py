@@ -13,6 +13,35 @@ from uuid import uuid4
 from tests.flink_pipeline_support import BACKEND,command
 
 
+class OwnedPostgresService:
+    """Only the exact ephemeral service ID supplied by this labelled CI job."""
+    def __init__(self):
+        if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('XUNTRADE_TEST_PIPELINE_REQUIRED')!='1':
+            raise RuntimeError('PostgreSQL fault requires the dedicated isolated CI job')
+        self.identifier=os.getenv('XUNTRADE_TEST_POSTGRES_CONTAINER','')
+        self.run_id=os.getenv('GITHUB_RUN_ID','')
+        import re
+        if not re.fullmatch('[0-9a-f]{64}',self.identifier) or not self.run_id.isdigit():
+            raise RuntimeError('PostgreSQL fault requires an explicit CI service identity')
+
+    def owned(self):
+        details=json.loads(command('docker','inspect',self.identifier))[0]
+        labels=details.get('Config',{}).get('Labels') or {}
+        environment=details.get('Config',{}).get('Env',[])
+        ports=details.get('HostConfig',{}).get('PortBindings',{}).get('5432/tcp') or []
+        if (details.get('Id')!=self.identifier or labels.get('xuntrade.validation-run')!=self.run_id
+                or not any(value.startswith('POSTGRES_DB=xuntradeagent_test_') for value in environment)
+                or not any(value.get('HostPort')=='55432' for value in ports)):
+            raise RuntimeError('PostgreSQL service ownership changed; no service was changed')
+        return details
+
+    def pause(self):
+        self.owned();command('docker','pause',self.identifier,timeout=15)
+
+    def restore(self):
+        if self.owned()['State'].get('Paused'):command('docker','unpause',self.identifier,timeout=15)
+
+
 class IsolatedMarketServices:
     bootstrap='127.0.0.1:19096'
     clickhouse_url='http://127.0.0.1:18124'

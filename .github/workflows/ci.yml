@@ -237,7 +237,7 @@ jobs:
   flink-paper-pipeline:
     name: Real Flink and Paper pipeline
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -248,6 +248,7 @@ jobs:
         ports: ["55432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres -d xuntradeagent_test_pipeline"
+          --label xuntrade.validation-run=${{ github.run_id }}
           --health-interval 5s --health-timeout 3s --health-retries 20
       clickhouse:
         image: clickhouse/clickhouse-server:24.8
@@ -288,6 +289,7 @@ jobs:
       XUNTRADE_TEST_KAFKA_ISOLATED: "1"
       XUNTRADE_TEST_CLICKHOUSE_URL: http://127.0.0.1:18123
       XUNTRADE_TEST_PIPELINE_REQUIRED: "1"
+      XUNTRADE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
       CLICKHOUSE_URL: http://127.0.0.1:18123
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: test-only
@@ -316,7 +318,7 @@ jobs:
       - run: uv sync --locked --extra dev --extra events --extra storage
       - run: uv run --no-sync python -m scripts.migrate_clickhouse
       - run: uv run --no-sync python -m pytest -q tests/integration/test_flink_pipeline.py
-        timeout-minutes: 15
+        timeout-minutes: 25
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
