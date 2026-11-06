@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 
-from tests.flink_pipeline_support import BACKEND,FlinkCluster
+from tests.flink_pipeline_support import BACKEND,FlinkCluster,source_has_checkpointed_records
 from tests.integration.test_kafka_consumption import broker,receiver
 from tests.integration.test_paper_strategy_bindings import bindings,publish
 from tests.integration.test_factor_library import mined
@@ -26,7 +26,14 @@ def pipeline_required():
         pytest.skip('Requires the dedicated real Flink pipeline CI job')
     assert os.getenv('GITHUB_ACTIONS')=='true'
     assert os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')=='1'
+    assert os.getenv('XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS')=='127.0.0.1:19094'
+    from urllib.parse import urlsplit
+    database=urlsplit(os.getenv('XUNTRADE_TEST_DATABASE_URL',''))
+    assert database.hostname=='127.0.0.1' and database.port==55432 and database.path.startswith('/xuntradeagent_test_')
     assert os.getenv('XUNTRADE_TEST_CLICKHOUSE_URL')=='http://127.0.0.1:18123'
+    import importlib.util
+    for module in ('aiokafka','asyncpg','pyarrow','clickhouse_connect','jsonschema'):
+        assert importlib.util.find_spec(module) is not None,'Missing required pipeline dependency: '+module
 
 
 @pytest.fixture(scope='module')
@@ -207,7 +214,8 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
     job=await asyncio.to_thread(flink.run,BACKEND/'jobs/flink/normalize-bars/target/normalize-bars.jar',group=normalizer)
     async def caught_up():
         rows=await observe_kafka(pipeline_topics,[('flink-normalizer',normalizer,'market.raw.normalized.v1')])
-        return rows[0]['state']=='KNOWN' and rows[0]['lag_records']==0
+        (flink.directory/'source-checkpoint-observation.json').write_text(json.dumps(rows,indent=2))
+        return source_has_checkpointed_records(rows[0])
     await wait_until(caught_up)
     # Initialize only this new random group, before the production subscriber starts.
     initialization,partitions=await receiver(pipeline_topics,group)

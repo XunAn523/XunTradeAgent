@@ -116,14 +116,14 @@ class ClickHouseMarketFactStore:
             filters.append("revision = {revision:UInt32}")
             parameters["revision"] = revision
         if start_at is not None:
-            # clickhouse-connect accepts the value as UTC.  Keeping the
-            # parameter type timezone-free avoids an invalid named-parameter
-            # declaration on ClickHouse 24.x.
-            filters.append("open_time >= {start_at:DateTime64(3)}")
-            parameters["start_at"] = start_at
+            # Preserve query precision independently of the millisecond facts.
+            # Ordinary datetime binding drops subseconds; the driver's _64 path
+            # plus a microsecond parameter keeps exclusive seed+1us boundaries.
+            filters.append("open_time >= {start_at:DateTime64(6)}")
+            parameters["start_at_64"] = start_at
         if end_at is not None:
-            filters.append("open_time <= {end_at:DateTime64(3)}")
-            parameters["end_at"] = end_at
+            filters.append("open_time <= {end_at:DateTime64(6)}")
+            parameters["end_at_64"] = end_at
         where = " and ".join(filters)
         query = f"""
             select * from (

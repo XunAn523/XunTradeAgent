@@ -73,3 +73,9 @@ HOLD、不可用信号和已经覆盖的目标不创建订单；冲突方向的�
 普通待成交订单可撤销剩余量，已发生成交与现金流水保留；保护单仍由保护规则管理。管理页面请求串行、切换取消、隐藏暂停；交易历史旧接口的完整分页整理继续由 S08 完成。
 
 目前通过的组件证据包含真实 PG、真实 Kafka、实际 F1 公式、财务账本、界面管理及积压/延迟观测；完整 Flink/ClickHouse 联合故障基线继续实施，S07 保持“实施中”。
+
+## 历史查询边界的精度
+
+种子与后续事实拼接使用 `start_at=种子最后 open_time+1 微秒` 的包含式下界，不能再次读入种子末根。虽然事实存储为 DateTime64(3)，查询参数必须以 DateTime64(6) 保留边界，并采用锁定 clickhouse-connect 的 `_64` datetime 绑定；普通 datetime 参数会格式化为整秒，单纯增加 SQL 类型精度不能修复。上界同样保留微秒和实际时区对应的 UTC 时点。做法参见 [ClickHouse 官方驱动参数说明](https://github.com/ClickHouse/clickhouse-docs/blob/main/docs/integrations/language-clients/python/driver-api.md#parameters-argument)。
+
+该调整不增加事实精度、不修改旧快照或 immutable bar，仍逐根核对登记日历和完整历史；不能删除重复根或忽略日历差异来绕过错误。真实存储回归检查种子后 1 微秒、后一根前 1 微秒、空区间、精确毫秒及 UTC/+08 同一时点。

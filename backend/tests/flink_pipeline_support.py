@@ -16,6 +16,13 @@ IMAGE = 'flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f
 LEGACY_COMMIT = '6faf29c0461d16f7eeefa4b609c735347be16317'
 
 
+def source_has_checkpointed_records(stream):
+    """An untouched empty partition has no record to checkpoint; keep its lag unknown."""
+    return bool(stream['partitions']) and all(
+        row['state']=='KNOWN' and row['lag_records']==0 or row['state']=='UNINITIALIZED'
+        and row['beginning_offset']==row['end_offset']==0 for row in stream['partitions'])
+
+
 def command(*args, timeout=180, cwd=None):
     return subprocess.run(args, cwd=cwd or BACKEND, check=True, capture_output=True,
                           text=True, timeout=timeout).stdout.strip()

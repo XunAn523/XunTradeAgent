@@ -1,6 +1,7 @@
 """Source and revision identity against a dedicated ClickHouse service."""
 from dataclasses import replace
 from decimal import Decimal
+from datetime import timedelta,timezone
 import os
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -55,3 +56,30 @@ async def test_history_keeps_source_revision_and_nullable_values() -> None:
     assert not missing.bars
     assert list(read_a.high_watermark.values()) == [1, 2, 1]
     await store.close()
+
+
+@pytest.mark.integration
+async def test_millisecond_facts_keep_exact_microsecond_query_boundaries():
+    url=os.getenv('XUNTRADE_TEST_CLICKHOUSE_URL','')
+    if not url:pytest.skip('An isolated ClickHouse service is required')
+    assert url=='http://127.0.0.1:18123'
+    pytest.importorskip('clickhouse_connect')
+    instrument='EQUITY:TEST:'+uuid4().hex
+    base=AnalysisInputGateway._builtin_replay_bars(instrument,CanonicalTimeframe.D1,1)[0]
+    bars=tuple(replace(base,open_time=base.open_time+timedelta(microseconds=value)) for value in (123000,124000,125000))
+    store=ClickHouseMarketFactStore(url,'default','test-only')
+    try:
+        await store.append_bar_revisions(asset_class=AssetClass.EQUITY,bars=bars)
+        scope={'provider_id':base.source.provider_id,'instrument_id':instrument,'timeframe':'1d','limit':10}
+        following=await store.read_closed_bars(**scope,start_at=bars[0].open_time+timedelta(microseconds=1))
+        assert [row.open_time for row in following.bars]==[bar.open_time for bar in bars[1:]]
+        preceding=await store.read_closed_bars(**scope,end_at=bars[1].open_time-timedelta(microseconds=1))
+        assert [row.open_time for row in preceding.bars]==[bars[0].open_time]
+        between=await store.read_closed_bars(**scope,start_at=bars[0].open_time+timedelta(microseconds=1),
+            end_at=bars[1].open_time-timedelta(microseconds=1))
+        assert not between.bars
+        for offset in (0,8):
+            instant=bars[1].open_time.astimezone(timezone(timedelta(hours=offset)))
+            exact=await store.read_closed_bars(**scope,start_at=instant,end_at=instant)
+            assert [row.open_time for row in exact.bars]==[bars[1].open_time]
+    finally:await store.close()

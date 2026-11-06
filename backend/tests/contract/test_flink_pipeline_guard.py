@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from tests.flink_pipeline_support import FlinkCluster
+from tests.flink_pipeline_support import FlinkCluster,source_has_checkpointed_records
 
 
 def test_cluster_refuses_non_ci_or_non_dedicated_environment(tmp_path,monkeypatch):
@@ -13,6 +13,18 @@ def test_cluster_refuses_non_ci_or_non_dedicated_environment(tmp_path,monkeypatc
     monkeypatch.setenv('GITHUB_ACTIONS','true')
     monkeypatch.setenv('XUNTRADE_TEST_PIPELINE_REQUIRED','0')
     with pytest.raises(RuntimeError,match='dedicated isolated CI'):FlinkCluster(tmp_path)
+
+
+@pytest.mark.parametrize('state,begin,end,committed,expected',[
+    ('UNINITIALIZED',0,0,None,True),('UNINITIALIZED',0,1,None,False),('UNINITIALIZED',3,3,None,False),
+    ('KNOWN',0,3,3,True),('KNOWN',0,3,2,False),('OUT_OF_RANGE',0,0,1,False),
+])
+def test_source_wait_keeps_unknown_empty_partitions_distinct_from_unread_records(state,begin,end,committed,expected):
+    row={'state':state,'beginning_offset':begin,'end_offset':end,'committed_offset':committed,
+        'lag_records':end-committed if state=='KNOWN' else None}
+    assert source_has_checkpointed_records({'partitions':[row]}) is expected
+    assert row['committed_offset']==committed and (row['lag_records'] is None)==(state!='KNOWN')
+    assert source_has_checkpointed_records({'partitions':[]}) is False
 
 
 def cluster(tmp_path,monkeypatch):

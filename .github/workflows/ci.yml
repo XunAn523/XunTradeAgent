@@ -176,7 +176,7 @@ jobs:
           version: "0.13.7"
       - run: uv sync --locked --extra dev --extra storage
       - run: uv run --no-sync python -m scripts.migrate_clickhouse
-      - run: uv run --no-sync python -m pytest -q tests/integration/test_history_source_isolation.py
+      - run: uv run --no-sync python -m pytest -q tests/integration/test_history_source_isolation.py tests/contract/test_clickhouse_time_bounds.py
 
   kafka-consumption:
     runs-on: ubuntu-latest
