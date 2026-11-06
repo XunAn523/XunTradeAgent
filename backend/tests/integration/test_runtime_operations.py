@@ -120,7 +120,7 @@ async def test_http_recovery_is_queued_with_original_request_identity(consumptio
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('fresh_database_url',['0036'],indirect=True)
+@pytest.mark.parametrize('fresh_database_url',['0036','0037'],indirect=True)
 async def test_database_without_runtime_migration_is_not_ready(fresh_database_url,tmp_path):
     service=operations(fresh_database_url,tmp_path)
     try:

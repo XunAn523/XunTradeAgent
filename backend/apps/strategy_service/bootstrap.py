@@ -11,6 +11,7 @@ from platforms.strategy_hub.application.authoring_service import (
 )
 from platforms.shared.runtime.database import resolve_database_url
 from platforms.strategy_hub.application.runtime_service import UserStrategyRuntimeService
+from platforms.trading_hub.application.paper_strategy_bindings import PaperStrategyBindings
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,8 +19,11 @@ class StrategyAuthoringServices:
     authoring: MemoryUserStrategyAuthoringService | PostgresUserStrategyAuthoringService
     runtime: UserStrategyRuntimeService | None = None
     evaluation_enabled: bool = True
+    paper_bindings: PaperStrategyBindings | None = None
 
     async def close(self) -> None:
+        if self.paper_bindings is not None:
+            await self.paper_bindings.close()
         if self.runtime is not None:
             await self.runtime.close()
         await self.authoring.close()
@@ -38,4 +42,10 @@ def build_strategy_authoring_services(snapshots=None, factor_library=None) -> St
     if switch not in {"0", "1", "true", "false"}:
         raise ValueError("USER_STRATEGY_EVALUATION_ENABLED must be 0 or 1")
     runtime = UserStrategyRuntimeService(database_url=database_url, authoring=authoring, snapshots=snapshots,factor_library=factor_library) if backend == "postgres" and snapshots is not None else None
-    return StrategyAuthoringServices(authoring=authoring, runtime=runtime, evaluation_enabled=switch in {"1", "true"})
+    routing=os.getenv('PAPER_STRATEGY_ROUTING_ENABLED','0').casefold()
+    if routing not in {'0','1','true','false'}:
+        raise ValueError('PAPER_STRATEGY_ROUTING_ENABLED must be 0 or 1')
+    persistent=backend=='postgres' and snapshots is not None
+    enabled=routing in {'1','true'} and persistent and os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres' and factor_library is not None
+    bindings=PaperStrategyBindings(database_url,authoring=authoring,snapshots=snapshots,factor_library=factor_library,enabled=enabled) if persistent else None
+    return StrategyAuthoringServices(authoring=authoring,runtime=runtime,evaluation_enabled=switch in {'1','true'},paper_bindings=bindings)

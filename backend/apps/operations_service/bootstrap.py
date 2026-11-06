@@ -28,14 +28,15 @@ class RuntimeOperations:
         self.research=research or MvpResearchSettings.from_environment()
         self.consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1')
         self.paper=os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres'
-        self.events=self.paper or self.market.market_ingestion_backend=='postgres' or self.flag('EVENT_PUBLISHING_ENABLED')
+        self.routing=self.flag('PAPER_STRATEGY_ROUTING_ENABLED')
+        self.events=self.paper or self.routing or self.market.market_ingestion_backend=='postgres' or self.flag('EVENT_PUBLISHING_ENABLED')
         self.research_enabled=self.research.backend=='postgres'
         self.mining=self.research_enabled and self.flag('FACTOR_MINING_ENABLED')
         self.replay_enabled=self.paper and self.flag('CONSUMER_REPLAY_ENABLED')
         self.pg=bool(self.research.database_url) or self.events or self.research_enabled or any(os.getenv(key,'').casefold()=='postgres' for key in
             ('CATALOG_BACKEND','WATCHLIST_BACKEND','MARKET_INGESTION_BACKEND','AGENT_RUN_BACKEND','TRADING_STATE_BACKEND','STRATEGY_STATE_BACKEND','MVP_RESEARCH_BACKEND'))
         self.required={'postgres':self.pg,'redis':self.market.cache_backend=='redis',
-            'clickhouse':self.paper or self.market.market_fact_store=='clickhouse' or self.market.market_ingestion_backend=='postgres',
+            'clickhouse':self.paper or self.routing or self.market.market_fact_store=='clickhouse' or self.market.market_ingestion_backend=='postgres',
             'kafka':self.events,'artifacts':self.pg}
         self.repository=RuntimeStatusRepository(self.research.database_url,self.consumer_name) if self.pg else None
         self.replays=PostgresConsumerReplayRepository(self.research.database_url,consumer_name=self.consumer_name) if self.pg else None
@@ -81,7 +82,7 @@ class RuntimeOperations:
                 except Exception as error:
                     pg=next(row for row in dependencies if row['dependency']=='postgres')
                     pg.update(state='UNAVAILABLE',error_class=type(error).__name__)
-            required_workers={'outbox-publisher':self.events,'paper-matching':self.paper,'consumer-replay':self.replay_enabled,
+            required_workers={'outbox-publisher':self.events,'paper-matching':self.paper or self.routing,'consumer-replay':self.replay_enabled,
                 'factor-mining':self.mining,'versioned-backtest':self.research_enabled}
             if statistics and statistics['replays']['queued']+statistics['replays']['running']:
                 required_workers['consumer-replay']=True
@@ -104,12 +105,15 @@ class RuntimeOperations:
             return deepcopy(result)
 
     async def _postgres(self):
+        if self.routing and (not self.paper or not self.research_enabled or os.getenv('STRATEGY_STATE_BACKEND',self.research.backend).casefold()!='postgres'):
+            raise RuntimeNotEnabled('Automatic Paper routing requires PostgreSQL strategy, research and trading backends')
         if not self.research.database_url:
             raise RuntimeNotEnabled('PostgreSQL is required by the selected mode')
         import asyncpg
         connection=await asyncpg.connect(self.research.database_url,timeout=1,command_timeout=1)
         try:
-            if await connection.fetchval("select to_regclass('core.worker_heartbeats')") is None:
+            if not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
+                array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands']) name"""):
                 raise RuntimeSchemaMissing('Apply the current runtime migrations')
             await connection.fetchval('select 1')
         finally:

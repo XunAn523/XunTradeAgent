@@ -25,7 +25,7 @@ async def fresh_database_url(request):
         try:
             migrations = Path(__file__).resolve().parents[2] / "migrations"
             migration_limit=getattr(request,'param',None)
-            assert migration_limit is None or migration_limit in {'0032','0034','0036'}
+            assert migration_limit is None or migration_limit in {'0032','0034','0036','0037'}
             for path in sorted(migrations.glob("*.sql")):
                 if migration_limit is not None and path.name[:4]>migration_limit:
                     continue

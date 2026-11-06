@@ -58,3 +58,17 @@ async def test_readiness_failures_are_redacted_but_liveness_stays_available(monk
             assert 'SECRET_USER' not in result.text and 'SECRET_PASSWORD' not in result.text
             assert result.json()['queues']['outbox'] is None
             assert (await client.get('/healthz')).status_code==200
+
+
+async def test_automatic_routing_flag_cannot_report_ready_with_memory_backends(monkeypatch,tmp_path):
+    monkeypatch.setenv('PAPER_STRATEGY_ROUTING_ENABLED','1')
+    service=RuntimeOperations(MarketGatewaySettings(),MvpResearchSettings(artifact_local_dir=tmp_path),cache_seconds=0)
+    async def available():pass
+    service.probes.update({name:available for name in service.probes if name!='postgres'})
+    try:
+        result=await service.status()
+        assert result['status']=='not_ready'
+        assert next(row for row in result['dependencies'] if row['dependency']=='postgres')['error_class']=='RuntimeNotEnabled'
+        assert next(row for row in result['workers'] if row['component']=='paper-matching')['required']
+    finally:
+        await service.close()

@@ -4,6 +4,8 @@
 
 迁移 `0037` 后，`GET /healthz` 只证明 API 进程能响应，继续返回 200。`GET /readyz` 根据当前配置检查必要依赖及独立 worker，满足条件返回 200，否则返回 503。`GET /v1/runtime/status` 始终以 200 返回同一份状态，便于界面展示阻塞位置；读取失败仍遵守 HTTP 错误协议。
 
+当前应用还读取 `0038` 的固定策略绑定及命令表，就绪检查要求它们存在；升级应执行全部迁移，不能只建心跳表便报告就绪。
+
 | 配置 | 必要依赖 / worker |
 | --- | --- |
 | 默认内存演示，无 DATABASE_URL | 外部依赖不需要，不发起探测 |
@@ -16,6 +18,7 @@
 | 上项加 FACTOR_MINING_ENABLED=1 | 因子挖掘 worker |
 | EVENT_PUBLISHING_ENABLED=1 | Kafka、PostgreSQL、事件发布 worker，可显式声明其他生产者 |
 | CONSUMER_REPLAY_ENABLED=1 且 Paper 模式，或已有 QUEUED/RUNNING 恢复请求 | 当前消费者组的独立恢复 worker |
+| PAPER_STRATEGY_ROUTING_ENABLED=1 | PostgreSQL 策略/研究/交易后端、Kafka、ClickHouse、发布与撮合 worker；后端配置不全不报告就绪 |
 
 存在数据库 URL 时，快照服务会使用持久化，因此不能仅凭其他后端为 memory 而忽略数据库依赖。模式名为 LOCAL_DEMO、PERSISTENT、RESEARCH 或 PAPER。PAPER 仍只指模拟账户。
 

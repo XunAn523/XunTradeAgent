@@ -28,6 +28,7 @@ from apps.api.src.routers.backtests import router as backtests_router
 from apps.backtest_service.bootstrap import build_backtest_repository
 from apps.operations_service.bootstrap import RuntimeOperations
 from apps.api.src.routers.operations import router as operations_router
+from apps.api.src.routers.paper_strategies import router as paper_strategies_router
 from platforms.shared.kernel.errors import DataHubError
 
 
@@ -93,6 +94,7 @@ def create_app() -> FastAPI:
     app.include_router(factor_mining_router)
     app.include_router(backtests_router)
     app.include_router(operations_router)
+    app.include_router(paper_strategies_router)
     return app
 
 

@@ -119,6 +119,8 @@ F1 已接通规范快照、五类有限模板、独立进程搜索/验证、去�
 
 默认 `FACTOR_MINING_ENABLED=0`。启用 PostgreSQL、执行现有全部迁移、配置产物存储后，分别启动 API 与 `python -m apps.factor_mining_service.worker`；回测另启 `python -m apps.backtest_service.worker`。API 不隐式启动计算。正式研究还需要匹配的交易日历、来源与单位证明，以及至少 120/40/40 个有效样本。
 
+Paper 固定修订启用使用 `/v1/paper-strategies` 与 `0038`，默认 `PAPER_STRATEGY_ROUTING_ENABLED=0`。旧路由预览不自动升级；新命令需明确修订及已校验历史快照，固定账户、版本和批准时点。当前绑定/差额组件已交付，消费自动委托继续接入，见[路由合同](../docs/development/paper-strategy-routing.md)。
+
 旧 `/v1/factor-runs` 的确定性基线新结果为 DRAFT/LEGACY/NOT_RUN，旧状态及报告保持读取，旧发布接口不能绕过 F1 报告门槛。AlphaMaster 为 NOT_ENABLED，不因依赖就绪而启用新搜索。完整请求、分页、预算、发布与回退见 [F1 合同](../docs/development/factor-mining-contract.md)。
 
 实施见[第五步方案](../docs/development/optimization/05-factor-runtime-consistency.md)，验证见[因子挖掘验收清单](../docs/development/factor-mining-acceptance.md)。
