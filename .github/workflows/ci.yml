@@ -17,6 +17,7 @@ jobs:
   flink:
     name: Flink (${{ matrix.os }})
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -35,25 +36,9 @@ jobs:
           cache: maven
           cache-dependency-path: backend/jobs/flink/normalize-bars/pom.xml
       - name: Install checksum-verified Maven 3.10.0
-        shell: python
-        run: |
-          import hashlib, os, urllib.request, zipfile
-          from pathlib import Path
-          root = (Path(os.environ['RUNNER_TEMP']) / 'xuntrade-maven-3.10.0').resolve()
-          root.mkdir(parents=True, exist_ok=True)
-          data = urllib.request.urlopen('https://archive.apache.org/dist/maven/maven-3/3.10.0/binaries/apache-maven-3.10.0-bin.zip', timeout=30).read()
-          expected = '22d31676d5b92ed53308c19ecded3245d0efd0cddfec51ec7bab62f4f13ad70ddddceff8e62940e0e8e2421f3cde8106737f4becec0aa034ffeff2a754e88337'
-          assert hashlib.sha512(data).hexdigest() == expected, 'Maven archive checksum mismatch'
-          archive = root / 'maven.zip'
-          archive.write_bytes(data)
-          with zipfile.ZipFile(archive) as contents:
-              for entry in contents.infolist():
-                  (root / entry.filename).resolve().relative_to(root)
-              contents.extractall(root)
-          executable = root / 'apache-maven-3.10.0' / 'bin'
-          (executable / 'mvn').chmod(0o755)
-          with open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8') as output:
-              output.write(str(executable) + '\n')
+        timeout-minutes: 3
+        working-directory: backend
+        run: python -m scripts.install_maven
       - run: mvn --version
       - run: mvn -B -ntp verify
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
