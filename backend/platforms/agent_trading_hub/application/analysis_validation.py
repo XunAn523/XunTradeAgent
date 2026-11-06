@@ -41,8 +41,8 @@ def validate_diagnosis(snapshot: AnalysisSnapshot, payload: dict[str, Any]) -> d
     evidence = payload.get("evidence")
     if not isinstance(evidence, list) or not evidence:
         errors.append("evidence must contain at least one closed-bar observation")
-    elif not all(_has_valid_bar_reference(node, len(snapshot.closed_bars)) for node in evidence):
-        errors.append("every evidence item must cite a valid closed-bar range")
+    elif not all(_has_valid_reasoning_node(node, len(snapshot.closed_bars)) for node in evidence):
+        errors.append("every evidence item requires meaningful node_id, question, answer, reason and a valid closed-bar range")
     if errors:
         raise AgentTradeSignalInvalidError(
             "Stage 1 diagnosis failed semantic validation", details={"stage": "stage1", "errors": errors}
@@ -68,12 +68,7 @@ def validate_decision(
     trace = payload.get("decision_trace")
     if not isinstance(trace, list) or not trace:
         errors.append("decision_trace is required")
-    elif any(
-        not isinstance(node, dict)
-        or not all(str(node.get(key, "")).strip() for key in ("node_id", "question", "answer", "reason"))
-        or not _has_valid_bar_reference(node, len(snapshot.closed_bars))
-        for node in trace
-    ):
+    elif not all(_has_valid_reasoning_node(node, len(snapshot.closed_bars)) for node in trace):
         errors.append(
             "every decision_trace node requires node_id, question, answer, reason, and a valid bar_range"
         )
@@ -89,6 +84,14 @@ def validate_decision(
     if any(value is None for value in targets):
         errors.append("take_profits must contain finite prices")
     protection_mode = payload.get("protection_mode")
+
+    # Explicit null is supported. A non-null invalid price must never be
+    # silently reinterpreted as the absence of protection or an entry.
+    for field, value in (("entry_price", entry), ("stop_loss_price", stop)):
+        if payload.get(field) is not None and (value is None or value <= 0):
+            errors.append(f"{field} must be a finite positive price or explicit null")
+    if any(value is not None and value <= 0 for value in targets):
+        errors.append("take_profits must contain positive prices")
 
     if not stop_present:
         errors.append("stop_loss_price must always be present; null is allowed")
@@ -143,6 +146,13 @@ def validate_decision(
     }
 
 
+def _has_valid_reasoning_node(node: object, available_bars: int) -> bool:
+    return isinstance(node, dict) and all(
+        isinstance(node.get(key), str) and node[key].strip()
+        for key in ("node_id", "question", "answer", "reason")
+    ) and _has_valid_bar_reference(node, available_bars)
+
+
 def _has_valid_bar_reference(node: object, available_bars: int) -> bool:
     if not isinstance(node, dict):
         return False
@@ -172,6 +182,6 @@ def _integer(value: object) -> int | None:
         return None
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return parsed if str(parsed) == str(value).strip() else None
