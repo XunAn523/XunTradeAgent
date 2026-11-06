@@ -60,7 +60,7 @@ python -m apps.trading_service.replay_market_worker
 
 策略观测统计最近 24 小时的信号、受阻、不可用、失败及新增委托数量；订单 ID 仍只出现在记录中。消费延迟为最近 1000 份业务效果的 PG 提交观测时间减行情闭合时间；成交延迟为最近 1000 份 `0040` 观测的数据库记录时间减闭合时间。均返回 p95 秒数，缺测为 null。这些是行情闭合至处理的总延迟，历史回放会包含历史时间差，不能解释为网络耗时或撮合 CPU 性能。旧成交不补造时间，新增观测与成交同事务。指标增加固定 component 的 Kafka lag/lag_known 和上述 p95，缺测时省略数值。
 
-健康、恢复、实际积压、信号与成交观测已经具备组件测试；完整 Kafka/Flink/ClickHouse/Paper 故障矩阵仍继续联合验证。Flink 的存活和 checkpoint 不由这五类心跳代表。回退可保留新增表和索引并暂停自动绑定；`0036` 的消费写入兼容边界继续生效，不与旧消费程序混跑。
+健康、恢复、实际积压、信号与成交观测已通过组件测试；完整 Kafka/Flink/ClickHouse/Paper 十七种场景及冻结业务比较已通过 [S07 联合矩阵](optimization/acceptance/07-paper-loop-and-recovery.md)。Flink 的存活和 checkpoint 不由这五类心跳代表。回退可保留新增表和索引并暂停自动绑定；`0036` 的消费写入兼容边界继续生效，不与旧消费程序混跑。
 
 ## Flink 作业与检查点
 

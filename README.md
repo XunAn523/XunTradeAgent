@@ -6,7 +6,9 @@
 
 MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
-已接通并验证策略保存、独立环境和 CI、数据用途/快照、自定义 DSL，以及 F1 模板挖掘、独立评价、指定修订发布和版本回测。Paper 共用记账、自动路由与完整恢复、全量前端性能仍按优化文档推进。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
+已接通并验证策略保存、独立环境和 CI、数据用途/快照、自定义 DSL、F1 模板挖掘、独立评价、指定修订发布和版本回测。受控 CN 普通主板日频 Paper 已通过真实五 worker、Kafka/Flink/ClickHouse/PG 无故障及十七种完整故障场景，包含共享记账、固定策略绑定、差额委托和恢复；逐项结果见[联合验收](docs/development/optimization/acceptance/joint-acceptance.md)。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
+
+安装、四十项迁移、研究/Paper 模式、必要 worker 与就绪检查见[运行手册](docs/development/runtime.md)。全部十路由按需加载，页面请求具备取消、失效保护和串行轮询；性能与最终回归证据见 [S08](docs/development/optimization/acceptance/08-module-and-frontend-refactoring.md)。默认 F1 与自动 Paper 开关仍关闭；AlphaMaster 新搜索、F2/F3 和 LIVE 未启用。
 
 主要目录：
 

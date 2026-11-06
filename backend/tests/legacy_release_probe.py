@@ -19,7 +19,8 @@ from platforms.strategy_hub.application.authoring_service import PostgresUserStr
 
 async def main():
     mode, output, root = sys.argv[1:]
-    assert Path(__import__('platforms').__path__[0]).resolve().is_relative_to(Path.cwd())
+    old_backend = Path(os.environ['XUNTRADE_LEGACY_BACKEND_ROOT']).resolve()
+    assert Path(__import__('platforms').__path__[0]).resolve() == old_backend / 'platforms'
     bars = AnalysisInputGateway._builtin_replay_bars('EQUITY:CN.SSE:600519', CanonicalTimeframe.D1, 60)
     query = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(bars=bars)))
     snapshots = DatasetSnapshotService(database_url=os.environ['MIGRATION_DATABASE_URL'],
@@ -45,7 +46,7 @@ async def main():
                 strategy = await research.get_strategy(str(identifier))
             report = await research.create_backtest('strategy', strategy['strategy_id'], 100000, 0)
             user = await authoring.create('Original Python DSL')
-            tree = ast.parse(Path('apps/api/tests/test_user_strategy_authoring_api.py').read_text(encoding='utf-8'))
+            tree = ast.parse((old_backend / 'apps/api/tests/test_user_strategy_authoring_api.py').read_text(encoding='utf-8'))
             function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_source')
             source = ast.literal_eval(next(node.value for node in function.body if isinstance(node, ast.Return)))
             await authoring.save_draft(user['strategy_id'], source)

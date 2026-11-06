@@ -45,6 +45,21 @@
 
 图表抽样仅作用于展示层，研究、回测和下单引用的规范数据保持完整。保持现有视觉与交互语义，避免结构改造和界面重设计在同一批提交中相互干扰。
 
+### 最终职责
+
+| 入口 | 当前职责 |
+| --- | --- |
+| `services/http.ts` | JSON/文件期限、取消、业务错误、请求 ID 及待确认命令身份 |
+| `useRequestScope` / `useSerialPolling` | 选择和卸载失效、同渠道取消、串行轮询、隐藏恢复及失败退避 |
+| `useTaskPolling` | 持久化研究/回放任务的串行读取、终态停止及任务身份保护 |
+| `useMarketDetails` / `useWatchlistCharts` | 明确来源/标的/周期的行情读取和有限等待；自动刷新不叠加 |
+| `useUserStrategyDraft` | 草稿选择、保存/校验/发布及编辑版本保护 |
+| `agentEventStream.ts` / `useAgentRunWatcher` | 严格增量 SSE、容量/期限、游标续读、JSON 终态跟踪和连接清理 |
+| `InteractiveCandlestickChart` / `CandlestickPaint` / `priceBars` | 交互/视口、画布绘制缓存及规范价格映射，保留完整原始数据 |
+| 页面 | 布局、用户动作及功能组合；目录/写入请求通过同一 scope 失效规则管理 |
+
+实际逐批反例、负控、原业务比较、跨平台浮点边界和最终复验见[验收记录](acceptance/08-module-and-frontend-refactoring.md)，共享请求的命令身份和重试语义见[HTTP 合同](../http-requests.md)。
+
 ## 因子挖掘工作台的整理边界
 
 FM09 将现有 `/factors` 扩展为任务配置、历史、候选和因子库，不等待全站重构才交付。需要时提取数据预检、任务状态、候选摘要和报告详情 hooks；列表不携带全部因子值序列，曲线按需查询。

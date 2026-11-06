@@ -49,11 +49,16 @@ async def test_old_receipts_upgrade_recovery_and_readonly_application_rollback(f
                 with bundle.extractfile(member) as source, target.open('wb') as destination:
                     shutil.copyfileobj(source, destination)
     old_backend = old_root / 'backend'
-    old_environment = {**environment, 'PYTHONPATH': str(old_backend)}
+    old_environment = {**environment, 'PYTHONPATH': str(old_backend),
+        'XUNTRADE_LEGACY_BACKEND_ROOT': str(old_backend)}
+    # The pinned old POSIX file:// reader strips the leading slash. Its
+    # compatible launch cwd is /, so that tmp/... resolves to /tmp/... .
+    # Preserve the original source instead of patching away that old defect.
+    old_cwd = Path(old_backend.anchor) if os.name != 'nt' else old_backend
     receipt_path = tmp_path / 'old-receipts.json'; objects = tmp_path / 'objects'
     probe = BACKEND / 'tests/legacy_release_probe.py'
     assert_success(await command([sys.executable, str(probe), 'seed', str(receipt_path), str(objects)],
-        cwd=old_backend, environment=old_environment))
+        cwd=old_cwd, environment=old_environment))
     original = json.loads(receipt_path.read_text(encoding='utf-8'))
     object_hashes = {str(path.relative_to(objects)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in objects.rglob('*') if path.is_file()}
@@ -119,7 +124,7 @@ async def test_old_receipts_upgrade_recovery_and_readonly_application_rollback(f
         try:
             assert_success(await command([*arguments, '--plan'], cwd=BACKEND, environment=migrate_environment))
             assert_success(await command([sys.executable, str(probe), 'read', str(receipt_path), str(objects)],
-                cwd=old_backend, environment=old_environment))
+                cwd=old_cwd, environment=old_environment))
         finally: await connection.execute(f'alter database "{name}" reset default_transaction_read_only')
         assert object_hashes == {str(path.relative_to(objects)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in objects.rglob('*') if path.is_file()}
