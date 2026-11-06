@@ -233,3 +233,94 @@ jobs:
       - run: uv sync --locked --extra dev --extra events --extra storage
       - run: uv run --no-sync python -m scripts.migrate
       - run: uv run --no-sync python -m pytest -q tests/integration/test_kafka_consumption.py tests/integration/test_factor_events_transport.py tests/integration/test_paper_strategy_routing.py tests/integration/test_paper_observations.py tests/contract/test_factor_event_contracts.py tests/contract/test_normalizer_event_contracts.py
+
+  flink-paper-pipeline:
+    name: Real Flink and Paper pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: xuntradeagent_test_pipeline
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test-only
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d xuntradeagent_test_pipeline"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8
+        env:
+          CLICKHOUSE_PASSWORD: test-only
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports: ["18123:8123"]
+        options: >-
+          --health-cmd "clickhouse-client --password test-only --query 'SELECT 1'"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      kafka:
+        image: apache/kafka:3.8.0
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:19095
+          KAFKA_LISTENERS: PLAINTEXT://:19094,CONTROLLER://:19095
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:19094
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_HEAP_OPTS: -Xms128m -Xmx512m
+          CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+        ports: ["19094:19094"]
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19094"
+          --health-interval 10s --health-timeout 8s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:test-only@127.0.0.1:55432/xuntradeagent_test_pipeline
+      MIGRATION_DATABASE_OWNER_ROLE: postgres
+      XUNTRADE_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1:55432/xuntradeagent_test_pipeline
+      XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS: 127.0.0.1:19094
+      XUNTRADE_TEST_KAFKA_ISOLATED: "1"
+      XUNTRADE_TEST_CLICKHOUSE_URL: http://127.0.0.1:18123
+      XUNTRADE_TEST_PIPELINE_REQUIRED: "1"
+      CLICKHOUSE_URL: http://127.0.0.1:18123
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: test-only
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: backend/jobs/flink/normalize-bars/pom.xml
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+      - run: python -m scripts.install_maven
+        timeout-minutes: 3
+      - run: mvn -B -ntp -f jobs/flink/normalize-bars/pom.xml verify
+      - run: uv sync --locked --extra dev --extra events --extra storage
+      - run: uv run --no-sync python -m scripts.migrate_clickhouse
+      - run: uv run --no-sync python -m pytest -q tests/integration/test_flink_pipeline.py
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: real-flink-paper-pipeline-evidence
+          path: backend/var/validation/flink-pipeline/
+          if-no-files-found: ignore
+          retention-days: 7

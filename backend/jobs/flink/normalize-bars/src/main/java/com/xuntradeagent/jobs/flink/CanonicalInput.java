@@ -91,7 +91,8 @@ final class CanonicalInput {
 
     static void validate(JsonNode envelope) {
         fields(envelope,Set.of("event_id","event_type","schema_version","occurred_at","correlation_id","causation_id","dedup_key","tenant_id","payload"));
-        if(!envelope.path("schema_version").isIntegralNumber() || envelope.path("schema_version").asInt()!=1)throw new Rejected("INVALID_EVENT");
+        if(!envelope.path("schema_version").isIntegralNumber() || !envelope.path("schema_version").canConvertToInt()
+            || envelope.path("schema_version").asInt()!=1)throw new Rejected("INVALID_EVENT");
         uuid(envelope,"event_id");uuid(envelope,"tenant_id");uuid(envelope,"correlation_id");
         if(envelope.hasNonNull("causation_id"))uuid(envelope,"causation_id");
         Instant.parse(text(envelope,"occurred_at"));text(envelope,"dedup_key");

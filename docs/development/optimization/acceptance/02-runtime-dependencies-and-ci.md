@@ -53,3 +53,5 @@ uv 0.13.7 的 `lock --check --offline` 通过；全新隔离环境按 dev、brow
 | 真实 PG 研究就绪 | 新测试库通过新启动器运行版本回测和 F1 的实际持续循环，由真实心跳达到 RESEARCH ready；重复启动仍是原进程，最后按归属清理 |
 
 最初八项通过（1.54 秒），跨检出/解释器补强九项通过（2.21 秒），基础回归 `325 passed, 193 deselected`（18.33 秒）。增加源码摘要与实际持续 worker 后，最终配置/启动/健康相关 `17 passed`（20.01 秒）。未启动或停止原应用服务，也未改原数据库。本批为本记录所在提交，远端结果随后登记；G01 的完整 Paper/Flink/ClickHouse 部署仍在 S07 联合链路验收，未据研究模式将整体 G01 标为通过。操作方式见[启动合同](../../worker-startup.md)。
+
+启动器提交 `6faf29c` 的 [Actions 42171389065](https://github.com/XunAn523/XunTradeAgent/actions/runs/42171389065) 八任务全部成功。后续新增第九项真实 Flink/Paper 必需任务，其验收记录在 [S07](07-paper-loop-and-recovery.md)，未完成之前不以单独组件替代联合结果。

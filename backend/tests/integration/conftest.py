@@ -87,7 +87,7 @@ async def paper_market(fresh_database_url):
 
 
 @pytest_asyncio.fixture
-async def f1_fixture(fresh_database_url,tmp_path):
+async def f1_fixture(fresh_database_url,tmp_path,request):
     """Controlled daily OHLCV with explicit fixture sessions, never market history."""
     pytest.importorskip("pyarrow")
     import asyncpg
@@ -100,7 +100,8 @@ async def f1_fixture(fresh_database_url,tmp_path):
     from platforms.data_hub.domain.timeframe import CanonicalTimeframe
     from platforms.data_hub.application.snapshot_service import DatasetSnapshotService,SnapshotRequest
     from platforms.shared.adapters.object_store.filesystem_artifact_store import FilesystemArtifactStore
-    instrument="EQUITY:CN.SSE:600519"
+    instrument=getattr(request,'param','EQUITY:CN.SSE:600519')
+    assert re.fullmatch(r'EQUITY:CN\.SSE:6005[0-9]{2}',instrument)
     source=BarSource("parquet_replay","CONTROLLED_F1_FIXTURE","fixture-mapping-v1","fixture-canonical-v1")
     day=datetime(2025,1,2,1,30,tzinfo=timezone.utc)
     bars=[]

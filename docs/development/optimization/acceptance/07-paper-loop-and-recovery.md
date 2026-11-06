@@ -214,3 +214,17 @@ Python Schema/事件合同十项通过（0.21 秒）；真实 PG/Kafka 消费、
 隔离输入提交 `f6ca70a` 的 [Actions 42175159951](https://github.com/XunAn523/XunTradeAgent/actions/runs/42175159951) 暴露既有 Windows 产物锁初始化竞争：另一进程已锁住空文件的首字节时，等待者在取得锁之前尝试初始化该字节，`flush` 抛出 PermissionError。本次删除不必要的初始化写入；保持原 inode、首字节锁范围、五秒上限和异常退出释放。Windows 允许锁定 EOF 之外范围，见 [Python msvcrt 文档](https://docs.python.org/3/library/msvcrt.html#msvcrt.locking)。
 
 新增独立子进程明确持有空文件锁的确定性回归：等待者应超时，释放后应正常获取，文件仍为空。隔离插件加载原 `f6ca70a` 实现时该回归确实以相同 PermissionError 失败（0.51 秒），当前实现通过。产物/进程启动相关十项通过（2.67 秒），基础后端 `328 passed, 194 deselected`（18.88 秒）。没有放宽锁上限、跳过 Windows 或仅重跑失败任务。本批为本记录所在提交，单独 push 后复验远端。
+
+锁修复提交 `cc13e50` 的 [Actions 42175745227](https://github.com/XunAn523/XunTradeAgent/actions/runs/42175745227) 八任务全部成功，包含原输入隔离、Windows 并发产物以及全部浏览器；没有把原 `f6ca70a` 失败运行记为通过。
+
+## G01 / G05 / P07 前置：真实 Flink 联合任务
+
+CI 新增必需的 `Real Flink and Paper pipeline`，独立 PG 16、Kafka 3.8、ClickHouse 24.8，加与 POM 同版的 Flink 1.20.0 Java 17 镜像。官方镜像 tag 和 manifest 摘要经过 Docker Hub API 核对并固定；仅在明确的专用 CI 中创建容器，停止前核对随机归属标签，原工作站没有启动 Docker。缺少组件时该任务失败，不降级成替身或跳过。事件主题全部显式创建，禁用自动创建。
+
+第一项场景从固定旧 `6faf29c0461d16f7eeefa4b609c735347be16317` 源码独立编译旧 jar，先处理真实原始事件，再 stop-with-savepoint，使用 `allowNonRestoredState=false` 恢复新作业。检查原修订重复不再发通知、后续事实可读，以及八组原始错误的实际 Kafka 隔离 JSON Schema/字节证据。补充拒绝重复 JSON 字段、尾随 JSON 和 schema_version 整数溢出，防止静默接受另一种协议。
+
+第二项使用真实已挖掘并发布的固定 F1 修订、受控三百根种子日线和四根后续行情，通过实际 PG ingestion/outbox、独立 publisher、Flink、真实 ClickHouse reader 和独立 Paper worker。验收目标为四份信号、两单三笔成交、净仓 9900、现金和流水 801832.97，原公式逐份重算相同且没有额外训练；同时启动五个必要独立 worker，核对真实就绪和隔离计数。历史时点只在新测试库明确推进，不能称为真实市场收益。
+
+本机 Java 八项通过（7.820 秒）；新容器归属/恢复保护三项通过（0.88 秒，该轮真实链路两项因本机缺少独立集群明确跳过）。真实 PG 路由和启动回归十二项通过（33.95 秒，未配置 broker 的一项 Kafka 跳过）；旧 jar 的固定源码提取和实际离线构建成功。真实集群升级和财务目标须由本批 push 后的第九项 CI 验证，当前不将它们或 P07-A01 至 A10 标为通过。产物保存在 CI 的 `real-flink-paper-pipeline-evidence`，包含作业、检查点、异常、容器日志和明确的 JSON 断言结果。
+
+提交前基础后端 `331 passed, 196 deselected`（20.39 秒），差异检查通过。工作站既有应用库、broker、Java 服务均未启停；此批为本记录所在提交，远端联合结果随后登记。

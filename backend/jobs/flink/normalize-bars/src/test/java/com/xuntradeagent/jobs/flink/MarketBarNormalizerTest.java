@@ -159,6 +159,14 @@ class MarketBarNormalizerTest {
         assertEquals(0,rejected.get());
     }
 
+    @Test void duplicateFieldsTrailingTokensAndOverflowingVersionsAreInvalid() throws Exception {
+        var valid=bar(TENANT,"parquet_replay","2025-01-02T01:30:00Z",1,"10");
+        String raw=new String(Base64.getDecoder().decode(JSON.readTree(valid.inputEvidence).path("input_base64").asText()),StandardCharsets.UTF_8);
+        for(String invalid:new String[]{raw+" {}",raw.replace("\"schema_version\":1","\"schema_version\":4294967297"),
+                raw.replace("\"schema_version\":1","\"schema_version\":1,\"schema_version\":1")})
+            assertThrows(Exception.class,()->MarketBarNormalizer.parse(invalid));
+    }
+
     private static class JsonNodeForTest {
         static void assertProof(String event,byte[] bytes,String reason) throws Exception {
             var value=JSON.readTree(event);var payload=value.path("payload");

@@ -1,0 +1,284 @@
+"""Dedicated real Kafka/Flink/ClickHouse/PostgreSQL job; no market-return claims."""
+import asyncio
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
+import hashlib
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+
+from tests.flink_pipeline_support import BACKEND,FlinkCluster
+from tests.integration.test_kafka_consumption import broker,receiver
+from tests.integration.test_paper_strategy_bindings import bindings,publish
+from tests.integration.test_factor_library import mined
+from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+from platforms.shared.kernel.events import EventEnvelope
+
+
+@pytest.fixture(scope='module',autouse=True)
+def pipeline_required():
+    if os.getenv('XUNTRADE_TEST_PIPELINE_REQUIRED')!='1':
+        pytest.skip('Requires the dedicated real Flink pipeline CI job')
+    assert os.getenv('GITHUB_ACTIONS')=='true'
+    assert os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')=='1'
+    assert os.getenv('XUNTRADE_TEST_CLICKHOUSE_URL')=='http://127.0.0.1:18123'
+
+
+@pytest.fixture(scope='module')
+def flink(pipeline_required):
+    directory=BACKEND/'var/validation/flink-pipeline'/uuid4().hex
+    directory.mkdir(parents=True)
+    cluster=FlinkCluster(directory)
+    try:
+        cluster.start()
+        yield cluster
+    finally:
+        cluster.close()
+
+
+@pytest_asyncio.fixture
+async def pipeline_topics(broker):
+    from aiokafka.admin import AIOKafkaAdminClient,NewTopic
+    from aiokafka.errors import TopicAlreadyExistsError
+    admin=AIOKafkaAdminClient(bootstrap_servers=broker,request_timeout_ms=5000)
+    await admin.start()
+    try:
+        for path in sorted((BACKEND/'proto/events').glob('*.schema.json')):
+            topic=path.name.removesuffix('.schema.json')
+            if topic=='event-envelope.v1':continue
+            try:await admin.create_topics([NewTopic(topic,num_partitions=3,replication_factor=1)])
+            except TopicAlreadyExistsError:pass
+    finally:await admin.close()
+    return broker
+
+
+async def wait_until(operation,*,seconds=60):
+    async with asyncio.timeout(seconds):
+        while True:
+            value=await operation()
+            if value:return value
+            await asyncio.sleep(.1)
+
+
+def raw_event(bar):
+    event=EventEnvelope.create('market.raw.normalized.v1',{
+        'ingestion_batch_id':str(uuid4()),'asset_class':'EQUITY','bar':bar.to_dict()},
+        tenant_id=LOCAL_TENANT_ID,dedup_key='pipeline-input:'+uuid4().hex)
+    return json.dumps(event.to_dict(),ensure_ascii=False).encode()
+
+
+async def completed_checkpoint(cluster,job):
+    result=await asyncio.to_thread(cluster.http.get,'/jobs/'+job+'/checkpoints')
+    result.raise_for_status()
+    value=result.json()
+    return value if value['counts']['completed']>=1 else None
+
+
+async def cancel_job(cluster,job):
+    response=await asyncio.to_thread(cluster.http.patch,'/jobs/'+job,params={'mode':'cancel'})
+    response.raise_for_status()
+    async def canceled():
+        response=await asyncio.to_thread(cluster.http.get,'/jobs/'+job)
+        response.raise_for_status()
+        return response.json()['state']=='CANCELED'
+    await wait_until(canceled)
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
+async def test_real_v2_savepoint_upgrade_and_raw_quarantine(flink,pipeline_topics):
+    from aiokafka import AIOKafkaProducer
+    from jsonschema import Draft202012Validator,FormatChecker
+    from referencing import Registry,Resource
+    from tests.market_consumer_support import bar
+    from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
+    first=replace(bar(),instrument_id='EQUITY:CN.SSE:600509')
+    following=replace(first,open_time=first.open_time+timedelta(days=1),close_time=first.close_time+timedelta(days=1))
+    group='pipeline-upgrade-'+uuid4().hex
+    closed,_=await receiver(pipeline_topics,'pipeline-observer-'+uuid4().hex)
+    rejected,_=await receiver(pipeline_topics,'pipeline-rejections-'+uuid4().hex,'market.raw.rejected.v1')
+    producer=AIOKafkaProducer(bootstrap_servers=pipeline_topics,acks='all')
+    store=ClickHouseMarketFactStore('http://127.0.0.1:18123','default','test-only')
+    await producer.start()
+    current=None
+    try:
+        legacy=await asyncio.to_thread(flink.legacy_jar)
+        old=await asyncio.to_thread(flink.run,legacy,group=group,legacy=True)
+        current=old
+        original=raw_event(first)
+        await producer.send_and_wait('market.raw.normalized.v1',original)
+        notification=await asyncio.wait_for(closed.getone(),30)
+        assert json.loads(notification.value)['payload']['instrument_id']==first.instrument_id
+        facts=await store.read_closed_bars(provider_id='parquet_replay',instrument_id=first.instrument_id,timeframe='1d',limit=10)
+        assert len(facts.bars)==1 and facts.bars[0].close==first.close
+        savepoint=await asyncio.to_thread(flink.stop_with_savepoint,old)
+        current=None
+        job=await asyncio.to_thread(flink.run,BACKEND/'jobs/flink/normalize-bars/target/normalize-bars.jar',group=group,savepoint=savepoint)
+        current=job
+        await producer.send_and_wait('market.raw.normalized.v1',original)
+        checkpoint=await wait_until(lambda:completed_checkpoint(flink,job))
+        assert checkpoint['latest']['restored']['external_path']==savepoint
+        assert not any((await closed.getmany(timeout_ms=2000)).values()),'Restored revision state emitted a duplicate closed bar'
+        await producer.send_and_wait('market.raw.normalized.v1',raw_event(following))
+        assert json.loads((await asyncio.wait_for(closed.getone(),30)).value)['payload']['open_time']==following.open_time.isoformat()
+
+        unsupported=json.loads(original);unsupported['payload']['bar']['price_currency']='USDT'
+        conflict=json.loads(original);conflict['payload']['bar']['close']='10.2'
+        inputs=[(b'{','INVALID_EVENT'),(b'\xff\xfe','INVALID_UTF8'),(None,'TOMBSTONE'),
+            (original+b' {}','INVALID_EVENT'),(original.replace(b'"schema_version": 1',b'"schema_version": 4294967297'),'INVALID_EVENT'),
+            (b'x'*(256*1024+1),'INPUT_TOO_LARGE'),(json.dumps(unsupported).encode(),'UNSUPPORTED_STORAGE_VALUE'),
+            (json.dumps(conflict).encode(),'REVISION_CONFLICT')]
+        expected={}
+        for content,reason in inputs:
+            await producer.send_and_wait('market.raw.normalized.v1',content,key=b'controlled-rejection-input')
+            expected[(reason,hashlib.sha256(content or b'').hexdigest())]=content
+        envelope=json.loads((BACKEND/'proto/events/event-envelope.v1.schema.json').read_text())
+        schema=json.loads((BACKEND/'proto/events/market.raw.rejected.v1.schema.json').read_text())
+        registry=Registry().with_resource('https://xuntradeagent.local/schemas/event-envelope.v1.schema.json',Resource.from_contents(envelope))
+        validator=Draft202012Validator(schema,registry=registry,format_checker=FormatChecker())
+        observed={}
+        async with asyncio.timeout(40):
+            while len(observed)<len(expected):
+                event=json.loads((await rejected.getone()).value)
+                validator.validate(event)
+                payload=event['payload'];key=(payload['reason_code'],payload['input_sha256'])
+                assert key in expected
+                if payload['input_retained']:
+                    import base64
+                    assert base64.b64decode(payload['input_base64'])==expected[key]
+                else:assert payload['input_base64'] is None
+                observed[key]=event
+        next_bar=replace(following,open_time=following.open_time+timedelta(days=1),close_time=following.close_time+timedelta(days=1))
+        await producer.send_and_wait('market.raw.normalized.v1',raw_event(next_bar))
+        assert json.loads((await asyncio.wait_for(closed.getone(),30)).value)['payload']['open_time']==next_bar.open_time.isoformat()
+        facts=await store.read_closed_bars(provider_id='parquet_replay',instrument_id=first.instrument_id,timeframe='1d',limit=10)
+        assert len(facts.bars)==3 and facts.bars[0].close==first.close
+        (flink.directory/'upgrade-and-quarantine.json').write_text(json.dumps({
+            'legacy_commit':'6faf29c0461d16f7eeefa4b609c735347be16317','savepoint':savepoint,
+            'restored':checkpoint['latest']['restored'],'reasons':sorted(key[0] for key in observed),
+            'closed_bars':len(facts.bars),'duplicate_notifications':0},indent=2))
+    finally:
+        if current:await cancel_job(flink,current)
+        await producer.stop();await closed.stop();await rejected.stop();await store.close()
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
+@pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
+async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
+        flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,tmp_path,monkeypatch):
+    from apps.operations_service.bootstrap import RuntimeOperations
+    from apps.operations_service.kafka_observation import observe_kafka
+    from platforms.data_hub.adapters.repositories.postgres.market_ingestion_repository import PostgresMarketIngestionRepository
+    from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
+    from platforms.data_hub.domain.instrument import AssetClass
+    from scripts.worker_runtime import WorkerLauncher,runtime_plan,settings_hash
+    from platforms.trading_hub.domain.execution_contracts import execution_hash
+    b=bindings
+    library,_,_,study,publication=mined
+    await library.publish(publication,'pipeline-fixed-factor-publication')
+    b.authoring._factor_library=library;b.service.factor_library=library
+    source=b.source.replace('inputs={"ema_fast": 6, "ema_slow": 20}',
+        'inputs='+repr({'factors':{'momentum':{'factor_id':str(publication.factor_id),'revision':publication.revision}}})).replace(
+        'ctx.close > ctx.ema(20)','ctx.factor("momentum") > -100000').replace('ctx.close < ctx.ema(20)','False').replace(
+        'time_in_force="DAY"','time_in_force="GTC"')
+    strategy=await publish(b.authoring,source)
+    binding=(await b.service.enable(strategy,1,b.seed,key='pipeline-fixed-factor-binding'))['binding']
+    bars=[];day=f1_fixture.bars[-1].open_time
+    while len(bars)<4:
+        day+=timedelta(days=1)
+        if day.weekday()<5:
+            bars.append(replace(f1_fixture.bars[-1],open_time=day,close_time=day+timedelta(hours=5,minutes=30),
+                open=Decimal('20'),high=Decimal('20.1'),low=Decimal('19.9'),close=Decimal('20'),
+                volume=Decimal('2000') if len(bars)==1 else Decimal('1000000')))
+    await b.connection.executemany("""insert into market.market_calendar_sessions(calendar_id,calendar_version,trading_date,
+        session_no,open_at,close_at,is_trading_day) values('CONTROLLED_F1','v1',$1,1,$2,$3,true)""",
+        [(bar.open_time.date(),bar.open_time,bar.close_time) for bar in bars])
+    # Explicit fixture clock only; production approval/acceptance remains database time.
+    await b.connection.execute('update strategy.paper_execution_bindings set effective_from=$2 where binding_id=$1::uuid',
+        binding['binding_id'],f1_fixture.bars[-1].close_time)
+    group='pipeline-paper-'+uuid4().hex
+    normalizer='pipeline-normalizer-'+uuid4().hex
+    job=await asyncio.to_thread(flink.run,BACKEND/'jobs/flink/normalize-bars/target/normalize-bars.jar',group=normalizer)
+    async def caught_up():
+        rows=await observe_kafka(pipeline_topics,[('flink-normalizer',normalizer,'market.raw.normalized.v1')])
+        return rows[0]['state']=='KNOWN' and rows[0]['lag_records']==0
+    await wait_until(caught_up)
+    # Initialize only this new random group, before the production subscriber starts.
+    initialization,partitions=await receiver(pipeline_topics,group)
+    try:
+        await initialization.commit({key:await initialization.position(key) for key in partitions})
+    finally:await initialization.stop()
+    environment={'DATABASE_URL':fresh_database_url,'MVP_RESEARCH_BACKEND':'postgres','STRATEGY_STATE_BACKEND':'postgres',
+        'TRADING_STATE_BACKEND':'postgres','PAPER_STRATEGY_ROUTING_ENABLED':'1','FACTOR_MINING_ENABLED':'1',
+        'CONSUMER_REPLAY_ENABLED':'1','MARKET_INGESTION_BACKEND':'postgres','MARKET_FACT_STORE':'clickhouse',
+        'MARKET_CACHE_BACKEND':'memory','ARTIFACT_STORE':'filesystem','ARTIFACT_LOCAL_DIR':str(f1_fixture.root),
+        'KAFKA_BOOTSTRAP_SERVERS':pipeline_topics,'PAPER_MATCHING_GROUP_ID':group,'FLINK_NORMALIZER_GROUP_ID':normalizer,
+        'CLICKHOUSE_URL':'http://127.0.0.1:18123','CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
+        'OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
+    for key,value in environment.items():monkeypatch.setenv(key,value)
+    plan=runtime_plan()
+    assert len(plan['workers'])==5 and plan['mode']=='PAPER'
+    launcher=WorkerLauncher(BACKEND,directory=tmp_path/'owned-paper-workers')
+    health=RuntimeOperations(cache_seconds=0)
+    ingestion=PostgresMarketIngestionRepository(fresh_database_url)
+    facts=ClickHouseMarketFactStore('http://127.0.0.1:18123','default','test-only')
+    started=[]
+    try:
+        for row in plan['workers']:
+            started.append(row)
+            await asyncio.to_thread(launcher.start,row['component'],row['module'],settings_hash())
+        async def ready():
+            state=await health.status()
+            return state if state['status']=='ready' else None
+        initial=await wait_until(ready,seconds=40)
+        assert all(row['state']=='READY' for row in initial['workers'] if row['required'])
+        await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=tuple(f1_fixture.bars))
+        async def seed_processed():
+            return await b.connection.fetchval('select count(*) from trading.paper_market_bars')==300
+        await wait_until(seed_processed,seconds=120)
+        assert await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==0
+        for index,bar in enumerate(bars):
+            await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=(bar,))
+            async def signaled():
+                return await b.connection.fetchval('select count(*) from strategy.paper_signal_runs')==index+1
+            await wait_until(signaled,seconds=40)
+            await b.connection.execute("""update trading.orders o set submitted_at=(i.quote_snapshot->>'observed_at')::timestamptz
+                from trading.order_intents i where i.order_intent_id=o.order_intent_id and i.source_type='STRATEGY'""")
+        assert await b.connection.fetchval('select net_quantity from trading.positions')==9900
+        cash=await b.connection.fetchval('select available_cash from trading.account_balances')
+        assert cash==Decimal('801832.97')
+        assert await b.connection.fetchval('select sum(amount) from trading.cash_ledger_entries')==cash
+        assert await b.connection.fetchval('select count(*) from trading.orders')==2
+        assert await b.connection.fetchval('select count(*) from trading.fills')==3
+        assert await b.connection.fetchval('select count(*) from trading.paper_fill_observations')==3
+        assert await b.connection.fetchval('select count(*) from factor.mining_runs')==1
+        signals=await b.connection.fetch('select * from strategy.paper_signal_runs order by open_time')
+        for row in signals:
+            assert row['state']=='SUCCEEDED'
+            assert execution_hash(json.loads(row['input_json']))==row['input_hash']
+            assert execution_hash(json.loads(row['result_json']))==row['result_hash']
+            comparison=await library.evaluate(str(publication.factor_id),publication.revision,snapshot_id=str(row['dataset_snapshot_id']))
+            assert json.loads(row['input_json'])['factor_context']['momentum']==comparison['values'][-1]
+        read=await facts.read_closed_bars(provider_id='parquet_replay',instrument_id=bars[0].instrument_id,timeframe='1d',limit=1000)
+        assert len(read.bars)==304
+        final=await wait_until(ready)
+        assert final['queues']['consumption']['unresolved_quarantine']==0
+        assert final['queues']['strategies']['decisions_24h']==4
+        await wait_until(caught_up)
+        checkpoint=await wait_until(lambda:completed_checkpoint(flink,job))
+        (flink.directory/'paper-baseline.json').write_text(json.dumps({
+            'input_kind':'CONTROLLED_F1_FIXTURE','seed_bars':300,'decision_bars':4,'facts':304,
+            'factor_run_id':study['run_id'],'factor_id':str(publication.factor_id),'factor_revision':publication.revision,
+            'orders':2,'fills':3,'net_quantity':9900,'cash':str(cash),'cash_ledger':str(cash),
+            'checkpoints_completed':checkpoint['counts']['completed'],'initial_readiness':initial,'final_readiness':final},indent=2))
+    finally:
+        for row in reversed(started):
+            await asyncio.to_thread(launcher.stop,row['component'],row['module'])
+        await health.close();await ingestion.close();await facts.close()
+        await cancel_job(flink,job)
