@@ -87,7 +87,7 @@ F1 按合同、数据、注册表、搜索求值、评价、去重、任务恢�
 | 04 | 通过 | `380cd85`、`5838db0` | [S04 验收](acceptance/04-user-strategy-runtime.md) |
 | 05 | 通过（F1 模板范围） | 分批实施及矩阵提交 | [S05 验收](acceptance/05-factor-mining.md)、[逐项矩阵](acceptance/05-f1-matrix.md) |
 | 06 | 通过（CN 普通主板日频研究模型） | 共享组件、任务、报告与 Paper 入口 | [S06 验收](acceptance/06-backtest-correctness.md) |
-| 07 | 实施中 | Outbox 与持久化消费 | [S07 验收](acceptance/07-paper-loop-and-recovery.md) |
+| 07 | 通过（受控 CN 日频/F1 Paper 范围） | `3bb8d92` 及分批实现 | [S07 十项真实故障矩阵](acceptance/07-paper-loop-and-recovery.md) |
 | 08 | 实施中 | 首批共用 HTTP 和任务轮询 | [S08 验收](acceptance/08-module-and-frontend-refactoring.md) |
 
 ## 第一批开发任务
