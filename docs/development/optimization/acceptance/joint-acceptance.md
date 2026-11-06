@@ -53,3 +53,7 @@
 | 上游 HTTP 错误回显 key | 运行错误和失败尝试审计已脱敏 |
 
 十八项新增传输/引擎场景先 `18 passed`（2.94 秒）；与原语义、Agent API 和实际 PG 联合场景共同 `60 passed`（13.13 秒）。补齐 NUL/Unicode 后最终共同 `60 passed`（12.69 秒）。仅使用自有环回 HTTP 服务和受控模型替身，没有公网行情、付费模型或订单调用。自选写入 `cf1ee2a` 的 [Actions 42222481422](https://github.com/XunAn523/XunTradeAgent/actions/runs/42222481422) 九任务全部成功。G08 在此技术范围内通过，远程真实模型声明仍需对应环境的单独证据；本批为本记录所在提交，推送后复验 CI。
+
+### G08.4 全量测试入口修正
+
+`afd27a1` 的 [Actions 42227531783](https://github.com/XunAn523/XunTradeAgent/actions/runs/42227531783) 暴露一个旧测试仍替换已停用的 `_post_stream`，因此落到示例域名并失败；不能把该运行记为全部通过。改用原生 HTTPX MockTransport/异步字节流，验证请求、可见增量及隐藏 reasoning 计数，禁止该单元场景访问公网。实际期限/断连仍由 G08.3 的环回 HTTP 场景证明。修正后本地完整非浏览器后端 `426 passed, 228 skipped, 26 deselected`（22.40 秒）；跳过项需要独立 PG、Kafka、ClickHouse 或浏览器环境，继续由各强制集成任务验证。本批验收后独立推送，G09 迁移修改另批提交。

@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 
+import httpx
 import pytest
 
+from platforms.agent_trading_hub.adapters.llm.http_transport import ModelHttpTransport
 from platforms.agent_trading_hub.adapters.llm.openai_compatible_engine import (
     OpenAICompatibleTwoStageEngine,
 )
@@ -93,20 +95,27 @@ def test_provider_factory_rejects_inline_secrets() -> None:
         )
 
 
-def test_openai_engine_forwards_visible_sse_content_without_reasoning() -> None:
+def test_openai_engine_forwards_visible_sse_content_without_reasoning(monkeypatch) -> None:
     engine = OpenAICompatibleTwoStageEngine(
         base_url="https://llm.example.test/v1",
         api_key="test-only",
         model="test-model",
     )
 
-    def fake_stream(payload: dict[str, object], emit) -> tuple[dict[str, object], str]:
+    def respond(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
         assert payload["stream"] is True
-        emit(EngineStreamDelta(channel="content", text='{"stage":'))
-        emit(EngineStreamDelta(channel="content", text='"stage1"}'))
-        return {"choices": []}, '{"stage":"stage1"}'
+        assert request.headers['authorization'] == 'Bearer test-only'
+        deltas = [{'reasoning_content': 'hidden test reasoning'},
+            {'content': '{"stage":'}, {'content': '"stage1"}'}]
+        wire = ''.join('data: ' + json.dumps({'choices': [{'delta': delta}]}) + '\n\n' for delta in deltas)
+        class Stream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield (wire + 'data: [DONE]\n\n').encode()
+        return httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, stream=Stream())
 
-    engine._post_stream = fake_stream  # type: ignore[method-assign]
+    monkeypatch.setattr(ModelHttpTransport, '_client',
+        lambda self: httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False))
     received: list[str] = []
 
     async def receive(delta: EngineStreamDelta) -> None:
@@ -117,3 +126,4 @@ def test_openai_engine_forwards_visible_sse_content_without_reasoning() -> None:
     )
     assert text == '{"stage":"stage1"}'
     assert received == ['{"stage":', '"stage1"}']
+    assert _response['reasoning_char_count'] == len('hidden test reasoning')
