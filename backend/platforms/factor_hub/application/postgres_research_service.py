@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -26,6 +25,7 @@ from platforms.factor_hub.application.mvp_research_service import (
     ResearchEngineUnavailableError,
 )
 from platforms.factor_hub.adapters.legacy_alpha_history import LegacyAlphaHistory
+from platforms.factor_hub.adapters.legacy_research_repository import LegacyResearchRepository
 from platforms.factor_hub.adapters.legacy_research_artifacts import LegacyResearchArtifacts
 from platforms.factor_hub.domain.legacy_research import deterministic_run_from_snapshot, replay_ohlc_backtest
 from platforms.factor_hub.application.strategy_runtime import (
@@ -42,7 +42,6 @@ from platforms.shared.ports.artifact_store import ArtifactStore, StoredArtifact
 
 
 _LOCAL_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000002"
-_SEARCH_PROFILE_ID = "00000000-0000-0000-0000-000000000020"
 
 
 class PostgresResearchService:
@@ -64,6 +63,7 @@ class PostgresResearchService:
         self._guard = asyncio.Lock()
         self._artifact_io = LegacyResearchArtifacts(database_url, artifact_store, self._get_pool)
         self._legacy_history = LegacyAlphaHistory(self._get_pool)
+        self._repository = LegacyResearchRepository(self._get_pool, self._outbox)
 
     async def create_factor_run(
         self,
@@ -129,16 +129,7 @@ class PostgresResearchService:
         return {"snapshot_id": snapshot_id, "snapshot_hash": snapshot["snapshot_hash"], **report}
 
     async def list_runs(self) -> list[dict[str, Any]]:
-        pool = await self._get_pool()
-        rows = await pool.fetch(
-            """
-            select run.factor_run_id
-              from factor.factor_runs run
-             where run.tenant_id = $1::uuid
-             order by run.created_at desc
-            """,
-            LOCAL_TENANT_ID,
-        )
+        rows = await self._repository.factor_run_rows()
         return [value for row in rows if (value := await self.get_run(str(row["factor_run_id"]))) is not None]
 
     async def get_active_factor_run(self) -> dict[str, Any] | None:
@@ -147,17 +138,7 @@ class PostgresResearchService:
         Old unfinished runs stay visible as unmanaged history. This service
         does not recover or claim ownership of an old AlphaMaster process.
         """
-        pool = await self._get_pool()
-        value = await pool.fetchval(
-            """
-            select factor_run_id
-              from factor.factor_runs
-             where tenant_id = $1::uuid and state in ('PENDING', 'RUNNING')
-             order by created_at desc
-             limit 1
-            """,
-            LOCAL_TENANT_ID,
-        )
+        value = await self._repository.active_run_id()
         return await self.get_run(str(value)) if value is not None else None
 
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
@@ -171,23 +152,7 @@ class PostgresResearchService:
         return await self.get_run(run_id)
 
     async def list_factors(self) -> list[dict[str, Any]]:
-        pool = await self._get_pool()
-        rows = await pool.fetch(
-            """
-            select definition.factor_id, revision.revision, revision.state
-             from factor.factor_definitions definition
-              join factor.factor_revisions revision on revision.factor_id = definition.factor_id
-             where definition.tenant_id = $1::uuid
-               and revision.state <> 'REVOKED'
-               and revision.revision = (
-                    select max(latest.revision)
-                      from factor.factor_revisions latest
-                     where latest.factor_id = definition.factor_id
-               )
-             order by definition.created_at desc
-            """,
-            LOCAL_TENANT_ID,
-        )
+        rows = await self._repository.factor_rows()
         values: list[dict[str, Any]] = []
         for row in rows:
             try:
@@ -204,8 +169,7 @@ class PostgresResearchService:
         return values
 
     async def publish_factor(self, factor_id: str) -> dict[str, Any] | None:
-        pool = await self._get_pool()
-        engine=await pool.fetchval("select engine_id from factor.factor_definitions where factor_id=$1::uuid and tenant_id=$2::uuid",factor_id,LOCAL_TENANT_ID)
+        engine = await self._repository.factor_engine(factor_id)
         if engine is None:
             return None
         from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
@@ -267,80 +231,6 @@ class PostgresResearchService:
                     event, aggregate_type="factor", aggregate_id=factor_id, connection=connection
                 )
         return {"factor_id": factor_id, "state": "REVOKED"}
-
-    async def _legacy_create_strategy(self, factor_id: str, name: str) -> dict[str, Any]:
-        factor = await self._read_json_artifact("factor", factor_id, "result")
-        if factor is not None:
-            self._require_legacy_evaluator(factor)
-        if factor is None or not await self._factor_is_published(factor_id, int(factor.get("revision", 1))):
-            raise ValueError("策略只能引用已发布的因子版本")
-        strategy_id = new_uuid7()
-        strategy = {
-            "strategy_id": strategy_id,
-            "revision": 1,
-            "name": name.strip() or f"{factor['formula']} 策略",
-            "state": "ACTIVE",
-            "factor_id": factor_id,
-            "snapshot_id": factor["snapshot_id"],
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "last_signal": self._signal_for_factor(factor),
-        }
-        pool = await self._get_pool()
-        async with pool.acquire() as connection:
-            async with connection.transaction():
-                profile_id = await connection.fetchval(
-                    "select data_profile_id from market.dataset_snapshots where snapshot_id = $1::uuid",
-                    factor["snapshot_id"],
-                )
-                await connection.execute(
-                    """
-                    insert into strategy.strategies (
-                        strategy_id, tenant_id, owner_principal_id, name, state, current_revision
-                    ) values ($1::uuid, $2::uuid, $3::uuid, $4, 'ACTIVE', 1)
-                    """,
-                    strategy_id,
-                    LOCAL_TENANT_ID,
-                    _LOCAL_PRINCIPAL_ID,
-                    strategy["name"],
-                )
-                revision_hash = self._hash_json(strategy)
-                await connection.execute(
-                    """
-                    insert into strategy.strategy_revisions (
-                        strategy_id, revision, factor_id, factor_revision, entry_rules, exit_rules,
-                        data_profile_id, state, revision_hash
-                    ) values ($1::uuid, 1, $2::uuid, 1, $3::jsonb, $4::jsonb, $5::uuid, 'PUBLISHED', $6)
-                    """,
-                    strategy_id,
-                    factor_id,
-                    json.dumps({"signal": "factor_target_exposure"}),
-                    json.dumps({"signal": "factor_target_exposure_cross_zero"}),
-                    profile_id,
-                    revision_hash,
-                )
-                event = EventEnvelope.create(
-                    "strategy.revision.published.v1",
-                    {"strategy_id": strategy_id, "revision": 1},
-                    dedup_key=f"{strategy_id}:1",
-                    tenant_id=LOCAL_TENANT_ID,
-                )
-                await self._outbox.append(
-                    event, aggregate_type="strategy", aggregate_id=strategy_id, connection=connection
-                )
-        await self._store_json_artifact("strategy", strategy_id, "result", strategy)
-        return strategy
-
-    async def _legacy_list_strategies(self) -> list[dict[str, Any]]:
-        pool = await self._get_pool()
-        rows = await pool.fetch(
-            "select strategy_id from strategy.strategies where tenant_id = $1::uuid order by created_at desc",
-            LOCAL_TENANT_ID,
-        )
-        return [
-            value
-            for row in rows
-            if (value := await self._read_json_artifact("strategy", str(row["strategy_id"]), "result")) is not None
-        ]
 
     async def create_strategy(
         self,
@@ -802,7 +692,6 @@ class PostgresResearchService:
             self._pool = None
 
     async def _persist_factor_run(self, value: dict[str, Any], *, idempotency_key: str) -> dict[str, Any]:
-        snapshot_id = value["snapshot_id"]
         run_output = dict(value)
         candidates = await self._prepare_factor_candidates(value["candidates"])
         candidates = [{**item,"state":"DRAFT","validation_origin":"LEGACY","validation_state":"NOT_RUN","can_publish":False}
@@ -812,155 +701,11 @@ class PostgresResearchService:
             factor_artifacts[candidate["factor_id"]] = await self._store_factor_result_artifact(candidate)
         run_output["candidates"] = candidates
         await self._store_json_artifact("factor_run", value["run_id"], "result", run_output)
-        pool = await self._get_pool()
-        async with pool.acquire() as connection:
-            async with connection.transaction():
-                profile_id = await self._ensure_search_profile(connection, value.get("engine_id", "deterministic_baseline_v1"))
-                await connection.execute(
-                    """
-                    insert into factor.factor_runs (
-                        factor_run_id, tenant_id, idempotency_key, dataset_snapshot_id, search_profile_id,
-                        search_profile_revision, engine_id, state, started_at, finished_at
-                    ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, 1, $6, 'SUCCEEDED', now(), now())
-                    """,
-                    value["run_id"], LOCAL_TENANT_ID, idempotency_key, snapshot_id,
-                    profile_id, value.get("engine_id", "deterministic_baseline_v1"),
-                )
-                for candidate in candidates:
-                    await self._write_factor_candidate(
-                        connection, value["run_id"], snapshot_id, candidate, factor_artifacts[candidate["factor_id"]],
-                        profile_id=profile_id,
-                    )
-                await connection.execute(
-                    """
-                    insert into factor.factor_run_events (factor_run_id, sequence, event_id, event_type, payload)
-                    values ($1::uuid, 1, $2::uuid, 'factor.run.completed', $3::jsonb)
-                    """,
-                    value["run_id"], new_uuid7(), json.dumps({"candidate_count": len(candidates)}),
-                )
-                event = EventEnvelope.create(
-                    "factor.run.completed.v1",
-                    {"factor_run_id": value["run_id"], "snapshot_id": snapshot_id},
-                    dedup_key=value["run_id"],
-                    tenant_id=LOCAL_TENANT_ID,
-                )
-                await self._outbox.append(
-                    event, aggregate_type="factor_run", aggregate_id=value["run_id"], connection=connection
-                )
+        await self._repository.persist_factor_run(value, candidates, factor_artifacts, idempotency_key=idempotency_key)
         return run_output
 
-    async def _write_factor_candidate(
-        self,
-        connection: Any,
-        run_id: str,
-        snapshot_id: str,
-        candidate: dict[str, Any],
-        artifact: StoredArtifact,
-        *,
-        profile_id: str,
-    ) -> None:
-        formula_tokens = candidate.get("formula_tokens") or [candidate["formula"]]
-        formula_hash = self._formula_hash(formula_tokens)
-        await connection.execute(
-            """
-            insert into factor.factor_definitions (
-                factor_id, tenant_id, canonical_name, formula_hash, formula_tokens, formula_text, family, created_from_run_id
-            ) values ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6, $7, $8::uuid)
-            on conflict (tenant_id, formula_hash) do nothing
-            """,
-            candidate["factor_id"], LOCAL_TENANT_ID, candidate["formula"],
-            formula_hash,
-            json.dumps(formula_tokens), candidate["formula"], candidate["family"], run_id,
-        )
-        canonical_factor_id = await connection.fetchval(
-            """
-            select factor_id from factor.factor_definitions
-             where tenant_id = $1::uuid and formula_hash = $2
-            """,
-            LOCAL_TENANT_ID, formula_hash,
-        )
-        if str(canonical_factor_id) != candidate["factor_id"]:
-            raise ValueError("factor identity changed while persisting a factor run; retry the run")
-        revision = int(candidate["revision"])
-        metrics = {**candidate["metrics"], "result_artifact_id": artifact.artifact_id}
-        await connection.execute(
-            """
-            insert into factor.factor_revisions (
-                factor_id, revision, dataset_snapshot_id, search_profile_id, search_profile_revision,
-                state, formula_tokens, metrics, validation_state
-            ) values ($1::uuid, $2, $3::uuid, $4::uuid, 1, 'DRAFT', $5::jsonb, $6::jsonb, 'NOT_RUN')
-            """,
-            candidate["factor_id"], revision, snapshot_id, profile_id,
-            json.dumps(formula_tokens), json.dumps(metrics),
-        )
-        await connection.execute(
-            """
-            insert into factor.factor_validation_reports (
-                validation_id, factor_id, factor_revision, dataset_snapshot_id, validator_engine,
-                metrics, passed, report_artifact_id, report_hash
-            ) values ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::jsonb, false, $7::uuid, $8)
-            on conflict do nothing
-            """,
-            new_uuid7(), candidate["factor_id"], revision, snapshot_id,
-            "legacy-calculation-summary-v1",
-            json.dumps({"validation_origin":"LEGACY","validation_state":"NOT_RUN","reason":"NOT_INDEPENDENTLY_VALIDATED",
-                        "legacy_engine_metrics":candidate["metrics"]}), artifact.artifact_id, artifact.sha256,
-        )
-        for name, raw in candidate["coefficient_summary"].items():
-            if isinstance(raw, (int, float)):
-                await connection.execute(
-                    """
-                    insert into factor.factor_coefficients (
-                        factor_id, factor_revision, coefficient_name, effective_from, coefficient_value, source_run_id
-                    ) values ($1::uuid, $2, $3, now(), $4, $5::uuid)
-                    on conflict do nothing
-                    """,
-                    candidate["factor_id"], revision, name, raw, run_id,
-                )
-
-    async def _prepare_factor_candidates(self, raw_candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Resolve each formula to one durable definition and its next revision.
-
-        The formula identity is stable across snapshots.  A new training run is
-        therefore a new *revision*, not a duplicate factor definition.  This
-        prevents the ``tenant_id + formula_hash`` uniqueness rule from turning
-        a valid repeatable search into a 500 response.
-        """
-        pool = await self._get_pool()
-        prepared: list[dict[str, Any]] = []
-        seen_hashes: set[str] = set()
-        async with pool.acquire() as connection:
-            for raw in raw_candidates:
-                formula_tokens = raw.get("formula_tokens") or [raw["formula"]]
-                formula_hash = self._formula_hash(formula_tokens)
-                if formula_hash in seen_hashes:
-                    continue
-                seen_hashes.add(formula_hash)
-                row = await connection.fetchrow(
-                    """
-                    select definition.factor_id, coalesce(max(revision.revision), 0) as latest_revision
-                      from factor.factor_definitions definition
-                 left join factor.factor_revisions revision on revision.factor_id = definition.factor_id
-                     where definition.tenant_id = $1::uuid and definition.formula_hash = $2
-                  group by definition.factor_id
-                    """,
-                    LOCAL_TENANT_ID, formula_hash,
-                )
-                factor_id = str(row["factor_id"]) if row is not None else str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, f"factor:{formula_hash}")
-                )
-                revision = int(row["latest_revision"] or 0) + 1 if row is not None else 1
-                prepared.append({
-                    **raw,
-                    "factor_id": factor_id,
-                    "revision": revision,
-                    "formula_tokens": formula_tokens,
-                })
-        return prepared
-
-    @staticmethod
-    def _formula_hash(formula_tokens: list[Any]) -> str:
-        return hashlib.sha256(json.dumps(formula_tokens, sort_keys=True).encode()).hexdigest()
+    async def _prepare_factor_candidates(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return await self._repository.prepare_factor_candidates(candidates)
 
     async def _store_factor_result_artifact(self, candidate: dict[str, Any]) -> StoredArtifact:
         """Store an immutable revision artifact and keep the factor link at latest."""
@@ -971,78 +716,14 @@ class PostgresResearchService:
         return artifact
 
     async def _strategy_market_context(self, factor_id: str, factor_revision: int) -> dict[str, Any]:
-        pool = await self._get_pool()
-        row = await pool.fetchrow(
-            """
-            select fr.revision as factor_revision, fr.dataset_snapshot_id as snapshot_id, dp.data_profile_id,
-                   dp.provider_id, dp.asset_class, member.instrument_id, member.timeframe
-              from factor.factor_revisions fr
-              join market.dataset_snapshots ds on ds.snapshot_id = fr.dataset_snapshot_id and ds.state = 'READY'
-              join market.data_profiles dp on dp.data_profile_id = ds.data_profile_id
-              join market.dataset_snapshot_members member on member.snapshot_id = ds.snapshot_id
-             where fr.factor_id = $1::uuid and fr.revision = $2
-             order by member.timeframe asc limit 1
-            """,
-            factor_id, factor_revision,
-        )
+        row = await self._repository.factor_market_context(factor_id, factor_revision)
         if row is None:
             raise ValueError("factor revision does not have a READY market snapshot")
         await self._snapshots.authorize(str(row["snapshot_id"]), DataUse.FACTOR)
         return {key: str(row[key]) if key in {"snapshot_id", "data_profile_id"} else row[key] for key in row.keys()}
 
-    async def _ensure_search_profile(self, connection: Any, engine_id: str = "deterministic_baseline_v1") -> str:
-        if engine_id != "deterministic_baseline_v1":
-            raise ResearchEngineUnavailableError("Only legacy baseline profiles can be created here")
-        feature_hash = hashlib.sha256(b"deterministic-features-v1").hexdigest()
-        operator_hash = hashlib.sha256(b"deterministic-operators-v1").hexdigest()
-        await connection.execute(
-            """
-            insert into factor.feature_registry_versions (registry_id, version, features_json, source_ref, compatibility_hash)
-            values ('deterministic_features', 'v1', $1::jsonb, 'builtin', $2)
-            on conflict do nothing
-            """,
-            json.dumps(["CLOSE", "EMA_6", "EMA_20", "MOMENTUM_5"]), feature_hash,
-        )
-        await connection.execute(
-            """
-            insert into factor.operator_registry_versions (
-                registry_id, version, operators_json, max_stack_depth, compatibility_hash
-            ) values ('deterministic_operators', 'v1', $1::jsonb, 8, $2)
-            on conflict do nothing
-            """,
-            json.dumps(["EMA_SPREAD", "MOMENTUM", "NEG_DEVIATION"]), operator_hash,
-        )
-        await connection.execute(
-            """
-            insert into factor.search_profiles (
-                search_profile_id, revision, tenant_id, engine_id,
-                feature_registry_id, feature_registry_version, operator_registry_id, operator_registry_version,
-                hyperparameters, cost_model, walk_forward_config, profile_hash
-            ) values ($1::uuid, 1, $2::uuid, 'deterministic_baseline_v1',
-                      'deterministic_features', 'v1', 'deterministic_operators', 'v1',
-                      '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, $3)
-            on conflict do nothing
-            """,
-            _SEARCH_PROFILE_ID, LOCAL_TENANT_ID,
-            hashlib.sha256(b"deterministic-search-profile-v1").hexdigest(),
-        )
-        return _SEARCH_PROFILE_ID
-
     async def _ensure_backtest_profile(self, connection: Any) -> str:
-        profile_id = "00000000-0000-0000-0000-000000000022"
-        await connection.execute(
-            """
-            insert into backtest.backtest_profiles (
-                backtest_profile_id, revision, tenant_id, fill_policy, fee_model, slippage_model,
-                calendar_policy, profile_hash
-            ) values ($1::uuid, 1, $2::uuid, $3::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, $4)
-            on conflict do nothing
-            """,
-            profile_id, LOCAL_TENANT_ID,
-            json.dumps({"id": "next_open_target_exposure_v1", "signal_timing": "next_open"}),
-            hashlib.sha256(b"next_open_target_exposure_v1").hexdigest(),
-        )
-        return profile_id
+        return await self._repository.ensure_backtest_profile(connection)
 
     async def _store_parquet_artifact(
         self, aggregate_type: str, aggregate_id: str, role: str, rows: tuple[dict[str, Any], ...]
@@ -1088,11 +769,7 @@ class PostgresResearchService:
         initial_position: float,
         positions: list[float] | None = None,
     ) -> dict[str, Any]:
-        pool = await self._get_pool()
-        artifact_id = await pool.fetchval(
-            "select parquet_artifact_id from market.dataset_snapshots where snapshot_id = $1::uuid and state = 'READY'",
-            factor["snapshot_id"],
-        )
+        artifact_id = await self._repository.ready_snapshot_artifact(factor["snapshot_id"])
         if artifact_id is None:
             raise ValueError("backtest requires a READY dataset snapshot")
         bars = await self._read_parquet_rows(str(artifact_id))
@@ -1104,28 +781,11 @@ class PostgresResearchService:
         )
 
     async def _existing_factor_run(self, idempotency_key: str) -> dict[str, Any] | None:
-        pool = await self._get_pool()
-        run_id = await pool.fetchval(
-            """
-            select factor_run_id from factor.factor_runs
-             where tenant_id = $1::uuid and idempotency_key = $2
-            """,
-            LOCAL_TENANT_ID,
-            idempotency_key,
-        )
+        run_id = await self._repository.existing_run_id(idempotency_key)
         return await self.get_run(str(run_id)) if run_id is not None else None
 
     async def _factor_is_published(self, factor_id: str, revision: int | None = None) -> bool:
-        pool = await self._get_pool()
-        state = await pool.fetchval(
-            """
-            select state from factor.factor_revisions
-             where factor_id = $1::uuid
-               and revision = coalesce($2, (select max(latest.revision) from factor.factor_revisions latest where latest.factor_id = $1::uuid))
-            """,
-            factor_id, revision,
-        )
-        return state == "PUBLISHED"
+        return await self._repository.factor_is_published(factor_id, revision)
 
     async def _get_pool(self) -> Any:
         if self._pool is not None:

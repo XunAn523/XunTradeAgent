@@ -51,6 +51,7 @@ async def test_memory_and_persisted_legacy_results_match_and_survive_restart(fre
         assert await pool.fetchval('select count(*) from factor.factor_revisions') == 3
         assert await pool.fetchval("select count(*) from core.outbox_events where event_type='factor.run.completed.v1'") == 1
         # Fail at the last database effect, after candidate/summary writes.
+        original_append = durable._outbox.append
         durable._outbox.append = AsyncMock(side_effect=RuntimeError('controlled outbox failure'))
         with pytest.raises(RuntimeError, match='controlled outbox failure'):
             await durable.create_factor_run(*arguments, idempotency_key='rolled-back-legacy-calculation')
@@ -59,5 +60,15 @@ async def test_memory_and_persisted_legacy_results_match_and_survive_restart(fre
         assert await pool.fetchval("select count(*) from core.outbox_events where event_type='factor.run.completed.v1'") == 1
         assert await durable.get_run(persisted['run_id']) == persisted
         assert not await pool.fetchval("select exists(select 1 from factor.factor_validation_reports where report_scope='LEGACY' and passed)")
+        durable._outbox.append = original_append
+        repeated = await durable.create_factor_run(*arguments, idempotency_key='next-legacy-revision')
+        assert repeated['run_id'] != persisted['run_id']
+        assert {item['formula']: (item['factor_id'], item['revision']) for item in repeated['candidates']} == {
+            item['formula']: (item['factor_id'], 2) for item in persisted['candidates']}
+        assert await pool.fetchval('select count(*) from factor.factor_definitions') == 3
+        assert await pool.fetchval('select count(*) from factor.factor_revisions') == 6
+        assert await pool.fetchval('select count(*) from factor.factor_runs') == 2
+        assert await pool.fetchval("select count(*) from core.outbox_events where event_type='factor.run.completed.v1'") == 2
+        assert await durable.get_run(persisted['run_id']) == persisted
     finally:
         await durable.close()
