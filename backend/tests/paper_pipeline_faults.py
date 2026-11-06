@@ -13,12 +13,14 @@ from platforms.shared.adapters.postgres.outbox_repository import PostgresOutboxR
 
 
 class PaperPipelineFault:
-    MODES={'claim-before-send','ack-before-mark','stale-publisher','commit-before-ack'}
+    MODES={'claim-before-send','ack-before-mark','stale-publisher','commit-before-ack',
+        'projection-late','before-financial-commit','duplicate-dispatch'}
 
-    def __init__(self,mode,*,connection,database,broker,directory,launcher,plan,bars,cleanup):
+    def __init__(self,mode,*,connection,database,broker,directory,launcher,plan,bars,cleanup,facts):
         if mode not in self.MODES:raise ValueError('Unknown full-pipeline fault')
         self.mode=mode;self.connection=connection;self.database=database;self.broker=broker
         self.directory=directory;self.launcher=launcher;self.plan=plan;self.bars=bars;self.cleanup=cleanup
+        self.facts=facts
         self.observer=None;self.old=None;self.event=None;self.marker=None
         self.repository=PostgresOutboxRepository(database)
         cleanup.push_async_callback(self.repository.close)
@@ -47,6 +49,28 @@ class PaperPipelineFault:
         return self.marker
 
     async def before_bar(self,index):
+        if self.mode=='duplicate-dispatch':
+            if index==0:
+                self.observer,_=await receiver(self.broker,'owned-duplicate-observer')
+                self.cleanup.push_async_callback(self.observer.stop)
+            return
+        if self.mode=='before-financial-commit':
+            if index==1:
+                from tests.paper_pipeline_evidence import financial_state
+                self.before_financial=await financial_state(self.connection)
+                self.cleanup.push_async_callback(self.drop_trigger)
+                await self.connection.execute('create table core.validation_fault_target(open_time text not null)')
+                await self.connection.execute('insert into core.validation_fault_target values($1)',self.bars[index].open_time.isoformat())
+                await self.connection.execute("""create function core.validation_sleep_before_effect() returns trigger language plpgsql as $$
+                    begin
+                        if NEW.result_json->'bar'->>'open_time'=(select open_time from core.validation_fault_target) then
+                            perform pg_sleep(30);
+                        end if;
+                        return NEW;
+                    end $$;
+                    create trigger validation_sleep_before_effect before insert on core.consumer_market_effects
+                        for each row execute function core.validation_sleep_before_effect()""")
+            return
         if self.mode=='commit-before-ack':
             if index==1:await self.worker('paper-matching','stop')
             return
@@ -59,6 +83,22 @@ class PaperPipelineFault:
         self.cleanup.push_async_callback(self.observer.stop)
 
     async def after_ingested(self,index):
+        if self.mode=='duplicate-dispatch':return
+        if self.mode=='before-financial-commit':
+            if index==1:
+                from tests.paper_pipeline_evidence import financial_state
+                pid=await self.sleeping_backend()
+                assert await financial_state(self.connection)==self.before_financial,'Uncommitted financial effects became visible'
+                await self.worker('paper-matching','stop')
+                # Abort only the observed sleeping backend in this fresh test DB.
+                # This makes server-side connection-loss detection deterministic.
+                await self.connection.fetchval("select pg_terminate_backend(pid) from pg_stat_activity where pid=$1 and datname=current_database() and wait_event='PgSleep'",pid)
+                await self.drop_trigger()
+                assert await financial_state(self.connection)==self.before_financial,'Hard-exit transaction did not roll back'
+                (self.directory/'fault-boundary-observation.json').write_text(json.dumps({
+                    'point':'FINANCIAL_WRITES_BEFORE_EFFECT_COMMIT','visible_during_transaction':False,'rollback_equal':True},indent=2))
+                await self.worker('paper-matching','start')
+            return
         if self.mode=='commit-before-ack':
             if index==1:
                 await self.hard_exit(index)
@@ -75,6 +115,37 @@ class PaperPipelineFault:
             return
         if index!=0:return
         self.event=str(await self.connection.fetchval("select event_id from core.outbox_events where event_type='market.raw.normalized.v1' and payload->'bar'->>'open_time'=$1",self.bars[0].open_time.isoformat()))
+        if self.mode=='projection-late':
+            from platforms.shared.kernel.events import EventEnvelope
+            from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+            from aiokafka import AIOKafkaProducer
+            reference={'provider_id':self.bars[0].source.provider_id,'instrument_id':self.bars[0].instrument_id,
+                'timeframe':self.bars[0].timeframe.value,'open_time':self.bars[0].open_time.isoformat(),'revision':self.bars[0].revision}
+            event=EventEnvelope.create('market.bar.closed.v1',reference,tenant_id=LOCAL_TENANT_ID,causation_id=self.event)
+            producer=AIOKafkaProducer(bootstrap_servers=self.broker,acks='all')
+            await producer.start()
+            try:metadata=await producer.send_and_wait(event.event_type,json.dumps(event.to_dict()).encode())
+            finally:await producer.stop()
+            async with asyncio.timeout(10):
+                while True:
+                    state=await self.connection.fetchrow('select state,reason from core.consumer_deliveries where event_id=$1::uuid',event.event_id)
+                    if state and state['state']=='WAITING_FOR_DATA':break
+                    await asyncio.sleep(.05)
+            assert state['reason']=='EXACT_FACT_NOT_READY'
+            facts=await self.facts.read_closed_bars(**{key:value for key,value in reference.items() if key!='open_time'},
+                start_at=self.bars[0].open_time,end_at=self.bars[0].open_time,limit=1)
+            assert not facts.bars
+            from aiokafka.structs import TopicPartition
+            observer,_=await receiver(self.broker,os.environ['PAPER_MATCHING_GROUP_ID'])
+            try:committed=await observer.committed(TopicPartition(event.event_type,metadata.partition))
+            finally:await observer.stop()
+            assert committed is None or committed<=metadata.offset
+            assert await self.connection.fetchval('select count(*) from trading.orders')==0
+            (self.directory/'fault-boundary-observation.json').write_text(json.dumps({
+                'point':'CLOSED_NOTIFICATION_BEFORE_FACT_PROJECTION','state':state['state'],'reason':state['reason'],
+                'offset':metadata.offset,'committed_offset':committed,'facts_visible':False},indent=2))
+            await self.worker('outbox-publisher','start')
+            return
         if self.mode=='stale-publisher':
             leased=await self.repository.lease_batch(worker_id='controlled-stale-publisher',lease_seconds=1)
             self.old=next(event for event in leased if event.event_id==self.event)
@@ -87,6 +158,10 @@ class PaperPipelineFault:
         await self.worker('outbox-publisher','start')
 
     async def after_bar(self,index):
+        if self.mode=='duplicate-dispatch':
+            if index==0:await self.duplicate_dispatch()
+            return
+        if self.mode in {'projection-late','before-financial-commit'}:return
         if self.mode=='commit-before-ack' or index!=0:return
         async with asyncio.timeout(10):
             while await self.connection.fetchval('select publish_status from core.outbox_events where event_id=$1::uuid',self.event)!='PUBLISHED':
@@ -113,3 +188,49 @@ class PaperPipelineFault:
             'stale_updates_rejected':self.old is not None}
         assert evidence['lease_count']==2
         (self.directory/'fault-boundary-observation.json').write_text(json.dumps(evidence,indent=2))
+
+    async def drop_trigger(self):
+        async with asyncio.timeout(5):
+            await self.connection.execute('drop trigger if exists validation_sleep_before_effect on core.consumer_market_effects')
+
+    async def sleeping_backend(self):
+        async with asyncio.timeout(10):
+            while True:
+                pid=await self.connection.fetchval("""select pid from pg_stat_activity where datname=current_database()
+                    and pid<>pg_backend_pid() and wait_event='PgSleep' and query like '%insert into core.consumer_market_effects%'""")
+                if pid:return pid
+                await asyncio.sleep(.05)
+
+    async def duplicate_dispatch(self):
+        from aiokafka import AIOKafkaProducer
+        from apps.trading_service.strategy_routing import build_paper_routing
+        from platforms.trading_hub.application.paper_matching_service import PostgresPaperMatchingService
+        original=await asyncio.wait_for(self.observer.getone(),10)
+        assert json.loads(original.value)['payload']['open_time']==self.bars[0].open_time.isoformat()
+        producer=AIOKafkaProducer(bootstrap_servers=self.broker,acks='all')
+        await producer.start()
+        try:
+            for _ in range(10):await producer.send_and_wait(original.topic,original.value,key=original.key,partition=original.partition)
+        finally:await producer.stop()
+        actual=await self.facts.read_closed_bars(provider_id=self.bars[0].source.provider_id,
+            instrument_id=self.bars[0].instrument_id,timeframe=self.bars[0].timeframe.value,
+            start_at=self.bars[0].open_time,end_at=self.bars[0].open_time,revision=self.bars[0].revision,limit=1)
+        matcher=PostgresPaperMatchingService(self.database)
+        runtime=build_paper_routing(self.facts,matcher.writer)
+        self.cleanup.push_async_callback(matcher.close);self.cleanup.push_async_callback(runtime.close)
+        prepared=await runtime.router.prepare(actual.bars[0])
+        pool=await runtime.router.bindings.pool()
+        async def dispatch():
+            async with pool.acquire() as connection:
+                async with connection.transaction():return await runtime.router.route(connection,prepared,actual.bars[0])
+        results=await asyncio.gather(*(dispatch() for _ in range(10)))
+        assert len({row['signal_id'] for row in results})==1
+        async with asyncio.timeout(15):
+            while await self.connection.fetchval("select count(*) from core.consumer_deliveries where reference_json->>'open_time'=$1 and state='SUCCEEDED'",
+                    self.bars[0].open_time.isoformat())!=11:
+                await asyncio.sleep(.05)
+        assert await self.connection.fetchval('select count(*) from trading.orders')==1
+        assert await self.connection.fetchval('select count(*) from strategy.paper_signal_runs')==1
+        (self.directory/'fault-boundary-observation.json').write_text(json.dumps({
+            'point':'DUPLICATE_EVENT_AND_CONCURRENT_SIGNAL_DISPATCH','deliveries':11,'concurrent_dispatches':10,
+            'signals':1,'orders':1},indent=2))

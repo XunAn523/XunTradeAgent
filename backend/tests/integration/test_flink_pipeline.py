@@ -281,7 +281,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         if fault_mode:
             from tests.paper_pipeline_faults import PaperPipelineFault
             fault=PaperPipelineFault(fault_mode,connection=b.connection,database=fresh_database_url,
-                broker=pipeline_topics,directory=directory,launcher=launcher,plan=plan,bars=bars,cleanup=cleanup)
+                broker=pipeline_topics,directory=directory,launcher=launcher,plan=plan,bars=bars,cleanup=cleanup,facts=facts)
         for index,bar in enumerate(bars):
             if fault:await fault.before_bar(index)
             await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=(bar,))
@@ -368,7 +368,8 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
 @pytest.mark.integration
 @pytest.mark.kafka
 @pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
-@pytest.mark.parametrize('case',['baseline','fresh-owned-market-services','claim-before-send','ack-before-mark','stale-publisher','commit-before-ack'])
+@pytest.mark.parametrize('case',['baseline','fresh-owned-market-services','claim-before-send','ack-before-mark','stale-publisher',
+    'commit-before-ack','projection-late','before-financial-commit','duplicate-dispatch'])
 async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
         flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,case):
     from tests.pipeline_market_services import IsolatedMarketServices
