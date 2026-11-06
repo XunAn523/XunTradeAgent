@@ -10,6 +10,7 @@
 
 ```powershell
 uv sync --locked --extra dev
+$env:XUNTRADE_LOAD_LOCAL_CONFIG = '0'
 .\.venv\Scripts\python.exe -m pytest -q -m "not browser"
 .\scripts\start_local_api.ps1 -Check
 .\scripts\start_local_api.ps1
@@ -17,7 +18,7 @@ uv sync --locked --extra dev
 
 Linux 使用 `.venv/bin/python` 或 `uv run --no-sync python`。`--locked` 检查声明与锁文件一致；修改依赖后执行 `uv lock`，同时提交声明和锁文件。
 
-依赖锁包含可选组，基础安装不会安装 Torch、存储或事件依赖。按任务启用：
+`XUNTRADE_LOAD_LOCAL_CONFIG=0` 只关闭文件/注册表回退，已存在的进程环境仍有效；先核对 worker 的 `--check` 模式。基础安装包含原生模型 HTTP 依赖 httpx，不需要为模型传输安装 dev 组。依赖锁包含可选组，基础安装不会安装 Torch、存储或事件依赖。按任务启用：
 
 ```powershell
 uv sync --locked --extra dev --extra storage --extra events
@@ -26,6 +27,67 @@ uv sync --locked --extra dev --extra storage --extra events
 ```
 
 启动脚本按当前模式启动实际需要的发布、撮合、回测、F1 和恢复 worker，`-Check` 展示无凭据清单；进程归属、两平台命令及停止方式见[独立 worker 启动](worker-startup.md)。AlphaMaster 新搜索仍为 NOT_ENABLED，安装 `alphamaster` 可选依赖不代表启用或正式支持；F1 当前使用模板引擎。锁文件使用官方 HTTPS PyPI 分发及制品摘要。
+
+## 新数据库与 F1 研究
+
+先创建专用空数据库和 DDL 账户，不复用生产或原研究库。将连接地址通过当前进程环境注入；下面的占位值需要替换。在 backend 执行：
+
+```powershell
+$env:XUNTRADE_LOAD_LOCAL_CONFIG = '0'
+$env:DATABASE_URL = 'postgresql://<app-role>:<password>@127.0.0.1:<port>/<new-database>'
+$env:MIGRATION_DATABASE_URL = 'postgresql://<ddl-role>:<password>@127.0.0.1:<port>/<new-database>'
+$env:MIGRATION_DATABASE_OWNER_ROLE = ''
+uv run --no-sync python -m scripts.migrate --plan
+uv run --no-sync python -m scripts.migrate
+uv run --no-sync python -m scripts.migrate --plan
+```
+
+空库正常执行全部四十项；最后一次应全部 skipped。`--plan` 只读，记录表不存在时显示 pending；已登记 SQL 内容变化则 checksum 拒绝。只有已核对原 0001–0009 schema、且缺迁移登记的旧安装才使用 `--adopt-existing`；它不会猜测/跳过其他编号。不要改已应用 SQL 或默认反向删列。升级与只读回退实测见 [G09](optimization/acceptance/joint-acceptance.md#g092-固定旧版本升级恢复与只读应用回退)。
+
+以下研究配置使用文件产物、内存缓存和已有种子目录，不需要 Kafka/Flink；显式覆盖旧进程中可能遗留的 Paper/采集配置：
+
+```powershell
+$env:CATALOG_BACKEND = 'seeded'
+$env:WATCHLIST_BACKEND = 'memory'
+$env:MARKET_CACHE_BACKEND = 'memory'
+$env:MARKET_FACT_STORE = 'disabled'
+$env:MARKET_INGESTION_BACKEND = 'disabled'
+$env:MVP_RESEARCH_BACKEND = 'postgres'
+$env:STRATEGY_STATE_BACKEND = 'postgres'
+$env:AGENT_RUN_BACKEND = 'postgres'
+$env:AGENT_ANALYSIS_ENGINE = 'deterministic'
+$env:ARTIFACT_STORE = 'filesystem'
+$env:ARTIFACT_LOCAL_DIR = (Join-Path $PWD 'var/objects')
+$env:TRADING_STATE_BACKEND = 'memory'
+$env:FACTOR_MINING_ENABLED = '1'
+$env:EVENT_PUBLISHING_ENABLED = '0'
+$env:CONSUMER_REPLAY_ENABLED = '0'
+$env:PAPER_STRATEGY_ROUTING_ENABLED = '0'
+uv sync --locked --extra dev --extra storage
+uv run --no-sync python -m scripts.worker_runtime --check
+uv run --no-sync python -m scripts.worker_runtime
+.\scripts\start_local_api.ps1
+Invoke-RestMethod http://127.0.0.1:8000/readyz
+```
+
+计划应包含版本回测和 F1 两个 worker。Linux 用项目解释器运行 uvicorn，并在另一个终端启动前端。`/healthz` 的 200 只表示 API 存活，`/readyz` 必须在真实依赖及心跳就绪后为 200。F1 还需要已闭合、用途授权、足量且日历/规格合格的快照；种子目录或模型返回成功不会代替这些条件。结束时用同检出的 `python -m scripts.worker_runtime --stop` 停止登记进程，API 按自己的启动方式停止。
+
+## 完整 Paper 开发部署
+
+Paper 在上述安装基础上另装 events/storage，并使用 PostgreSQL、Kafka、ClickHouse 和 Flink。Compose 是本地开发配置；文件中的账户为公开开发值。先在仓库根目录验证展开配置并启动基础服务：
+
+```powershell
+docker compose -f infra/compose/compose.yaml --profile core --profile platform config --quiet
+docker compose -f infra/compose/compose.yaml --profile core --profile platform up -d postgres redis clickhouse kafka kafka-init flink-jobmanager flink-taskmanager
+```
+
+按实际部署设置 DATABASE_URL/MIGRATION_DATABASE_URL 后，在 backend 执行全部 PG 迁移及 `python -m scripts.migrate_clickhouse`，用 `python -m scripts.register_event_schemas` 验证当前事件合同；接入可选 Schema Registry 时先启动该服务，再加 `--publish` 注册。Java 17 下在 `backend/jobs/flink/normalize-bars` 用固定 Maven 3.10.0 执行 `mvn -B -ntp verify`，生成 `target/normalize-bars.jar`，再从根目录启动 `flink-normalize-bars` 服务。Compose 四个 Flink 服务固定至与真实 CI 相同的 1.20.0/Java 17 镜像摘要；不能用浮动标签冒充已验证发布。
+
+API 与 worker 同时设置 `MVP_RESEARCH_BACKEND=postgres`、`STRATEGY_STATE_BACKEND=postgres`、`TRADING_STATE_BACKEND=postgres`、`MARKET_INGESTION_BACKEND=postgres`、`MARKET_FACT_STORE=clickhouse`、`PAPER_STRATEGY_ROUTING_ENABLED=1`、`FACTOR_MINING_ENABLED=1`、`CONSUMER_REPLAY_ENABLED=1`，并共享产物目录、数据库、`PAPER_MATCHING_GROUP_ID`、`FLINK_NORMALIZER_GROUP_ID`。本机连接使用 `KAFKA_BOOTSTRAP_SERVERS=localhost:9094`、`CLICKHOUSE_URL=http://localhost:8123` 和 `FLINK_REST_URL=http://localhost:8082`；ClickHouse 用户/密码与 Compose 一致。Kafka metadata 广播为 Docker Desktop 的 `host.docker.internal`；更换外部端口必须同步客户端，Compose 会同步广播端口。非 Docker Desktop 主机应先配置可从主机和容器解析的广播域名。
+
+`uv run --no-sync python -m scripts.check_compose` 实际展开默认及改为 19094 的配置，检查广播/映射一致、固定 Flink 镜像和 raw 隔离主题；不启动服务。`worker_runtime --check` 在完整配置下应列出五个 worker。启动后等首个已完成 Flink checkpoint 和全部必要 worker READY，再核对 `/readyz`、`/v1/runtime/status` 及 `/runtime`。明确批准固定策略/账户绑定后才产生新的自动委托，来源/日历/账户资格不能靠开启总开关获得。
+
+升级时先按[Paper 部署顺序](paper-strategy-routing.md#部署与恢复)停止旧消费与发布，再迁移及启动同版 API/worker；保留消费组、offset、收据及账本。实际完整链路与故障验证使用 CI 的独立容器和受控输入，见 [S07](optimization/acceptance/07-paper-loop-and-recovery.md)。本机只执行 Compose 配置展开，未启动或改动用户 Docker 服务；MinIO/Spark 是可选基础设施，不属于文件产物/F1 Paper 的必需路径。
 
 ## 配置来源
 
@@ -42,6 +104,7 @@ uv sync --locked --extra dev --extra storage --extra events
 ```powershell
 pnpm install --frozen-lockfile
 pnpm build
+pnpm check:bundle
 pnpm dev
 ```
 
@@ -62,8 +125,10 @@ uv run --no-sync python -m pytest -q tests/e2e/test_strategy_authoring_browser.p
 
 测试只启动和关闭自己的服务。Windows 可使用已安装的 Edge，即默认 `msedge` 通道。5173 模式验证默认来源白名单；未指定端口时使用空闲测试端口及显式白名单。
 
+完整前端验收先在 frontend 执行 `node scripts/build-chart-benchmark.mjs`，再于 backend 执行 `python -m pytest -q -m browser`；包括十个生产冷路由、图表、策略保存、研究/因子/回测/Paper 和请求生命周期。升级用例需要固定旧 Git 对象 `b54f575a91eeff45579e971382539bdcbebeecfb`，浅克隆先执行 `git fetch --no-tags --depth=1 origin <该完整 SHA>`，CI 已显式执行。测试数据库账户需可创建/删除随机测试库，不可指向业务数据库。
+
 ## CI
 
-`.github/workflows/ci.yml` 包含 Ubuntu 与 Windows 后端、前端构建、独立 PostgreSQL/浏览器和 ClickHouse 来源隔离任务。基础任务不连接真实行情、模型或研究库。第三方 Action 固定提交，uv、Node 与 pnpm 固定版本；PostgreSQL 任务执行空库迁移、快照与策略求值集成以及浏览器保存和评估验收。
+`.github/workflows/ci.yml` 有九个强制任务：Ubuntu/Windows 后端、前端及 Compose 配置、PG/浏览器、ClickHouse、Kafka、Ubuntu/Windows Flink，以及真实 Flink/Paper 升级与十七种金融故障场景。基础任务不连接真实行情、模型或研究库。第三方 Action 固定提交，uv、Node 与 pnpm 固定版本；集成任务使用自己的服务和输入。不同环境中 skips 不代表该场景已验收，整体状态以九任务实际结果及[联合验收](optimization/acceptance/joint-acceptance.md)为准。
 
 [完整优化与验收](optimization/complete-optimization-plan.md) · [第二步方案](optimization/02-runtime-dependencies-and-ci.md)

@@ -111,7 +111,7 @@ services:
       # Docker Desktop resolves this name from both Windows and sibling
       # containers.  It avoids an aiokafka metadata route to the internal
       # `kafka` hostname, which Windows cannot resolve.
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://host.docker.internal:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://host.docker.internal:${KAFKA_EXTERNAL_PORT:-9094}
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
@@ -169,7 +169,7 @@ services:
       --create --if-not-exists --topic $$topic --partitions 3 --replication-factor 1; done'
 
   flink-jobmanager:
-    image: flink:1.20-java17
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
     profiles: ["platform"]
     depends_on:
       flink-volume-init:
@@ -197,7 +197,7 @@ services:
       - ../../backend/jobs/flink/normalize-bars/target:/opt/xuntradeagent/jobs:ro
 
   flink-volume-init:
-    image: flink:1.20-java17
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
     profiles: ["platform"]
     user: "0:0"
     volumes:
@@ -206,7 +206,7 @@ services:
     entrypoint: ["/bin/sh", "-ec", "mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && chown -R 9999:9999 /opt/flink/checkpoints /opt/flink/savepoints"]
 
   flink-taskmanager:
-    image: flink:1.20-java17
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
     profiles: ["platform"]
     depends_on:
       flink-jobmanager:
@@ -224,7 +224,7 @@ services:
       - ../../backend/jobs/flink/normalize-bars/target:/opt/xuntradeagent/jobs:ro
 
   flink-normalize-bars:
-    image: flink:1.20-java17
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
     profiles: ["platform"]
     depends_on:
       kafka:
