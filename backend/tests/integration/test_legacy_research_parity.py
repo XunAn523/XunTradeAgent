@@ -70,5 +70,13 @@ async def test_memory_and_persisted_legacy_results_match_and_survive_restart(fre
         assert await pool.fetchval('select count(*) from factor.factor_runs') == 2
         assert await pool.fetchval("select count(*) from core.outbox_events where event_type='factor.run.completed.v1'") == 2
         assert await durable.get_run(persisted['run_id']) == persisted
+        tables = ('backtest.backtest_runs', 'backtest.backtest_run_events', 'backtest.backtest_reports', 'core.outbox_events')
+        before = tuple([await pool.fetchval('select count(*) from ' + table) for table in tables])
+        durable._outbox.append = AsyncMock(side_effect=RuntimeError('controlled backtest notification failure'))
+        with pytest.raises(RuntimeError, match='controlled backtest notification failure'):
+            await durable.create_backtest('factor', repeated['candidates'][0]['factor_id'], 50000, 0)
+        assert tuple([await pool.fetchval('select count(*) from ' + table) for table in tables]) == before
+        for result in saved:
+            assert await durable.get_backtest(result['run_id']) == result
     finally:
         await durable.close()

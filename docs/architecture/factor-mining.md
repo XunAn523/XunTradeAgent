@@ -10,15 +10,17 @@ XunTradeAgent 的因子挖掘功能负责从已冻结的研究数据中搜索公
 
 正式 F1 的公式求值、预算搜索和独立验证采用现有 `domain/formula_evaluator.py`、`application/factor_mining.py` 及对应工作进程/存储适配；旧 `/v1/factor-runs` 保留兼容计算和历史读取。旧 EMA、动量、均值偏离及零成本回放现统一到 `backend/platforms/factor_hub/domain/legacy_research.py`，由调用方提供冻结输入、运行身份和时间，纯计算不读取缓存、数据库或产物，也不启动训练。
 
-`MvpResearchService` 负责内存生命周期与原展示标签，`PostgresResearchService` 负责已验证 Parquet 输入、持久化流程和事务；两者使用相同数值实现。原静态计算入口和 `replay_ohlc_backtest` 导入继续兼容。旧指标及回放语义保持原样，输出仍为 LEGACY / NOT_RUN，不提供正式发布资格；正式 F1 和含市场成本的版本回测不调用这些旧函数。持久化候选、事件和 outbox 的事务边界保持不变。训练兼容和产物适配的后续整理见 S08 验收进度。
+`MvpResearchService` 负责内存生命周期与原展示标签，`PostgresResearchService` 负责已验证 Parquet 输入、来源授权、持久化流程和事务编排；两者使用相同数值实现。原静态计算入口和 `replay_ohlc_backtest` 导入继续兼容。旧指标及回放语义保持原样，输出仍为 LEGACY / NOT_RUN，不提供正式发布资格；正式 F1 和含市场成本的版本回测不调用这些旧函数。持久化候选、事件和 outbox 的事务边界保持不变，验收记录见 S08。
 
 旧研究的 JSON/Parquet 序列化、不可变产物注册、aggregate/role 链接和 SHA-256 验证读取由 `adapters/legacy_research_artifacts.py` 承担，复用原 ArtifactStore 和 PG 元数据仓库。门面保留原兼容方法，按 role 或 artifact ID 读取均经过已注册元数据及校验和验证。缺失/退役 JSON 保持原空结果，缺失 Parquet 或损坏内容明确失败。适配器不创建候选、发布报告或提交 outbox；这些事务仍由门面在原连接中编排。
 
 旧 AlphaMaster 的启动、进程监控和结果自动收尾已从研究门面移除，原新搜索接口继续返回 NOT_ENABLED。`adapters/legacy_alpha_history.py` 仅投影历史进度：完整已结束报告原样读取；未完成记录保留持久化状态并注明 UNMANAGED、不可恢复/取消，不从旧 `result.json` 导入候选或升级验证。进度 JSON 最多读取 256 KiB，日志最多尾部 64 KiB/80 行，损坏及非有限进度视为不可用。原取消接口对未接管历史只返回该明确状态，不执行按旧 PID 停进程。正式 F1 继续由已有 guardian、持久化租约和工作进程管理，不经过旧 Alpha 路径。
 
-`adapters/legacy_research_repository.py` 管理旧因子的公式身份、下一个修订、profile 注册、候选/系数/历史摘要写入、完成事件和 outbox，以及运行与因子元数据查询。门面先准备已验证输入和不可变结果，再一次交给仓库提交原子事务；仓库不读取产物或重算公式。运行、全部候选、摘要、事件和 outbox 始终使用同一个连接，失败整体回滚。门面仍保留来源授权和计算流程；旧策略/回放的剩余 SQL 在后续职责整理中迁移。
+`adapters/legacy_research_repository.py` 管理旧因子的公式身份、下一个修订、profile 注册、候选/系数/历史摘要写入、完成事件和 outbox，以及运行、因子、总览与原日历元数据查询。旧档案撤销事务也在此保留原引用保护。门面先准备已验证输入和不可变结果，再一次交给仓库提交原子事务；仓库不读取产物或重算公式。运行、全部候选、摘要、事件和 outbox 始终使用同一个连接，失败整体回滚。旧策略和回放由各自仓库负责，门面保留来源授权和计算流程。
 
 旧策略的身份、修订、研究发布、幂等收据、状态、最近信号和信号写入由 `adapters/legacy_strategy_repository.py` 管理。门面明确打开一个事务，向这些具名操作和 outbox 传递同一个连接，继续负责固定因子引用、来源授权、规则与信号构造。仓库不重新选择因子、计算信号或读取产物；暂停状态及旧运行保留原语义。该路径只管理历史研究策略，正式用户 DSL、F1 固定引用和 Paper 执行仍使用各自中台服务。
+
+`adapters/legacy_backtest_repository.py` 负责原零成本回放的 profile、运行、事件、报告引用和 outbox 单事务。门面先授权并加载指定旧修订，调用共享纯回放函数，再提交准备好的结果和不可变报告；仓库不选择输入或改写成本/指标。数据库异常整体回滚，已提前发布的不可变内容仍按原审计保留策略处理。`PostgresResearchService` 不再执行表查询或 SQL 写入。
 
 ## 初始实现与改造目标
 

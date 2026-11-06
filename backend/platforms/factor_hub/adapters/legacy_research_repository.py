@@ -213,23 +213,6 @@ class LegacyResearchRepository:
         )
         return _SEARCH_PROFILE_ID
 
-    async def ensure_backtest_profile(self, connection: Any) -> str:
-        profile_id = "00000000-0000-0000-0000-000000000022"
-        await connection.execute(
-            """
-            insert into backtest.backtest_profiles (
-                backtest_profile_id, revision, tenant_id, fill_policy, fee_model, slippage_model,
-                calendar_policy, profile_hash
-            ) values ($1::uuid, 1, $2::uuid, $3::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, $4)
-            on conflict do nothing
-            """,
-            profile_id, LOCAL_TENANT_ID,
-            json.dumps({"id": "next_open_target_exposure_v1", "signal_timing": "next_open"}),
-            hashlib.sha256(b"next_open_target_exposure_v1").hexdigest(),
-        )
-        return profile_id
-
-
     async def factor_run_rows(self) -> Any:
         pool = await self._get_pool()
         rows = await pool.fetch(
@@ -331,3 +314,89 @@ class LegacyResearchRepository:
         pool = await self._get_pool()
         engine=await pool.fetchval("select engine_id from factor.factor_definitions where factor_id=$1::uuid and tenant_id=$2::uuid",factor_id,LOCAL_TENANT_ID)
         return engine
+
+    async def revoke_legacy_factor(self, factor_id: str) -> dict[str, Any] | None:
+        """Hide a factor and revoke it while keeping immutable research evidence."""
+        pool = await self._get_pool()
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                engine = await connection.fetchval(
+                    """
+                    select engine_id from factor.factor_definitions
+                     where factor_id = $1::uuid and tenant_id = $2::uuid
+                    """,
+                    factor_id, LOCAL_TENANT_ID,
+                )
+                if engine is None:
+                    return None
+                if engine!="legacy":
+                    from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
+                    raise MiningConflict("F1 revocation requires an explicit revision and reference checks")
+                references = await connection.fetchval(
+                    """
+                    select count(*)
+                      from strategy.strategy_revisions revision
+                      join strategy.strategies strategy on strategy.strategy_id = revision.strategy_id
+                     where revision.factor_id = $1::uuid and strategy.tenant_id = $2::uuid
+                    """,
+                    factor_id, LOCAL_TENANT_ID,
+                )
+                if int(references or 0) > 0:
+                    raise ValueError(
+                        f"该因子已被 {references} 个策略版本引用，不能删除；请先为相关策略选择替代因子。"
+                    )
+                await connection.execute(
+                    """
+                    update factor.factor_revisions
+                       set state = 'REVOKED', revoked_at = coalesce(revoked_at, now())
+                     where factor_id = $1::uuid and state <> 'REVOKED'
+                    """,
+                    factor_id,
+                )
+                await connection.execute(
+                    """
+                    update factor.factor_publications
+                       set state = 'REVOKED', reason = coalesce(reason, 'deleted from research catalog')
+                     where factor_id = $1::uuid and state <> 'REVOKED'
+                    """,
+                    factor_id,
+                )
+                event = EventEnvelope.create(
+                    "factor.revision.revoked.v1",
+                    {"factor_id": factor_id, "reason": "deleted_from_research_catalog"},
+                    dedup_key=f"{factor_id}:deleted",
+                    tenant_id=LOCAL_TENANT_ID,
+                )
+                await self._outbox.append(
+                    event, aggregate_type="factor", aggregate_id=factor_id, connection=connection
+                )
+        return {"factor_id": factor_id, "state": "REVOKED"}
+
+
+    async def calendar_sessions(self, calendar_id: str, calendar_version: str, start_at: Any, end_at: Any) -> Any:
+        pool = await self._get_pool()
+        sessions = await pool.fetch("""
+            select min(open_at) as open_at from market.market_calendar_sessions
+            where calendar_id=$1 and calendar_version=$2 and is_trading_day=true
+              and trading_date >= $3::timestamptz::date - 1 and trading_date <= $4::timestamptz::date + 1
+            group by trading_date order by open_at
+        """, calendar_id, calendar_version,
+            start_at, end_at)
+        return sessions
+
+    async def overview_counts(self) -> Any:
+        pool = await self._get_pool()
+        counts = await pool.fetchrow(
+            """
+            select
+                (select count(*) from factor.factor_runs where tenant_id = $1::uuid) as factor_runs,
+                (select count(*) from factor.factor_definitions where tenant_id = $1::uuid) as factors,
+                (select count(*) from factor.factor_revisions revision join factor.factor_definitions definition
+                    on definition.factor_id = revision.factor_id
+                  where definition.tenant_id = $1::uuid and revision.state = 'PUBLISHED') as published_factors,
+                (select count(*) from strategy.strategies where tenant_id = $1::uuid) as strategies,
+                (select count(*) from backtest.backtest_runs where tenant_id = $1::uuid) as backtests
+            """,
+            LOCAL_TENANT_ID,
+        )
+        return counts

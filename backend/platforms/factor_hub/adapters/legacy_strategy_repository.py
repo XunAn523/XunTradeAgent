@@ -111,3 +111,11 @@ class LegacyStrategyRepository:
             on conflict(strategy_id,strategy_revision,instrument_id,timeframe,open_time,bar_revision) do nothing""",
             signal_id, new_uuid7(), strategy['strategy_id'], strategy['revision'], strategy['instrument_id'],
             strategy['timeframe'], open_time, bar_revision, snapshot_id, artifact.artifact_id, signal_hash)
+
+    async def active_rows(self):
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            "select strategy_id from strategy.strategies where tenant_id = $1::uuid and state = 'ACTIVE' order by updated_at asc",
+            LOCAL_TENANT_ID,
+        )
+        return rows
