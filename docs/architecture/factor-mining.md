@@ -6,6 +6,12 @@ XunTradeAgent 的因子挖掘功能负责从已冻结的研究数据中搜索公
 
 因子功能与其他七个步骤的依赖、联合验收和整体完成条件，统一见[完整优化实施与验收文档](../development/optimization/complete-optimization-plan.md)。
 
+## 当前计算职责
+
+正式 F1 的公式求值、预算搜索和独立验证采用现有 `domain/formula_evaluator.py`、`application/factor_mining.py` 及对应工作进程/存储适配；旧 `/v1/factor-runs` 保留兼容计算和历史读取。旧 EMA、动量、均值偏离及零成本回放现统一到 `backend/platforms/factor_hub/domain/legacy_research.py`，由调用方提供冻结输入、运行身份和时间，纯计算不读取缓存、数据库或产物，也不启动训练。
+
+`MvpResearchService` 负责内存生命周期与原展示标签，`PostgresResearchService` 负责已验证 Parquet 输入、持久化流程和事务；两者使用相同数值实现。原静态计算入口和 `replay_ohlc_backtest` 导入继续兼容。旧指标及回放语义保持原样，输出仍为 LEGACY / NOT_RUN，不提供正式发布资格；正式 F1 和含市场成本的版本回测不调用这些旧函数。持久化候选、事件和 outbox 的事务边界保持不变。训练兼容和产物适配的后续整理见 S08 验收进度。
+
 ## 初始实现与改造目标
 
 下表保留本轮优化开始时的基线，当前实现和验收状态以以上合同及记录为准。

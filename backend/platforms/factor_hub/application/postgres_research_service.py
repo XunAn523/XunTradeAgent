@@ -30,8 +30,8 @@ from platforms.factor_hub.application.mvp_research_service import (
     MvpResearchService,
     ResearchDataPendingError,
     ResearchEngineUnavailableError,
-    replay_ohlc_backtest,
 )
+from platforms.factor_hub.domain.legacy_research import deterministic_run_from_snapshot, replay_ohlc_backtest
 from platforms.factor_hub.adapters.alpha_master_runtime import alpha_master_root, profile as alpha_master_profile
 from platforms.factor_hub.application.strategy_runtime import (
     default_entry_rules,
@@ -74,7 +74,6 @@ class PostgresResearchService:
         artifact_store: ArtifactStore,
         snapshots: DatasetSnapshotService,
     ) -> None:
-        self._engine = MvpResearchService(query_bars, collector)
         self._database_url = database_url
         self._artifact_store = artifact_store
         self._snapshots = snapshots
@@ -126,7 +125,8 @@ class PostgresResearchService:
                 train_steps=train_steps,
                 idempotency_key=key,
             )
-        result = MvpResearchService.deterministic_run_from_snapshot(
+        result = deterministic_run_from_snapshot(
+            run_id=new_uuid7(),
             provider_id=provider_id,
             instrument_id=instrument_id,
             timeframe=timeframe,
@@ -938,7 +938,8 @@ class PostgresResearchService:
             ), idempotency_key=f"strategy-evaluate:{strategy_id}:{strategy['revision']}:{new_uuid7()}",
         )
         bars = await self._read_parquet_rows(snapshot["parquet_artifact_id"])
-        calculated = MvpResearchService.deterministic_run_from_snapshot(
+        calculated = deterministic_run_from_snapshot(
+            run_id=new_uuid7(),
             provider_id=strategy["provider_id"], instrument_id=strategy["instrument_id"],
             timeframe=CanonicalTimeframe(strategy["timeframe"]), snapshot_id=snapshot["snapshot_id"],
             snapshot_hash=snapshot["snapshot_hash"], created_at=snapshot["created_at"], bars=bars,
