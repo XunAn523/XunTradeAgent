@@ -113,12 +113,13 @@ class FlinkCluster:
         (self.directory / 'legacy-build.log').write_text(output, encoding='utf-8')
         return root / 'target/normalize-bars.jar'
 
-    def run(self, jar, *, group, savepoint=None, legacy=False):
+    def run(self, jar, *, group, savepoint=None, legacy=False,
+            bootstrap='127.0.0.1:19094',clickhouse_url='http://127.0.0.1:18123'):
         with Path(jar).open('rb') as stream:
             response = self.http.post('/jars/upload', files={'jarfile': (Path(jar).name, stream, 'application/java-archive')}, timeout=60)
         response.raise_for_status()
         identifier = response.json()['filename'].replace('\\', '/').rsplit('/', 1)[-1]
-        arguments = ['--bootstrap-servers', '127.0.0.1:19094', '--clickhouse-http-url', 'http://127.0.0.1:18123',
+        arguments = ['--bootstrap-servers', bootstrap, '--clickhouse-http-url', clickhouse_url,
                      '--clickhouse-user', 'default', '--clickhouse-password', 'test-only', '--group-id', group]
         if not legacy:
             arguments += ['--checkpoint-interval-ms', '1000', '--retain-checkpoints', 'true']
@@ -181,7 +182,7 @@ class FlinkCluster:
                         raise RuntimeError('Container ownership changed; no container was removed')
                     logs = subprocess.run(['docker', 'logs', identifier], capture_output=True, text=True, timeout=10)
                     (self.directory / (identifier[:12] + '.log')).write_text(logs.stdout + logs.stderr, encoding='utf-8')
-                    command('docker', 'rm', '--force', identifier, timeout=15)
+                    command('docker', 'rm', '--force', '--volumes', identifier, timeout=15)
                 except Exception as error:
                     failures.append(type(error).__name__)
         finally:

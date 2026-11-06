@@ -52,9 +52,14 @@ def flink(pipeline_required):
 
 @pytest_asyncio.fixture
 async def pipeline_topics(broker):
+    await create_topics(broker)
+    return broker
+
+
+async def create_topics(address):
     from aiokafka.admin import AIOKafkaAdminClient,NewTopic
     from aiokafka.errors import TopicAlreadyExistsError
-    admin=AIOKafkaAdminClient(bootstrap_servers=broker,request_timeout_ms=5000)
+    admin=AIOKafkaAdminClient(bootstrap_servers=address,request_timeout_ms=5000)
     await admin.start()
     try:
         for path in sorted((BACKEND/'proto/events').glob('*.schema.json')):
@@ -63,7 +68,6 @@ async def pipeline_topics(broker):
             try:await admin.create_topics([NewTopic(topic,num_partitions=3,replication_factor=1)])
             except TopicAlreadyExistsError:pass
     finally:await admin.close()
-    return broker
 
 
 async def wait_until(operation,*,seconds=60):
@@ -176,11 +180,7 @@ async def test_real_v2_savepoint_upgrade_and_raw_quarantine(flink,pipeline_topic
         await producer.stop();await closed.stop();await rejected.stop();await store.close()
 
 
-@pytest.mark.integration
-@pytest.mark.kafka
-@pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
-async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
-        flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,tmp_path,monkeypatch):
+async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,*,directory,clickhouse_url):
     from apps.operations_service.bootstrap import RuntimeOperations
     from apps.operations_service.kafka_observation import observe_kafka
     from platforms.data_hub.adapters.repositories.postgres.market_ingestion_repository import PostgresMarketIngestionRepository
@@ -188,6 +188,7 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
     from platforms.data_hub.domain.instrument import AssetClass
     from scripts.worker_runtime import WorkerLauncher,runtime_plan,settings_hash
     from platforms.trading_hub.domain.execution_contracts import execution_hash
+    directory.mkdir(parents=True)
     b=bindings
     library,_,_,study,publication=mined
     await library.publish(publication,'pipeline-fixed-factor-publication')
@@ -213,10 +214,11 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         binding['binding_id'],f1_fixture.bars[-1].close_time)
     group='pipeline-paper-'+uuid4().hex
     normalizer='pipeline-normalizer-'+uuid4().hex
-    job=await asyncio.to_thread(flink.run,BACKEND/'jobs/flink/normalize-bars/target/normalize-bars.jar',group=normalizer)
+    job=await asyncio.to_thread(flink.run,BACKEND/'jobs/flink/normalize-bars/target/normalize-bars.jar',group=normalizer,
+        bootstrap=pipeline_topics,clickhouse_url=clickhouse_url)
     async def caught_up():
         rows=await observe_kafka(pipeline_topics,[('flink-normalizer',normalizer,'market.raw.normalized.v1')])
-        (flink.directory/'source-checkpoint-observation.json').write_text(json.dumps(rows,indent=2))
+        (directory/'source-checkpoint-observation.json').write_text(json.dumps(rows,indent=2))
         return source_has_checkpointed_records(rows[0])
     await wait_until(caught_up)
     # Initialize only this new random group, before the production subscriber starts.
@@ -229,15 +231,15 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         'CONSUMER_REPLAY_ENABLED':'1','MARKET_INGESTION_BACKEND':'postgres','MARKET_FACT_STORE':'clickhouse',
         'MARKET_CACHE_BACKEND':'memory','ARTIFACT_STORE':'filesystem','ARTIFACT_LOCAL_DIR':str(f1_fixture.root),
         'KAFKA_BOOTSTRAP_SERVERS':pipeline_topics,'PAPER_MATCHING_GROUP_ID':group,'FLINK_NORMALIZER_GROUP_ID':normalizer,
-        'CLICKHOUSE_URL':'http://127.0.0.1:18123','CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
+        'CLICKHOUSE_URL':clickhouse_url,'CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
         'FLINK_REST_URL':'http://127.0.0.1:8081','OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
     for key,value in environment.items():monkeypatch.setenv(key,value)
     plan=runtime_plan()
     assert len(plan['workers'])==5 and plan['mode']=='PAPER'
-    launcher=WorkerLauncher(BACKEND,directory=flink.directory/('paper-workers-'+group))
+    launcher=WorkerLauncher(BACKEND,directory=directory/('paper-workers-'+group))
     health=RuntimeOperations(cache_seconds=0)
     ingestion=PostgresMarketIngestionRepository(fresh_database_url)
-    facts=ClickHouseMarketFactStore('http://127.0.0.1:18123','default','test-only')
+    facts=ClickHouseMarketFactStore(clickhouse_url,'default','test-only')
     cleanup=AsyncExitStack()
     cleanup.push_async_callback(cancel_job,flink,job)
     cleanup.push_async_callback(facts.close)
@@ -251,11 +253,11 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
             await asyncio.to_thread(launcher.start,row['component'],row['module'],settings_hash())
         async def ready():
             state=await health.status()
-            (flink.directory/'paper-readiness-observations.json').write_text(json.dumps(state,indent=2))
+            (directory/'paper-readiness-observations.json').write_text(json.dumps(state,indent=2))
             return state if state['status']=='ready' else None
         initial=await wait_until(ready,seconds=40)
         assert all(row['state']=='READY' for row in initial['workers'] if row['required'])
-        api=await cleanup.enter_async_context(paper_api(flink.directory))
+        api=await cleanup.enter_async_context(paper_api(directory))
         async def http_ready(expected_decisions=None):
             response=await api.get('/readyz')
             result=response.json()
@@ -299,7 +301,7 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         api_signals=await api.get('/v1/paper-strategies/'+binding['binding_id']+'/signals',params={'limit':20,'offset':0})
         assert api_orders.status_code==api_signals.status_code==200
         assert len(api_orders.json()['orders'])==2 and len(api_signals.json()['signals'])==4
-        (flink.directory/'paper-api-observations.json').write_text(json.dumps({
+        (directory/'paper-api-observations.json').write_text(json.dumps({
             'initial_readiness':api_initial,'final_readiness':api_final,'orders':2,'signals':4},indent=2))
         await wait_until(caught_up)
         checkpoint=await wait_until(lambda:completed_checkpoint(flink,job))
@@ -314,10 +316,15 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
         economic_input={'bars':[bar.to_dict() for bar in (*f1_fixture.bars,*bars)],'factor_definition':definition,
             'formula_hash':factor['formula_hash'],'factor_revision':publication.revision,'strategy':canonical,
             'execution_config':financial['orders'][0]['execution_config'],'account':'paper_default'}
-        (flink.directory/'paper-financial-baseline.json').write_text(json.dumps({
+        record={
             'economic_input':economic_input,'input_hash':execution_hash(economic_input),
-            'financial_state':financial,'financial_hash':execution_hash(financial)},indent=2))
-        (flink.directory/'paper-baseline.json').write_text(json.dumps({
+            'financial_state':financial,'financial_hash':execution_hash(financial)}
+        (directory/'paper-financial-baseline.json').write_text(json.dumps(record,indent=2))
+        golden=json.loads((BACKEND/'tests/fixtures/paper-normal-baseline-v1.json').read_text())
+        assert record['economic_input']==golden['economic_input'],'Economic inputs differ from the accepted baseline'
+        assert record['financial_state']==golden['financial_state'],'Financial state differs from the accepted baseline'
+        assert record['input_hash']==golden['input_hash'] and record['financial_hash']==golden['financial_hash']
+        (directory/'paper-baseline.json').write_text(json.dumps({
             'input_kind':'CONTROLLED_F1_FIXTURE','seed_bars':300,'decision_bars':4,'facts':304,
             'factor_run_id':study['run_id'],'factor_id':str(publication.factor_id),'factor_revision':publication.revision,
             'orders':2,'fills':3,'net_quantity':9900,'cash':str(cash),'cash_ledger':str(cash),
@@ -334,5 +341,28 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
                 'fills':await b.connection.fetchval('select count(*) from trading.fills'),
             }
         except Exception as error:evidence={'evidence_error_class':type(error).__name__}
-        (flink.directory/'paper-database-observations.json').write_text(json.dumps(evidence,default=str,indent=2))
+        (directory/'paper-database-observations.json').write_text(json.dumps(evidence,default=str,indent=2))
         await cleanup.aclose()
+
+
+@pytest.mark.integration
+@pytest.mark.kafka
+@pytest.mark.parametrize('f1_fixture',['EQUITY:CN.SSE:600518'],indirect=True)
+@pytest.mark.parametrize('isolated',[False,True],ids=['baseline','fresh-owned-market-services'])
+async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers(
+        flink,pipeline_topics,bindings,mined,f1_fixture,fresh_database_url,monkeypatch,isolated):
+    from tests.pipeline_market_services import IsolatedMarketServices
+    services=None
+    directory=flink.directory/('fresh-market-baseline' if isolated else 'baseline')
+    try:
+        if isolated:
+            services=IsolatedMarketServices(flink.directory)
+            await asyncio.to_thread(services.start)
+            await services.ready()
+            await asyncio.to_thread(services.migrate)
+            await create_topics(services.bootstrap)
+        await run_paper_case(flink,services.bootstrap if services else pipeline_topics,bindings,mined,f1_fixture,
+            fresh_database_url,monkeypatch,directory=directory,
+            clickhouse_url=services.clickhouse_url if services else 'http://127.0.0.1:18123')
+    finally:
+        if services:await asyncio.to_thread(services.close)

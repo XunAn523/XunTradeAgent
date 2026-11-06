@@ -19,6 +19,12 @@ def exact_json(value):
 
 
 async def financial_state(connection):
+    if connection.is_in_transaction():return await _financial_state(connection)
+    async with connection.transaction(isolation='repeatable_read',readonly=True):
+        return await _financial_state(connection)
+
+
+async def _financial_state(connection):
     queries={
         'orders':"""select s.open_time as decision_open,i.source_type,i.instrument_id,i.side,i.order_type,i.quantity,
             i.limit_price,i.stop_loss_price,i.take_profit_price,i.time_in_force,i.state as intent_state,
