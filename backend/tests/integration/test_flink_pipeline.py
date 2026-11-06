@@ -188,7 +188,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
     from platforms.data_hub.domain.instrument import AssetClass
     from scripts.worker_runtime import WorkerLauncher,runtime_plan,settings_hash
     from platforms.trading_hub.domain.execution_contracts import execution_hash
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True,exist_ok=True)
     b=bindings
     library,_,_,study,publication=mined
     await library.publish(publication,'pipeline-fixed-factor-publication')

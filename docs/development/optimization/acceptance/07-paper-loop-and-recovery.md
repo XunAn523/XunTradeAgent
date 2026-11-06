@@ -324,3 +324,9 @@ HTTP 修复 `d3728fb` 的 [Actions 42179603538](https://github.com/XunAn523/XunT
 CI 外层总时限为新增四个独立集群场景增加至十五分钟；每次启动、等待、查询和故障边界预算保持不变。联合结果待本批 push 后登记，P07 主步骤仍实施中。
 
 本地真实 PG/Kafka 恢复、路由及合同联合 `46 passed, 7 skipped`（54.34 秒）；七个完整 Flink 场景仅在本机缺少独立集群时明确跳过，在专用 CI 为强制断言。编译与差异检查通过，本批为本记录所在提交。
+
+### 独立重放通过与场景目录初始化修复
+
+身份修正 `6760856` 的 [Actions 42196733644](https://github.com/XunAn523/XunTradeAgent/actions/runs/42196733644) 真实联合任务通过。下载两个独立环境的实际产物，均得到输入摘要 `35fb6f…c476bea`、完整财务摘要 `fb1ca5…086e44d` 及相同的四份物化决策快照内容摘要。发布器硬退出前置 `ba8f5eb` 的 [Actions 42196867229](https://github.com/XunAn523/XunTradeAgent/actions/runs/42196867229) 实际 Kafka 硬退出及真实联合任务也通过；完整其他任务的最终结果另行登记。
+
+联合故障提交 `8a89488` 的 [Actions 42197358569](https://github.com/XunAn523/XunTradeAgent/actions/runs/42197358569) 为 `2 passed, 5 failed`（188.43 秒）：旧状态升级/隔离和完整基线通过，五个新独立服务场景均因证据目录已存在而在业务初始化前报 FileExistsError。改为允许服务先创建的同一目录，不删除证据或服务；此修正独立提交 push，四个硬退出联合场景仍待复验。未以基线通过代替故障验收。
