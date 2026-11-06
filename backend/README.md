@@ -121,3 +121,15 @@ F1 已接通规范快照、五类有限模板、独立进程搜索/验证、去�
 旧 `/v1/factor-runs` 的确定性基线新结果为 DRAFT/LEGACY/NOT_RUN，旧状态及报告保持读取，旧发布接口不能绕过 F1 报告门槛。AlphaMaster 为 NOT_ENABLED，不因依赖就绪而启用新搜索。完整请求、分页、预算、发布与回退见 [F1 合同](../docs/development/factor-mining-contract.md)。
 
 实施见[第五步方案](../docs/development/optimization/05-factor-runtime-consistency.md)，验证见[因子挖掘验收清单](../docs/development/factor-mining-acceptance.md)。
+
+## Flink 行情流构建与状态
+
+使用 Java 17、Maven 3.10.0 构建，Flink 依赖固定为 1.20.0，Kafka connector 为 3.3.0-1.20。CI 在 Linux/Windows 分别执行，Maven 分发包按 [Apache 官方 SHA-512](https://archive.apache.org/dist/maven/maven-3/3.10.0/binaries/apache-maven-3.10.0-bin.zip.sha512) 核对；编译、测试及打包插件版本进入 POM。项目根目录先进入 `backend`：
+
+```powershell
+mvn -B -ntp -f jobs/flink/normalize-bars/pom.xml verify
+```
+
+产物为 `jobs/flink/normalize-bars/target/normalize-bars.jar`。三项真实 Flink keyed-state 测试覆盖租户/来源/时间/修订隔离、重复抑制、冲突及 checkpoint 恢复；分区身份与 PG/Python 协议一致。形成中观察继续由网关缓存提供，已闭合行情才进入不可变事实与闭合事件流。
+
+默认消费者组升级为 `xuntrade-flink-normalize-bars-v2`，状态 UID 为 `series-revision-dedup-v2`。升级先停旧标准化和发布程序，迁移至 `0035`、构建/部署匹配版本，再恢复发布及处理。v1 的逐根 Integer 状态键不能直接当作 v2 的流内 String 状态恢复；保留旧 offset/savepoint 供核对，新组从可用保留区间读取，PG 下游按原业务身份抑制重放。历史跨分区乱序不能靠升级自动重排，进入隔离的触发按原证据审核。完整 Kafka/Flink/ClickHouse/Paper 故障矩阵继续按 S07 验收。

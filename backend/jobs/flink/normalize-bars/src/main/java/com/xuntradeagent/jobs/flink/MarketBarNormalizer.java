@@ -59,7 +59,7 @@ public final class MarketBarNormalizer {
         String clickHouse = parameters.get("clickhouse-http-url", "http://clickhouse:8123");
         String clickHouseUser = parameters.get("clickhouse-user", "xuntradeagent");
         String clickHousePassword = parameters.get("clickhouse-password", "xuntradeagent_dev_only");
-        String groupId = parameters.get("group-id", "xuntrade-flink-normalize-bars-v1");
+        String groupId = parameters.get("group-id", "xuntrade-flink-normalize-bars-v2");
 
         StreamExecutionEnvironment environment = StreamExecutionEnvironment.getExecutionEnvironment();
         environment.enableCheckpointing(30_000L, CheckpointingMode.EXACTLY_ONCE);
@@ -78,23 +78,27 @@ public final class MarketBarNormalizer {
                 .map(MarketBarNormalizer::parse)
                 .returns(TypeInformation.of(NormalizedBar.class))
                 .name("validate-canonical-market-bar-v1")
-                .keyBy(bar -> bar.instrumentId + "|" + bar.timeframe + "|" + bar.openTime)
+                // Forming observations remain in the gateway cache. They cannot
+                // become immutable closed facts under an unchanged revision.
+                .filter(bar -> bar.closed)
+                .keyBy(MarketBarNormalizer::seriesKey)
                 .process(new RevisionDeduplicator())
-                .name("deduplicate-revisions");
+                .uid("series-revision-dedup-v2")
+                .name("deduplicate-series-revisions-v2");
 
         accepted.addSink(new ClickHouseBarSink(clickHouse, clickHouseUser, clickHousePassword))
                 .name("append-clickhouse-bar-revision");
 
         KafkaSink<String> closedBarSink = KafkaSink.<String>builder()
                 .setBootstrapServers(bootstrap)
-                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                .setRecordSerializer(KafkaRecordSerializationSchema.<String>builder()
                         .setTopic("market.bar.closed.v1")
+                        .setKeySerializationSchema(envelope -> closedSeriesKey(envelope).getBytes(StandardCharsets.UTF_8))
                         .setValueSerializationSchema(new SimpleStringSchema())
                         .build())
                 .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE)
                 .build();
         accepted
-                .filter(bar -> bar.closed)
                 .map(MarketBarNormalizer::closedBarEnvelope)
                 .returns(Types.STRING)
                 .sinkTo(closedBarSink)
@@ -103,7 +107,7 @@ public final class MarketBarNormalizer {
         environment.execute("xuntradeagent-market-bar-normalizer-v1");
     }
 
-    private static NormalizedBar parse(String serializedEnvelope) throws Exception {
+    static NormalizedBar parse(String serializedEnvelope) throws Exception {
         JsonNode envelope = JSON.readTree(serializedEnvelope);
         if (!"market.raw.normalized.v1".equals(envelope.path("event_type").asText())) {
             throw new IllegalArgumentException("unexpected input event type");
@@ -127,6 +131,7 @@ public final class MarketBarNormalizer {
                 requireText(envelope, "event_id"),
                 requireText(envelope, "tenant_id"),
                 requireText(payload, "asset_class"),
+                requireText(source, "provider_id"),
                 requireText(bar, "instrument_id"), requireText(bar, "timeframe"),
                 requireText(bar, "open_time"), requireText(bar, "close_time"), bar.path("revision").asInt(),
                 bar.path("is_closed").asBoolean(), JSON.writeValueAsString(bar)
@@ -139,10 +144,33 @@ public final class MarketBarNormalizer {
         return value;
     }
 
-    private static String closedBarEnvelope(NormalizedBar normalized) throws Exception {
+    static String seriesKey(NormalizedBar normalized) {
+        return seriesKey(normalized.tenantId,normalized.providerId,normalized.instrumentId,normalized.timeframe);
+    }
+
+    private static String seriesKey(String tenant, String provider, String instrument, String timeframe) {
+        try {
+            return "market-series-v1:"+JSON.writeValueAsString(new String[]{UUID.fromString(tenant).toString(),provider,instrument,timeframe});
+        } catch (Exception invalid) {
+            throw new IllegalArgumentException("invalid market series identity",invalid);
+        }
+    }
+
+    static String closedSeriesKey(String envelope) {
+        try {
+            JsonNode value=JSON.readTree(envelope);
+            JsonNode payload=value.path("payload");
+            return seriesKey(requireText(value,"tenant_id"),requireText(payload,"provider_id"),
+                    requireText(payload,"instrument_id"),requireText(payload,"timeframe"));
+        } catch (Exception invalid) {
+            throw new IllegalArgumentException("invalid closed event scope",invalid);
+        }
+    }
+
+    static String closedBarEnvelope(NormalizedBar normalized) throws Exception {
         JsonNode bar = JSON.readTree(normalized.barJson);
         JsonNode source = bar.path("source");
-        String dedup = normalized.instrumentId + ":" + normalized.timeframe + ":" + normalized.openTime + ":" + normalized.revision;
+        String dedup = seriesKey(normalized) + ":" + normalized.openTime + ":" + normalized.revision;
         String escapedDedup = JSON.writeValueAsString(dedup);
         return "{" +
                 "\"event_id\":\"" + uuidV7() + "\"," +
@@ -180,29 +208,30 @@ public final class MarketBarNormalizer {
     }
 
     public static final class NormalizedBar {
-        public String eventId; public String tenantId; public String assetClass; public String instrumentId;
+        public String eventId; public String tenantId; public String assetClass; public String providerId; public String instrumentId;
         public String timeframe; public String openTime; public String closeTime; public int revision;
         public boolean closed; public String barJson;
         public NormalizedBar() { }
-        public NormalizedBar(String eventId, String tenantId, String assetClass, String instrumentId, String timeframe,
+        public NormalizedBar(String eventId, String tenantId, String assetClass, String providerId, String instrumentId, String timeframe,
                              String openTime, String closeTime, int revision, boolean closed, String barJson) {
             this.eventId = eventId; this.tenantId = tenantId; this.assetClass = assetClass;
-            this.instrumentId = instrumentId; this.timeframe = timeframe; this.openTime = openTime;
+            this.providerId = providerId; this.instrumentId = instrumentId; this.timeframe = timeframe; this.openTime = openTime;
             this.closeTime = closeTime; this.revision = revision; this.closed = closed; this.barJson = barJson;
         }
     }
 
     public static final class RevisionDeduplicator extends KeyedProcessFunction<String, NormalizedBar, NormalizedBar> {
-        private transient MapState<Integer, String> seenRevisions;
+        private transient MapState<String, String> seenRevisions;
         @Override public void open(org.apache.flink.configuration.Configuration parameters) {
             seenRevisions = getRuntimeContext().getMapState(
-                    new MapStateDescriptor<>("canonical-revision-sha256", Types.INT, Types.STRING));
+                    new MapStateDescriptor<>("series-canonical-revision-sha256-v2", Types.STRING, Types.STRING));
         }
         @Override public void processElement(NormalizedBar bar, Context context, Collector<NormalizedBar> out) throws Exception {
             String hash = sha256(bar.barJson);
-            String previous = seenRevisions.get(bar.revision);
+            String identity=bar.openTime+"|"+bar.revision;
+            String previous = seenRevisions.get(identity);
             if (previous == null) {
-                seenRevisions.put(bar.revision, hash);
+                seenRevisions.put(identity, hash);
                 out.collect(bar);
             } else if (!previous.equals(hash)) {
                 throw new IllegalStateException("conflicting canonical payload for an existing revision");

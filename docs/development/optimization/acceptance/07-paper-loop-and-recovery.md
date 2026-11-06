@@ -87,3 +87,15 @@ HTTP 在获取新报价及新下单授权之前读取匹配收据。真实 PG/HT
 完整非浏览器回归结果随后登记。Flink 仍需单独切换来源/租户隔离及闭合事件的稳定分区键；本批不宣称完整事件顺序、自动策略路由或十项故障矩阵已经通过。
 
 最终完整非浏览器回归 `437 passed, 1 skipped, 4 deselected`，265.31 秒，含三项真实 Kafka。唯一跳过项为独立 ClickHouse 服务，四项浏览器不在本机本批范围；前端未修改，原应用数据库未变更。差异检查通过，本批实施为本记录所在提交，远端六任务推送后核对。
+
+发布顺序提交 `ccb5729` 的 [Actions 42139507640](https://github.com/XunAn523/XunTradeAgent/actions/runs/42139507640) 六个任务全部成功。
+
+## S07.2 / S07.3 Flink 流身份及修订状态
+
+旧 keyBy 缺少租户/来源，且每个时间点进入不同 key；闭合 Kafka sink 没有写消息键。本批按与 PG/Python 完全相同的规范 JSON 流身份分组及分区；MapState 的条目改为流内开盘时间/修订，保留同修订同内容去重及冲突拒绝。闭合事件 dedup 增加完整流身份。形成中观察先过滤，不能以未变化修订占用之后的闭合事实身份。
+
+真实 Flink `KeyedOneInputStreamOperatorTestHarness` 三项通过，包含来源/租户/时间/修订的独立状态、重复不输出、同修订异文拒绝、实际 OperatorSubtaskState checkpoint 后关闭/恢复，并验证恢复后原记录不再输出而下一会话正常输出。含中文和引号的来源键与 PG/Python 示例逐字节协议一致。Windows Java 17.0.12、Maven 3.10.0 的最终 `verify` 和打包成功（4.332 秒），测试报告三个通过、零失败/跳过。
+
+本地构建先修正 Kafka serializer builder 的 String 类型推断，并用 JUnit BOM 5.12.2 对齐 Flink 测试依赖引入的 Vintage 版本。CI 增加 Linux/Windows Java 17 两个任务，Maven 固定版本/官方校验和，测试报告保留七天；安装脚本的语法、校验、路径约束及 PATH 写入已在本机模拟通过。旧六任务和新两任务在推送后共同核对。
+
+状态 UID 和默认组名升为 v2，不把旧逐根 Integer 状态当作新流内 String 状态恢复；升级按后端说明停旧程序、迁移、匹配部署后读取可用保留区间。当前仍是组件及传输边界证据，Kafka/Flink/真实 ClickHouse/Paper 的完整故障基线、自动策略路由及健康恢复尚未联合通过。
