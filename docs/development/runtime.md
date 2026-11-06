@@ -25,7 +25,7 @@ uv sync --locked --extra dev --extra storage --extra events
 .\scripts\start_local_workers.ps1
 ```
 
-AlphaMaster 另加 `--extra alphamaster`，仍需引擎目录、研究数据和对应验证。项目使用明确的 HTTPS PyPI 镜像，锁文件保留制品摘要；变更索引时重新解析和核对锁文件。
+启动脚本按当前模式启动实际需要的发布、撮合、回测、F1 和恢复 worker，`-Check` 展示无凭据清单；进程归属、两平台命令及停止方式见[独立 worker 启动](worker-startup.md)。AlphaMaster 新搜索仍为 NOT_ENABLED，安装 `alphamaster` 可选依赖不代表启用或正式支持；F1 当前使用模板引擎。锁文件使用官方 HTTPS PyPI 分发及制品摘要。
 
 ## 配置来源
 

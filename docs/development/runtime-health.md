@@ -28,6 +28,8 @@
 
 五个入口各自写 `core.worker_heartbeats`，默认五秒一次；数据库记录时点，二十秒无新心跳即 STALE。状态包括 STARTING、READY、DEGRADED、STOPPED；未启动为 MISSING，数据库不可用时为 UNKNOWN。有至少一个新鲜 READY 实例才确认该组件可用。心跳证明进程仍运行，依赖探测和业务队列另行判断，不将其当作业务租约续期。
 
+可通过[模式启动器](worker-startup.md)统一启动必要组件，Windows 的 `start_local_workers.ps1 -Check` 显示同一份无凭据计划。研究模式包含版本回测；Paper 模式另保留独立恢复，以便已批准的队列在重启后继续运行。启动器的 STARTED 不替代此处实际依赖和心跳就绪。
+
 `0039` 增加只含布尔声明的路由能力。所有新鲜 READY 的 Paper/恢复实例均须与 API 路由开关相同；任一不一致报告 CONFIGURATION_MISMATCH，必要组件不就绪。旧未声明实例按未启用路由处理，不能以一个新实例遮盖仍在消费的旧配置进程。
 
 ```powershell
