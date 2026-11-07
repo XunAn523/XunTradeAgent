@@ -1,5 +1,14 @@
 # Third-Party Notices
 
+## AlphaMaster external research runtime
+
+- Local source: `参考/AlphaMaster`, configured explicitly with `--reference-root`.
+- License: upstream `LICENSE` declares GNU Affero General Public License v3, Copyright 2026 AlphaMaster Contributors.
+- Integration: optional external execution; upstream source is not vendored into this repository. Each local experiment freezes the required model-core files, stateless signal helper and LICENSE in its private evidence directory, with physical SHA-256 identities.
+- Target adapters: `backend/scripts/alpha_discovery.py` and `backend/platforms/factor_hub/adapters/alpha_discovery_worker.py`.
+- Scope: research-only actual engine execution and recomputation. Upstream configuration, data fetchers, MT5 integration, credentials and live trading are excluded. Preserve the upstream LICENSE with the external runtime bundle.
+- Acceptance and qualification limits: `docs/development/alpha-discovery-experiment.md`.
+
 ## LangAlpha Web
 
 - Source project: `D:\荨安\XunTardeAgent\参考\LangAlpha\web`
