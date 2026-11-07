@@ -26,6 +26,8 @@
 
 实际种子快照 `01a1b3bc-9392-7894-9b37-82c7c32641fa`，绑定 `01a1b3bc-f02a-7dc5-aa5e-f2e2b96fd321`，批准时点使用数据库实际时间。初始观察：0 信号、0 委托、0 成交，现金/批次核对差异均为 0。历史种子产生的处理延迟包含历史时间差，不用于声称实时延迟达标。
 
+准备批次 `40569cb35a3e` 已单独 push，随后从该提交制作独立冻结发布、离线冻结安装后切换所有试运行 Python worker/API/发布器及前端。切换时逐一核实旧进程归属；五个 worker 重启后 READY、API 重新 PAPER ready，绑定整行（含批准游标）完全相同，两个实际页面和模拟横幅复验通过。此项只证明本次固定版本切换，缺数恢复及多日观察仍待完成。原研究发布 `1fb22dea6634` 保持运行。
+
 ## 可重现命令和停止
 
 先在进程环境注入私有 `PAPER_TRIAL_PASSWORD`、`PAPER_TRIAL_DATABASE`、`PAPER_TRIAL_KAFKA_CLUSTER`，通过 `docker compose -f infra/paper-synthetic/compose.yaml config --quiet` 后启动。使用独立数据库连接执行迁移，创建事件 schema 对应的 topics，再向本试运行 Flink 提交当前 Java17 normalizer jar；固定镜像 digest 见 Compose。不得启动原项目停止中的旧 Flink/Kafka 消费任务替代它。
