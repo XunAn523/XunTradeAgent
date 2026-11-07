@@ -70,6 +70,7 @@ def build_agent_services(
             legacy_model=settings.llm_model,
             default_timeout_seconds=settings.llm_timeout_seconds,
             default_max_retries=settings.llm_max_retries,
+            default_max_output_tokens=settings.llm_max_output_tokens,
             default_json_mode=settings.llm_json_mode,
         )
         model_providers = ModelProviderEngineFactory(definitions)

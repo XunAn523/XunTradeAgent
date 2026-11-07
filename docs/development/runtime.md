@@ -91,7 +91,7 @@ API 与 worker 同时设置 `MVP_RESEARCH_BACKEND=postgres`、`STRATEGY_STATE_BA
 
 ## 配置来源
 
-开发默认允许读取白名单内的 `backend/.env.local` 和 Windows 用户环境；进程显式配置优先，显式空值可禁用用户环境回退。
+开发默认先读取白名单内的 `backend/.env`，它作为用户明确编辑的本机配置覆盖继承的旧进程字段；其余字段由进程环境、原 `backend/.env.local` 及 Windows 用户环境依次补缺。显式空值禁用旧值回退。部署/测试设置 `XUNTRADE_LOAD_LOCAL_CONFIG=0` 关闭全部本机文件及注册表读取；详见[本机模型配置](local-model-env.md)。
 
 设置 `XUNTRADE_LOAD_LOCAL_CONFIG=0` 后，不读取本地文件及注册表。测试公共配置在导入应用之前禁用回退，并切到内存后端、关闭行情事实写入和真实模型配置。专用集成测试通过 `XUNTRADE_TEST_DATABASE_URL` 显式注入数据库，不沿用用户 `DATABASE_URL`。
 

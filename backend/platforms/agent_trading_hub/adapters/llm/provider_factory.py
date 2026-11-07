@@ -49,6 +49,7 @@ class ModelProviderDefinition:
         default_timeout_seconds: int,
         default_max_retries: int,
         default_json_mode: str,
+        default_max_output_tokens: int = 4096,
     ) -> "ModelProviderDefinition":
         provider_id = str(payload.get("provider_id", "")).casefold().strip()
         adapter = str(payload.get("adapter", "openai_compatible")).casefold().strip()
@@ -69,7 +70,7 @@ class ModelProviderDefinition:
                 f"Model provider '{provider_id}' request_profile must be "
                 "'auto', 'standard', or 'workbuddy_agent'"
             )
-        token_limit = payload.get('max_output_tokens', 4096)
+        token_limit = payload.get('max_output_tokens', default_max_output_tokens)
         if type(token_limit) is not int or not 128 <= token_limit <= 8192:
             raise ValueError('Provider max_output_tokens must be an integer between 128 and 8192')
         return cls(
@@ -202,6 +203,7 @@ def provider_definitions_from_environment(
     default_timeout_seconds: int,
     default_max_retries: int,
     default_json_mode: str,
+    default_max_output_tokens: int = 4096,
 ) -> tuple[ModelProviderDefinition, ...]:
     """Load secure provider metadata, with one-provider legacy compatibility."""
     raw = providers_json.strip()
@@ -219,6 +221,7 @@ def provider_definitions_from_environment(
                 default_timeout_seconds=default_timeout_seconds,
                 default_max_retries=default_max_retries,
                 default_json_mode=default_json_mode,
+                default_max_output_tokens=default_max_output_tokens,
             ),
         )
     parsed = json.loads(raw)
@@ -233,6 +236,7 @@ def provider_definitions_from_environment(
             default_timeout_seconds=default_timeout_seconds,
             default_max_retries=default_max_retries,
             default_json_mode=default_json_mode,
+            default_max_output_tokens=default_max_output_tokens,
         )
         for item in records
     )
@@ -245,14 +249,5 @@ def _credential_from_environment(name: str) -> str:
     Windows this fallback also supports a backend launched from an older shell
     after the key was saved to the current user's environment registry.
     """
-    value = os.getenv(name, "").strip()
-    if value or os.name != "nt":
-        return value
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as registry:
-            value, _ = winreg.QueryValueEx(registry, name)
-        return value.strip() if isinstance(value, str) else ""
-    except OSError:
-        return ""
+    from platforms.shared.runtime.database import resolve_environment_value
+    return resolve_environment_value(name)

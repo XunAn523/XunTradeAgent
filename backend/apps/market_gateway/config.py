@@ -20,6 +20,7 @@ _LOCAL_ENV_KEYS = frozenset({
     "AGENT_LLM_MODEL",
     "AGENT_LLM_TIMEOUT_SECONDS",
     "AGENT_LLM_MAX_RETRIES",
+    "AGENT_LLM_MAX_OUTPUT_TOKENS",
     "AGENT_LLM_JSON_MODE",
     "AGENT_LLM_ACTIVE_PROVIDER",
     "AGENT_LLM_PROVIDERS_JSON",
@@ -52,8 +53,8 @@ _LOCAL_ENV_KEYS = frozenset({
 })
 
 
-def _load_local_environment() -> None:
-    """Load local development overrides without replacing process environment.
+def _load_local_environment(directory: Path | None = None) -> None:
+    """Load explicit local .env, then legacy/process/registry fallbacks.
 
     On Windows, a long-lived PowerShell may predate a newly saved user
     environment variable. Reading the explicitly allowlisted values from
@@ -62,20 +63,26 @@ def _load_local_environment() -> None:
     """
     if not local_config_enabled():
         return
-    env_file = Path(__file__).resolve().parents[2] / ".env.local"
-    try:
-        lines = env_file.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        lines = []
-    for raw_line in lines:
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    directory = directory or Path(__file__).resolve().parents[2]
+    for filename, override in (('.env', True), ('.env.local', False)):
+        try:
+            lines = (directory / filename).read_text(encoding='utf-8-sig').splitlines()
+        except FileNotFoundError:
             continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        if key not in _LOCAL_ENV_KEYS:
-            continue
-        os.environ.setdefault(key, value.strip().strip('"').strip("'"))
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            key, value = key.strip(), value.strip()
+            if key not in _LOCAL_ENV_KEYS:
+                continue
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+                value = value[1:-1]
+            if override:
+                os.environ[key] = value
+            else:
+                os.environ.setdefault(key, value)
     if os.name != "nt":
         return
     try:
@@ -83,7 +90,7 @@ def _load_local_environment() -> None:
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as registry:
             for key in _LOCAL_ENV_KEYS:
-                if os.environ.get(key):
+                if key in os.environ:
                     continue
                 try:
                     value, _ = winreg.QueryValueEx(registry, key)

@@ -35,4 +35,6 @@
 
 HTTP 401 后停止调用，等待用户在本机检查/更新 `PA_DEEPSEEK_FLASH_API_KEY`，无需向聊天发送密钥。恢复前先读取原预算及 run 收据，保留本次失败，不删除记录或自动重复扣费。用户原 ¥10 总预算不因更换密钥重置。凭据恢复后仍须完成真实两阶段合法输出、持久化审计和实际费用核对，才能将 N05 改为通过。
 
+用户随后选择另配新服务并要求直接编辑 `.env`，已生成本机 `backend/.env`，使用通用 `AGENT_LLM_API_KEY` 和 `research_new`，不再要求修改旧 PA 变量。[配置位置、读取优先级及逐步验收](local-model-env.md)已补充；新服务尚未填写/验收，旧失败记录及本轮 ¥10 总预算继续保留。
+
 本批有界输出、失败 usage、原生 HTTP 与 provider 工厂共 29 项通过；完整基础回归 440 passed、236 skipped、26 deselected。当前固定 RESEARCH 与合成 Paper 发布保持原版本和 deterministic，不随源码修改自动改变。
