@@ -49,7 +49,10 @@ export default function AppShell({ children }: AppShellProps) {
         </div>}
       </aside>
 
-      <main className="app-main app-main--full">{children}</main>
+      <main className="app-main app-main--full">
+        {import.meta.env.VITE_PAPER_SYNTHETIC_DATA === '1' && <p role="status" className="synthetic-data-banner">模拟数据 · 自有合成行情 · 仅 Paper 稳定性验证，结果不代表真实市场表现</p>}
+        {children}
+      </main>
     </div>
   );
 }
