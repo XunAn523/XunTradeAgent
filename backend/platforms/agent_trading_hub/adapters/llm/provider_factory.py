@@ -39,6 +39,7 @@ class ModelProviderDefinition:
     request_profile: str = "auto"
     timeout_seconds: int = 45
     max_retries: int = 2
+    max_output_tokens: int = 4096
 
     @classmethod
     def from_dict(
@@ -68,6 +69,9 @@ class ModelProviderDefinition:
                 f"Model provider '{provider_id}' request_profile must be "
                 "'auto', 'standard', or 'workbuddy_agent'"
             )
+        token_limit = payload.get('max_output_tokens', 4096)
+        if type(token_limit) is not int or not 128 <= token_limit <= 8192:
+            raise ValueError('Provider max_output_tokens must be an integer between 128 and 8192')
         return cls(
             provider_id=provider_id,
             adapter=adapter,
@@ -78,6 +82,7 @@ class ModelProviderDefinition:
             request_profile=request_profile,
             timeout_seconds=max(5, int(payload.get("timeout_seconds", default_timeout_seconds))),
             max_retries=max(0, int(payload.get("max_retries", default_max_retries))),
+            max_output_tokens=token_limit,
         )
 
     def summary(self) -> dict[str, object]:
@@ -90,6 +95,7 @@ class ModelProviderDefinition:
             "json_mode": self.json_mode,
             "request_profile": request_profile,
             "capabilities": self.capabilities(),
+            "max_output_tokens": self.max_output_tokens,
             "credential_configured": bool(_credential_from_environment(self.api_key_env)),
         }
 
@@ -181,6 +187,7 @@ class ModelProviderEngineFactory:
             model=definition.model,
             timeout_seconds=definition.timeout_seconds,
             max_retries=definition.max_retries,
+            max_output_tokens=definition.max_output_tokens,
             json_mode=definition.json_mode,
             request_profile=definition.effective_request_profile(),
         )

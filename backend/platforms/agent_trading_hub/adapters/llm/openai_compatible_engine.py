@@ -49,6 +49,7 @@ class OpenAICompatibleTwoStageEngine:
         model: str,
         timeout_seconds: int = 45,
         max_retries: int = 2,
+        max_output_tokens: int = 4096,
         json_mode: str = "auto",
         request_profile: str = "auto",
         request_json: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -64,6 +65,9 @@ class OpenAICompatibleTwoStageEngine:
         self._model = model
         self._timeout_seconds = timeout_seconds
         self._max_attempts = max(1, max_retries + 1)
+        if type(max_output_tokens) is not int or not 128 <= max_output_tokens <= 8192:
+            raise ValueError('max_output_tokens must be an integer between 128 and 8192')
+        self._max_output_tokens = max_output_tokens
         mode = json_mode.casefold().strip()
         if mode not in {"auto", "json_object", "prompt_only"}:
             raise ValueError("AGENT_LLM_JSON_MODE must be 'auto', 'json_object', or 'prompt_only'")
@@ -191,6 +195,7 @@ class OpenAICompatibleTwoStageEngine:
         last_validation_error: AgentTradeSignalInvalidError | None = None
         for attempt in range(1, self._max_attempts + 1):
             response_text = None
+            response = None
             messages = [
                 {"role": "system", "content": system},
                 {
@@ -217,6 +222,7 @@ class OpenAICompatibleTwoStageEngine:
                         "attempt": attempt,
                         "prompt": messages,
                         "response_text": response_text if "response_text" in locals() else None,
+                        "usage": response.get('usage', {}) if response else {},
                         "validation": {"status": "failed", "errors": exc.details.get("errors", [])},
                     }
                 )
@@ -230,6 +236,7 @@ class OpenAICompatibleTwoStageEngine:
                         "transport_error": type(exc).__name__,
                         "transport_detail": transport_detail,
                         "response_text": response_text,
+                        "usage": response.get('usage', {}) if response else {},
                     }
                 )
                 if attempt == self._max_attempts:
@@ -264,6 +271,8 @@ class OpenAICompatibleTwoStageEngine:
             "request_profile": self._request_profile,
             "json_mode": "json_object" if self._use_json_object else "prompt_only",
             "stage": stage,
+            "max_output_tokens": self._max_output_tokens,
+            "max_attempts": self._max_attempts,
             "attempts": audits,
         }
 
@@ -283,6 +292,7 @@ class OpenAICompatibleTwoStageEngine:
             "model": self._api_model,
             "messages": messages,
             "temperature": 0.1,
+            "max_tokens": self._max_output_tokens,
         }
         if stream:
             payload["stream"] = True
