@@ -110,7 +110,7 @@ class MiningFinalizer:
 
     @staticmethod
     async def _profile(connection,request):
-        registries=registry_manifest()
+        registries=registry_manifest(request.engine_id)
         feature_version=registries["feature_hash"]
         operator_version=registries["operator_hash"]
         await connection.execute("""insert into factor.feature_registry_versions(registry_id,version,features_json,source_ref,compatibility_hash)

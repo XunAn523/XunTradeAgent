@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from platforms.factor_hub.domain.evaluation import compare_duplicate, independent_validation, selection_evaluation
-from platforms.factor_hub.domain.formula_evaluator import evaluate_formula
+from platforms.factor_hub.domain.registered_evaluation import evaluate_formula
 from platforms.factor_hub.domain.mining_contracts import SearchConfiguration,canonical_hash
 from platforms.factor_hub.domain.registry import formula_identity,validate_formula_definition
 from platforms.factor_hub.domain.template_search import search_templates
@@ -31,7 +31,7 @@ def _search_scope(payload):
     return config
 
 
-def search_phase(payload,*,progress=None):
+def search_phase(payload,*,progress=None,searcher=None):
     config=_search_scope(payload)
     bars=tuple(payload["bars"])
     indices=[sample["index"] for sample in payload["split"]["validation"]["samples"]]
@@ -81,7 +81,13 @@ def search_phase(payload,*,progress=None):
                 summary["duplicate_summary"]=[{key:value for key,value in comparison.items() if key!="indices"}
                     for comparison in item["duplicate_comparisons"] if comparison["duplicate"]]
             progress({"type":"DONE","trial":summary})
-    result=search_templates(config,bars,previous_attempts=payload["previous_attempts"],progress=completed,
+    if config.engine_id=='alpha_master_rl_qualified_v1' and searcher is None:
+        raise PermissionError('Qualified AlphaMaster requires the registered optional runtime')
+    if config.engine_id=='factor_combination_v1':
+        from functools import partial
+        from platforms.factor_hub.domain.factor_combination import search
+        searcher=partial(search,context=payload)
+    result=(searcher or search_templates)(config,bars,previous_attempts=payload["previous_attempts"],progress=completed,
         started=(lambda item:progress({"type":"START","trial":item})) if progress else None)
     return {**result,"selected":selected,"selection_hash":canonical_hash(selected),
             "selection_scope":"TRAIN_VALIDATION_ONLY","configuration_hash":config.request_hash()}

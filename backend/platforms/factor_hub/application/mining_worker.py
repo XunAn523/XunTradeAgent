@@ -86,7 +86,7 @@ class MiningWorker:
         request=MiningRequest.model_validate(grant["request_json"])
         if request.request_hash()!=grant['request_hash'] or canonical_hash(grant['request_json'])!=grant['request_hash']:
             raise PhaseStopped('FAILED','REQUEST_HASH_MISMATCH')
-        if grant["registry_manifest"]!=registry_manifest():
+        if grant["registry_manifest"]!=registry_manifest(request.engine_id):
             raise PhaseStopped("FAILED","REGISTRY_IMPLEMENTATION_CHANGED")
         async def put(role,payload):
             return await self.artifacts.put(run_id,grant["request_hash"],role,payload)

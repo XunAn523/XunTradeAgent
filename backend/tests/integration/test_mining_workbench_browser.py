@@ -1,5 +1,6 @@
 """Real F1 UI lifecycle, with actual registered search and independent validation."""
 import json
+import re
 import os
 import asyncio
 from pathlib import Path
@@ -28,7 +29,10 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     browser_errors=[]
                     page.on('pageerror',lambda error:browser_errors.append(str(error)))
                     await page.goto(app.web_url+'/factors')
-                    await expect(page.get_by_text('AlphaMaster 正式搜索未启用。',exact=False)).to_be_visible()
+                    await expect(page.get_by_label('挖掘引擎')).to_be_visible()
+                    await page.get_by_label('挖掘引擎').select_option('alpha_master_rl_qualified_v1')
+                    await expect(page.get_by_label('挖掘配置 JSON',exact=True)).to_have_value(re.compile('alpha_master_rl_qualified_v1'))
+                    await page.get_by_label('挖掘引擎').select_option('template_search_v1')
                     await page.get_by_label('研究快照 ID',exact=True).fill(f1_fixture.snapshot['snapshot_id'])
                     await page.get_by_label('研究系列',exact=True).fill('browser-f1-study')
                     await page.get_by_text('模板、种子、分段、门槛、预算与费用',exact=True).click()

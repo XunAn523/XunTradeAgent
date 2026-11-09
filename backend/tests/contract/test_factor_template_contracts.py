@@ -135,7 +135,8 @@ def test_contract_validation_is_separate_from_verified_protocol_and_enabled_runt
         assert capabilities['formal_protocol_supported'] and not capabilities['formal_mining_enabled']
         assert capabilities['engines'][0]['protocol_status']=='PASSED'
         assert capabilities['runtime_policy']=='owned-process-db-clock-admission-v3'
-        assert capabilities["engines"][-1]["protocol_status"] == "NOT_ENABLED"
+        assert next(e for e in capabilities['engines'] if e['engine_id']=='alpha_master_rl_v1')['protocol_status']=='NOT_ENABLED'
+        assert next(e for e in capabilities['engines'] if e['engine_id']=='alpha_master_rl_qualified_v1')['protocol_status']=='QUALIFIED_SUBSET_V1'
 
 
 def test_execution_contract_bounds_prevent_unbounded_precision_and_unsupported_market_rules():

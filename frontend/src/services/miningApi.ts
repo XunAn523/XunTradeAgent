@@ -32,7 +32,7 @@ export type MiningPreflight = { state: string; reason?: string; can_create: bool
     segments: Record<string, { start: string; end_exclusive: string | null; effective_samples: number; minimum_samples: number; coverage: number }>; excluded: unknown[] } };
 
 export const isMiningTerminal = (run: Pick<MiningRun, 'state'>) => ['SUCCEEDED', 'FAILED', 'CANCELLED', 'BUDGET_EXHAUSTED'].includes(run.state);
-export const miningCapabilities = (signal: AbortSignal) => requestJson<{ formal_mining_enabled: boolean; durable_queue_enabled: boolean; engines: Array<{ engine_id: string; protocol_status: string }>; registry: unknown }>('/v1/factor-mining/capabilities', { signal });
+export const miningCapabilities = (signal: AbortSignal) => requestJson<{ formal_mining_enabled: boolean; durable_queue_enabled: boolean; engines: Array<{ engine_id: string; protocol_status: string; runtime_status?: string }>; registry: unknown }>('/v1/factor-mining/capabilities', { signal });
 export const preflightMining = (payload: MiningRequest, signal: AbortSignal) => requestJson<MiningPreflight>('/v1/factor-mining/preflight', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 export const createMining = (payload: MiningRequest, signal: AbortSignal) => commandJson<{ run: MiningRun }>('/v1/factor-mining/runs', payload, signal);
 export const cancelMining = (id: string, signal: AbortSignal) => commandJson<{ run: MiningRun }>(`/v1/factor-mining/runs/${encodeURIComponent(id)}/cancel`, {}, signal);

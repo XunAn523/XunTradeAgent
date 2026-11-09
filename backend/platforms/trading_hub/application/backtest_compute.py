@@ -1,6 +1,6 @@
 """Only registered formula and DSL interpreters may create replay decisions."""
 from platforms.factor_hub.domain.evaluation import apply_mapping
-from platforms.factor_hub.domain.formula_evaluator import evaluate_formula
+from platforms.factor_hub.domain.registered_evaluation import evaluate_formula
 from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.strategy_hub.domain.evaluator import PreparedStrategy
 from platforms.trading_hub.domain.backtest import replay

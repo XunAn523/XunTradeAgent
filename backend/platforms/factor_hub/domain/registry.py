@@ -21,7 +21,14 @@ _OPERATORS = [
 ]
 
 
-def registry_manifest() -> dict:
+def registry_manifest(engine_id=ENGINE_ID) -> dict:
+    if engine_id=='alpha_master_rl_qualified_v1':
+        from platforms.factor_hub.domain.alpha_qualified import manifest
+        return manifest()
+    if engine_id=='factor_combination_v1':
+        from platforms.factor_hub.domain.factor_combination import manifest
+        return manifest()
+    if engine_id!=ENGINE_ID:raise ValueError('Unknown registered factor engine')
     features = {"version": "features-v1", "features": deepcopy(_FEATURES)}
     operators = {"version": "operators-v1", "operators": deepcopy(_OPERATORS),
         "implementation_sha256": _IMPLEMENTATION_HASH, "evaluator_version": _VERSION,
@@ -42,6 +49,12 @@ def make_formula(kind: str, parameters: dict[str, int]) -> dict:
 
 
 def validate_formula_definition(definition: dict) -> dict:
+    if definition.get('engine_id')=='alpha_master_rl_qualified_v1':
+        from platforms.factor_hub.domain.alpha_qualified import validate
+        return validate(definition)
+    if definition.get('engine_id')=='factor_combination_v1':
+        from platforms.factor_hub.domain.factor_combination import validate
+        return validate(definition)
     required = {"engine_id", "evaluator_version", "kind", "parameters", "feature_hash", "operator_hash"}
     if set(definition) != required or definition["engine_id"] != ENGINE_ID or definition["evaluator_version"] != _VERSION:
         raise ValueError("unknown formula engine, version or fields")
@@ -63,4 +76,6 @@ def formula_identity(definition: dict) -> str:
 
 def formula_text(definition: dict) -> str:
     definition = validate_formula_definition(definition)
+    if definition['engine_id']=='alpha_master_rl_qualified_v1':return 'ALPHA_RPN('+' '.join(definition['tokens'])+')'
+    if definition['engine_id']=='factor_combination_v1':return 'FACTOR_COMBINATION('+','.join(map(str,definition['weights']))+')'
     return definition["kind"] + "(" + ",".join(f"{key}={value}" for key, value in sorted(definition["parameters"].items())) + ")"

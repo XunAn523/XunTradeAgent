@@ -41,10 +41,16 @@ async def execute_phase(*,role,run_id,request_hash,payload,directory:Path,second
                     stream.write(permit+'\n')
                     stream.flush()
                     os.fsync(stream.fileno())
+    python=sys.executable;environment=preparation_environment or compute_environment()
     entry=["apps.factor_mining_service.prepare"] if role=="prepare" else ["apps.factor_mining_service.compute","--role",role]
-    outcome=await run_process([sys.executable,"-m",*entry,*admission_args,
+    if role=='search' and payload['configuration'].get('engine_id')=='alpha_master_rl_qualified_v1':
+        from platforms.factor_hub.adapters.qualified_alpha_runtime import configured_runtime
+        python,bundle=configured_runtime();python=str(python)
+        environment={**environment,'XUNTRADE_ALPHA_BUNDLE':str(bundle)}
+        entry=['apps.factor_mining_service.alpha_compute','--role','search']
+    outcome=await run_process([python,"-m",*entry,*admission_args,
         "--input",str(input_file.resolve()),"--input-sha256",digest,"--directory",str(directory.resolve())],
-        cwd=Path(__file__).resolve().parents[3],environment=preparation_environment or compute_environment(),directory=directory,
+        cwd=Path(__file__).resolve().parents[3],environment=environment,directory=directory,
         seconds=seconds,memory_mb=memory_mb,grace_seconds=grace_seconds,heartbeat=heartbeat,progress=callback)
     if outcome.state!="SUCCEEDED":
         return outcome,None

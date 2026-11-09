@@ -22,7 +22,7 @@ export default function FactorMiningPage() {
   return <section className="page page--scroll research-workspace">
     <header><h2>因子挖掘工作台</h2><span>F1 · 单标的时序研究</span></header>
     {capabilities.error && <p className="research-error" role="alert">{capabilities.error}</p>}
-    {capabilities.value && <section className="research-panel"><p>{capabilities.value.durable_queue_enabled ? '持久化研究任务已启用。' : '研究任务尚未启用，请检查持久化与服务配置。'} {capabilities.value.formal_mining_enabled ? '支持 F1 模板研究、独立验证与指定修订发布。' : '启用持久化研究任务后可使用独立验证与发布。'}</p><p>{capabilities.value.engines.map((engine) => `${engine.engine_id}：${engine.protocol_status}`).join('；')}</p><details><summary>特征、算子与实现摘要</summary><pre>{JSON.stringify(capabilities.value.registry, null, 2)}</pre></details></section>}
+    {capabilities.value && <section className="research-panel"><p>{capabilities.value.durable_queue_enabled ? '持久化研究任务已启用。' : '研究任务尚未启用，请检查持久化与服务配置。'} {capabilities.value.formal_mining_enabled ? '支持注册引擎研究、独立验证与指定修订发布。' : '启用持久化研究任务后可使用独立验证与发布。'}</p><p>{capabilities.value.engines.map((engine) => `${engine.engine_id}：${engine.protocol_status}${engine.runtime_status ? ' / '+engine.runtime_status : ''}`).join('；')}</p><details><summary>特征、算子与实现摘要</summary><pre>{JSON.stringify(capabilities.value.registry, null, 2)}</pre></details></section>}
     <MiningConfiguration enabled={Boolean(capabilities.value?.durable_queue_enabled)} onCreated={(id) => { chooseRun(id); history.refresh(); }} />
     <section className="research-panel"><header><h3>持久化任务历史</h3><button onClick={history.refresh}>刷新任务历史</button></header>
       {history.error && <p className="research-error" role="alert">{history.error}</p>}

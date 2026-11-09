@@ -23,6 +23,7 @@ export default function MiningConfiguration({ enabled, onCreated }: { enabled: b
   const [barLimit, setBarLimit] = useState('500');
   const [series, setSeries] = useState('study-' + crypto.randomUUID());
   const [configuration, setConfiguration] = useState(JSON.stringify(defaultMiningConfiguration, null, 2));
+  const [engine,setEngine] = useState('template_search_v1');
   const [preview, setPreview] = useState<MiningPreflight | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('预检和任务使用同一份配置。研究发布需要独立评价通过。');
@@ -51,8 +52,14 @@ export default function MiningConfiguration({ enabled, onCreated }: { enabled: b
     } catch (error) { if (!current.signal.aborted) setNotice(error instanceof Error ? error.message : '创建任务失败'); }
     finally { if (!current.signal.aborted) setBusy(false); }
   };
-  return <section className="research-panel"><h3>配置与数据预检</h3><p>单标的时序价量因子 · 沪市普通主板日频 · 有限模板搜索。AlphaMaster 正式搜索未启用。</p><p>研究计算、回测、Paper 和订单分别校验来源用途。正式评价必须通过快照、日历和分段预检。</p>
+  return <section className="research-panel"><h3>配置与数据预检</h3><p>单标的时序价量因子 · 沪市普通主板日频。可选择模板搜索或 AlphaMaster 已验证的特征/算子子集；后者需要配置独立计算环境。</p><p>研究计算、回测、Paper 和订单分别校验来源用途。正式评价必须通过快照、日历和分段预检。</p>
     <fieldset className="research-form" disabled={busy}>
+      <label>挖掘引擎<select aria-label="挖掘引擎" value={engine} onChange={(event)=>change(()=>{
+        const value=event.target.value;setEngine(value);setConfiguration(JSON.stringify(value==='template_search_v1' ? defaultMiningConfiguration : {
+          ...defaultMiningConfiguration,engine_id:'alpha_master_rl_qualified_v1',alpha:{steps:4,batch_size:8,formula_length:6},
+          budget:{...defaultMiningConfiguration.budget,max_attempts:32,max_seconds:120,max_memory_mb:1024},
+        },null,2));
+      })}><option value="template_search_v1">F1 模板搜索</option><option value="alpha_master_rl_qualified_v1">AlphaMaster 已验证子集</option></select></label>
       <label>输入方式<select value={input} onChange={(event) => change(() => setInput(event.target.value))}><option value="snapshot">已冻结快照</option><option value="source">从来源准备并冻结</option></select></label>
       {input === 'snapshot' ? <label>研究快照 ID<input value={snapshot} onChange={(event) => change(() => setSnapshot(event.target.value.trim()))} placeholder="UUID" /></label> : <><label>来源 ID<input value={provider} onChange={(event) => change(() => setProvider(event.target.value))} /></label><label>标的 ID<input value={instrument} onChange={(event) => change(() => setInstrument(event.target.value))} /></label><label>请求 K 线数量<input type="number" min="40" max="10000" value={barLimit} onChange={(event) => change(() => setBarLimit(event.target.value))} /></label></>}
       <label>研究系列<input value={series} onChange={(event) => change(() => setSeries(event.target.value))} /></label>

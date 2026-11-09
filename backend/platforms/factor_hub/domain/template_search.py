@@ -8,6 +8,8 @@ from platforms.factor_hub.domain.registry import make_formula, formula_identity,
 
 
 def template_count(request: SearchConfiguration) -> int:
+    if request.engine_id=='alpha_master_rl_qualified_v1':return request.alpha.steps*request.alpha.batch_size
+    if request.engine_id=='factor_combination_v1':return len(request.combination.weight_grid)
     total = 0
     for template in request.templates:
         count = 1

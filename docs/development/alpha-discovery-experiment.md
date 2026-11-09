@@ -1,5 +1,7 @@
 # AlphaMaster 实际搜索与独立复算试验
 
+2026-11-09 已另行接入[已验证子集正式引擎](qualified-alphamaster.md)。本文保留完整上游探索试验范围，其 65 特征/62 算子及旧候选仍不可直接发布；两个引擎 ID、求值语义和通过范围独立。
+
 2026-11-07 本批新增独立研究 CLI `alpha-discovery.v1`，实际执行外部 AlphaMaster 的 AlphaGPT、受约束采样、LoRD、REINFORCE 更新、StackVM 及其内部 walk-forward 评分。没有将模板搜索重新命名为强化学习。该合同为 **EXPLORATORY_ENGINE_EXECUTION_ONLY**，正式 F1 主链路仍保持 AlphaMaster NOT_ENABLED。
 
 ## 每步及验收标准

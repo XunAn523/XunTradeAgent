@@ -19,13 +19,16 @@ router = APIRouter(prefix="/v1/factor-mining", tags=["factor-mining"])
 
 @router.get("/capabilities")
 async def capabilities(services:FactorMiningServices=Depends(get_factor_mining_services)) -> dict:
+    from platforms.factor_hub.adapters.qualified_alpha_runtime import status as alpha_status
     return {"contract_version": CONTRACT_VERSION, "formal_mining_enabled":services.enabled and services.repository is not None,
             'formal_protocol_supported':True,'runtime_policy':RUNTIME_POLICY,
             "durable_queue_enabled":services.enabled and services.repository is not None,
             "modes": ["TIMESERIES_SINGLE"], "engines": [{"engine_id": "template_search_v1",
             "runtime_status": "READY", "protocol_status": "PASSED"},
             {"engine_id": "deterministic_baseline_v1", "runtime_status": "READY", "protocol_status": "LEGACY_COMPATIBILITY"},
-            {"engine_id": "alpha_master_rl_v1", "protocol_status": "NOT_ENABLED"}],
+            {"engine_id": "alpha_master_rl_v1", "protocol_status": "NOT_ENABLED"},
+            {"engine_id":"alpha_master_rl_qualified_v1","protocol_status":"QUALIFIED_SUBSET_V1","runtime_status":alpha_status(),
+             "features":["RET","HL_RANGE"],"operators":["ADD","SUB","MUL","NEG"]}],
             "registry": registry_manifest(), "publication_schema": PublishRevision.model_json_schema()}
 
 
@@ -35,7 +38,7 @@ async def validate_request(request: MiningRequest) -> dict:
         require_data_use(request.source.provider_id, DataUse.FACTOR)
     return {"contract_version": CONTRACT_VERSION, "request": request.canonical(),
             "request_hash": request.request_hash(), "configured_attempts": template_count(request),
-            "registry": registry_manifest(), "formal_mining_enabled": False,
+            "registry": registry_manifest(request.engine_id), "formal_mining_enabled": False,
             'validation_only':True,'formal_protocol_supported':True,
             "message": "配置结构已校验；请运行数据预检，以已冻结请求创建独立研究任务。"}
 

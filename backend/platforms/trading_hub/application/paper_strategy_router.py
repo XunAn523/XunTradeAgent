@@ -13,7 +13,7 @@ from platforms.data_hub.domain.quality import QualityStatus
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
 from platforms.data_hub.ports.history_reader import HistoryRead
 from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict
-from platforms.factor_hub.domain.formula_evaluator import evaluate_formula
+from platforms.factor_hub.domain.registered_evaluation import evaluate_formula
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.errors import TradingOrderValidationError
 from platforms.shared.kernel.events import EventEnvelope

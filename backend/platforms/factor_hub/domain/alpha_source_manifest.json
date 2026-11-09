@@ -1,0 +1,16 @@
+{
+  "LICENSE": "1fd4687cf4b19bfe81d2f68500199db8e03fd7939f00d850eb34c0395b1aa412",
+  "model_core/alphagpt.py": "0e05aff6282fbe2f64593c3c4563d982a65953a87bf8137e44db2b25fcfebee1",
+  "model_core/backtest.py": "0383b35025662016d59992748aad9353e752d1776eb91d536b3ee46b384f12c8",
+  "model_core/config.py": "10e9a71c5aea0cb33ec1c589cc358b7963ebc476a67dcf6fde2fcdbe3e118a2e",
+  "model_core/engine.py": "685676d7b4247fab14f12b19584e17fca22d96f34c78df1d3a0147da2f1bcbd3",
+  "model_core/evaluator.py": "f16916e7f53126610269f014d83ab37f34686fc46c5a110f252d247318b43801",
+  "model_core/features.py": "8dbade01325beaa01334c66b99a7ce627b1d832bed29f63c359adf7dda2b6d31",
+  "model_core/island_engine.py": "6601cf2e3428c6bed86a5498696aa9b5771681715cdcd528a0888ee9bdd9a29d",
+  "model_core/ops.py": "1579fdfa67d08fdd5d3714a31e9264e51c19ad37feeb8523c15c8607ac7cd8f1",
+  "model_core/registry.py": "838bc6919717f0694f3ae20e51447475fafb7f5f7682a811b30e5b4e119f6f55",
+  "model_core/vm.py": "d9eb2fd3f367919c8658c9fc60a56adb53afd5f9c07e718d2013530ddd080283",
+  "model_core/vocab.py": "7360c3feec19af4567f1f76e5e6a84b4eb7d55a18e3f5366804ee9fc09c217d4",
+  "strategy_manager/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "strategy_manager/signal.py": "824879297de62d4fbd459027475b30f4b51b23cff59c14094da253cf8ae98706"
+}

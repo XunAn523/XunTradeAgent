@@ -129,10 +129,38 @@ class MiningSource(Contract):
     max_bars: int = Field(default=500, ge=40, le=10000, strict=True)
 
 
+class AlphaSearch(Contract):
+    steps: int = Field(default=2,ge=1,le=16,strict=True)
+    batch_size: int = Field(default=8,ge=4,le=16,strict=True)
+    formula_length: int = Field(default=6,ge=4,le=8,strict=True)
+
+
+class FixedFactor(Contract):
+    factor_id: UUID
+    revision: int = Field(ge=1,strict=True)
+
+
+class CombinationSearch(Contract):
+    factors: tuple[FixedFactor,...] = Field(min_length=2,max_length=8)
+    weight_grid: tuple[tuple[Annotated[float,Field(strict=True,allow_inf_nan=False)],...],...] = Field(min_length=1,max_length=64)
+
+    @model_validator(mode='after')
+    def fixed_grid(self):
+        import math
+        if len({str(r.factor_id) for r in self.factors})!=len(self.factors):
+            raise ValueError('combination requires different fixed factor identities')
+        if any(len(w)!=len(self.factors) or any(not math.isfinite(x) for x in w)
+               or not 0<math.fsum(abs(x) for x in w)<=1+1e-12 for w in self.weight_grid):
+            raise ValueError('weight rows require finite nonzero L1 norm <= 1 and one weight per factor')
+        return self
+
+
 class SearchConfiguration(Contract):
     contract_version: Literal["factor-mining.v1"] = CONTRACT_VERSION
     mode: Literal["TIMESERIES_SINGLE"] = "TIMESERIES_SINGLE"
-    engine_id: Literal["template_search_v1"] = ENGINE_ID
+    engine_id: Literal["template_search_v1","alpha_master_rl_qualified_v1","factor_combination_v1"] = ENGINE_ID
+    alpha: AlphaSearch | None = None
+    combination: CombinationSearch | None = None
     seed: int = Field(default=0, ge=0, le=2**32-1, strict=True)
     templates: tuple[TemplateSpec, ...] = Field(default_factory=default_templates, min_length=1, max_length=16)
     split: SplitProtocol = Field(default_factory=SplitProtocol)
@@ -142,10 +170,18 @@ class SearchConfiguration(Contract):
 
     @model_validator(mode="after")
     def valid_configuration(self):
+        if self.engine_id=='alpha_master_rl_qualified_v1':
+            if self.alpha is None or self.combination is not None or self.alpha.steps*self.alpha.batch_size>self.budget.max_attempts:
+                raise ValueError('qualified AlphaMaster needs explicit settings inside the shared trial budget')
+        elif self.engine_id=='factor_combination_v1':
+            if self.combination is None or self.alpha is not None or len(self.combination.weight_grid)>self.budget.max_attempts:
+                raise ValueError('factor combination needs fixed revisions and a grid inside the shared trial budget')
+        elif self.alpha is not None or self.combination is not None:
+            raise ValueError('engine-specific settings cannot be applied to the template engine')
         if self.execution.order_policy!='day-orders-sized-to-participation-v1':
             raise ValueError('factor evaluation requires the DAY replay policy')
         required = max(max(values) + (1 if template.kind in {"MOMENTUM", "VOLATILITY", "PRICE_VOLUME"} else 0)
-                       for template in self.templates for values in template.parameters.values())
+                       for template in self.templates for values in template.parameters.values()) if self.engine_id==ENGINE_ID else 2
         if self.split.warmup < required:
             raise ValueError(f"split warmup must be at least {required} for the selected templates")
         if self.validation.evaluation_scope == "FORMAL_RESEARCH" and (
@@ -156,7 +192,8 @@ class SearchConfiguration(Contract):
         return self
 
     def canonical(self) -> dict:
-        return self.model_dump(mode="json")
+        # Preserve every pre-extension template request hash and stored receipt.
+        return self.model_dump(mode="json",exclude={name for name in ('alpha','combination') if getattr(self,name) is None})
 
     def request_hash(self) -> str:
         return canonical_hash(self.canonical())
@@ -175,7 +212,7 @@ class MiningRequest(SearchConfiguration):
 
     def search_configuration(self) -> SearchConfiguration:
         payload=self.canonical()
-        return SearchConfiguration.model_validate({key:payload[key] for key in SearchConfiguration.model_fields})
+        return SearchConfiguration.model_validate({key:payload[key] for key in SearchConfiguration.model_fields if key in payload})
 
 
 class PublishRevision(Contract):

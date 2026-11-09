@@ -6,7 +6,7 @@ import json
 from platforms.data_hub.domain.data_use import DataUse
 from platforms.factor_hub.adapters.postgres_mining_repository import MiningConflict,decoded
 from platforms.factor_hub.domain.evaluation import VALIDATOR_VERSION
-from platforms.factor_hub.domain.formula_evaluator import evaluate_formula
+from platforms.factor_hub.domain.registered_evaluation import evaluate_formula
 from platforms.factor_hub.domain.mining_contracts import canonical_hash,RUNTIME_POLICY
 from platforms.factor_hub.domain.registry import formula_identity
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID,PostgresOutboxRepository
@@ -25,10 +25,10 @@ class FactorLibrary:
             from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
             left join lateral (select validation_id,report_scope,passed from factor.factor_validation_reports
                 where factor_id=fr.factor_id and factor_revision=fr.revision order by created_at desc,validation_id limit 1) report on true
-            where fd.tenant_id=$1::uuid and fd.engine_id='template_search_v1'
+            where fd.tenant_id=$1::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
             order by fr.created_at desc,fd.factor_id,fr.revision desc offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
         total=await pool.fetchval("""select count(*) from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
-            where fd.tenant_id=$1::uuid and fd.engine_id='template_search_v1'""",LOCAL_TENANT_ID)
+            where fd.tenant_id=$1::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')""",LOCAL_TENANT_ID)
         return {"items":[self._json(row) for row in rows],"offset":offset,"limit":limit,"total":total}
 
     async def _revision(self,factor_id,revision,report_id=None,*,connection=None):
@@ -84,7 +84,7 @@ class FactorLibrary:
             raise MiningConflict("factor evidence is missing, corrupt or incompatible") from exc
 
     async def _verify_evidence(self,row):
-        if (row["engine_id"]!="template_search_v1" or row["validation_origin"]!="F1_INDEPENDENT"
+        if (row["engine_id"] not in {"template_search_v1","alpha_master_rl_qualified_v1"} or row["validation_origin"]!="F1_INDEPENDENT"
                 or row["state"] not in {"VALIDATED","PUBLISHED"} or row["validation_state"]!="PASSED"
                 or not row["passed"] or row["report_scope"]!="FORMAL_RESEARCH" or row["protocol_version"]!="f1-validation-v1"
                 or row["validator_engine"]!=VALIDATOR_VERSION or row["validation_id"] is None):
@@ -193,7 +193,7 @@ class FactorLibrary:
                         raise MiningConflict("Idempotency-Key was already used for another factor revocation")
                     return {"factor_id":factor_id,"revision":revision,"state":"REVOKED","channel":"RESEARCH"}
                 row=await connection.fetchrow("""select fr.state from factor.factor_revisions fr join factor.factor_definitions fd using(factor_id)
-                    where fr.factor_id=$1::uuid and fr.revision=$2 and fd.tenant_id=$3::uuid and fd.engine_id='template_search_v1'
+                    where fr.factor_id=$1::uuid and fr.revision=$2 and fd.tenant_id=$3::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
                     for update of fr""",factor_id,revision,LOCAL_TENANT_ID)
                 if row is None:
                     raise MiningConflict("F1 factor revision was not found")
@@ -264,14 +264,14 @@ class FactorLibrary:
     async def legacy_history(self,offset=0,limit=20):
         pool=await self.repository.pool()
         runs=await pool.fetch("""select factor_run_id as run_id,engine_id,state,dataset_snapshot_id,created_at
-            from factor.factor_runs where tenant_id=$1::uuid and engine_id<>'template_search_v1'
+            from factor.factor_runs where tenant_id=$1::uuid and engine_id not in ('template_search_v1','alpha_master_rl_qualified_v1')
             order by created_at desc,factor_run_id offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
         factors=await pool.fetch("""select fd.factor_id,fd.formula_text,fd.engine_id,fd.created_from_run_id,fr.revision,
             fr.state,fr.validation_state,fr.validation_origin,fr.dataset_snapshot_id
             from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
             where fd.tenant_id=$1::uuid and fr.validation_origin='LEGACY'
             order by fr.created_at desc,fd.factor_id,fr.revision desc offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
-        total_runs=await pool.fetchval("select count(*) from factor.factor_runs where tenant_id=$1::uuid and engine_id<>'template_search_v1'",LOCAL_TENANT_ID)
+        total_runs=await pool.fetchval("select count(*) from factor.factor_runs where tenant_id=$1::uuid and engine_id not in ('template_search_v1','alpha_master_rl_qualified_v1')",LOCAL_TENANT_ID)
         total_factors=await pool.fetchval("""select count(*) from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
             where fd.tenant_id=$1::uuid and fr.validation_origin='LEGACY'""",LOCAL_TENANT_ID)
         return {"runs":[self._json(row) for row in runs],"factors":[{**self._json(row),"can_publish_formal":False} for row in factors],
