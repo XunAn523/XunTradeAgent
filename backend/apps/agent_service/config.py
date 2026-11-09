@@ -18,6 +18,7 @@ class AgentSettings:
     llm_timeout_seconds: int
     llm_max_retries: int
     llm_max_output_tokens: int
+    llm_thinking_mode: str
     llm_json_mode: str
     llm_active_provider: str
     llm_providers_json: str
@@ -37,6 +38,7 @@ class AgentSettings:
             llm_timeout_seconds=max(5, int(os.getenv("AGENT_LLM_TIMEOUT_SECONDS", "45"))),
             llm_max_retries=max(0, int(os.getenv("AGENT_LLM_MAX_RETRIES", "2"))),
             llm_max_output_tokens=int(os.getenv('AGENT_LLM_MAX_OUTPUT_TOKENS', '4096')),
+            llm_thinking_mode=os.getenv('AGENT_LLM_THINKING_MODE', 'provider_default').casefold().strip(),
             llm_json_mode=os.getenv("AGENT_LLM_JSON_MODE", "auto").casefold(),
             llm_active_provider=os.getenv("AGENT_LLM_ACTIVE_PROVIDER", "default").casefold(),
             llm_providers_json=os.getenv("AGENT_LLM_PROVIDERS_JSON", ""),

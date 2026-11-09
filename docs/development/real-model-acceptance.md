@@ -1,8 +1,30 @@
 # N05 真实模型有界验收
 
-2026-11-07 用户授权使用现有 `pa_deepseek_flash`，本轮费用上限 ¥10。当前结果为 **未通过：实际服务返回 HTTP 401**。没有自动改用其他模型，没有接入实盘，也没有启用日常 API 的自动付费调用。
+最新状态（2026-11-09）：用户在 `.env` 配置的新服务 `research_new / deepseek-flash` 已通过真实两阶段研究验收、独立读取及用量预算核对。11 月 7 日旧 `pa_deepseek_flash` 的 401 失败记录保留，用户授权的本轮 ¥10 总预算不重置。固定研究/Paper 服务保持各自发布及配置。
 
-## 操作与验收标准
+## 2026-11-09 新配置逐步验收
+
+| 步骤 | 标准 | 实际结果 |
+| --- | --- | --- |
+| 1 | 读取用户 `.env`，不输出密钥；使用真实认证查询模型目录 | HTTP 200；原填写的 `deepseek-v4.1-falsh-1017` 不在目录，已仅将模型字段修正为 `deepseek-flash` |
+| 2 | 按服务合同固定生成模式、输出及用量记录 | 显式 `thinking=disabled`，流式 `include_usage=true`；每次最多 1536 输出 tokens、14000 UTF-8 输入字节；每个 run 最多两次物理请求、max_retries=0 |
+| 3 | 复用既有冻结历史输入，不将当前行情混入 | 原 12 根闭合日线，snapshot hash 仍为 `099e20bdf92326665f212b518c20c595b6cef85f8fc3ea31e4e1272637edcb91` |
+| 4 | 不合法响应必须阻断，保留真实用量和失败 | 首次新服务返回了多余根对象闭括号，严格 JSON 解析拒绝；未拼补、裁切或放宽校验；原失败 run 保留 |
+| 5 | 明确单阶段 JSON 约束后，以新有界 run 复验 | COMPLETED；Stage 1 八项、Stage 2 十项语义校验通过；NO_TRADE，无新订单；两阶段各一次生成 |
+| 6 | 新进程、真实 API 及幂等读取不再调用模型 | PG 新进程逐字段相同；实际 API GET 完全相同；原 action key 重用返回原结果，模型调用哨兵未触发；32 项事件及两份阶段审计可读取 |
+| 7 | 令牌和人民币预算有依据；配置及审计不泄露密钥 | 3 次生成累计输入 9361、输出 546 tokens；按官方最高费率估算本次新服务上界 ¥0.023090；密钥扫描通过，`.env` 继续被忽略 |
+
+成功 run：`01a1bedc-a01f-7164-8396-1477b6cfe4aa`。首次格式失败 run：`01a1bedb-1d63-7fe0-a48e-17eafb88aba0`。成功 run 的两阶段请求 SHA 分别为 `e94e02e5ef78d70328c28785645c3ef4bdf7c73476b2925c0306aadac4a9ca76`、`f297af27cf6dbdbdec25519f1ddca83c3e289ba099d922a0346e49f3f1d69015`。
+
+本次新服务三次生成共 9907 tokens，其中首次格式失败的用量也计入。各 run 关闭自动重试；修正提示后的复验是单独登记的新 run，未删除失败或重置总预算。新服务余额查询前后均成功，但接口显示的差额为 0.00，不能据此认定免费；本页保留的是按实际用量和最高费率计算的上界，不冒充精确扣费账单。旧 PA 401 未返回用量/账单，仍单独保留未知状态。
+
+截至本次验收，[官方模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)将 `deepseek-flash` 对应到 V4.1-Flash-1017；输入未命中缓存最高 ¥2/百万、输出最高 ¥8/百万。三个响应均未命中缓存，因此上界为 `(9361×2+546×8)/1000000=0.023090` 元。[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)支持显式 disabled；[余额接口](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)仅用于只读核对，不执行账户变更。
+
+本批新增 `AGENT_LLM_THINKING_MODE` / provider JSON `thinking_mode`，支持 `provider_default`、`enabled`、`disabled`。默认不注入该服务特定参数；用户当前 DeepSeek `.env` 已显式设置 disabled。仅精确主机 `api.deepseek.com` 的流式请求自动申请 usage，其他兼容网关不强行加入。提示明确要求只输出当前阶段的一个根对象；输出仍必须通过原严格 JSON 与语义校验，不能保证未来每次生成都合法。
+
+专项 40 项通过，完整基础回归 463 passed、236 skipped、26 deselected；外部集成跳过不能算作通过。实际调用、余额正文、输入、阶段审计及验收收据只保存于忽略目录 `backend/var/deployments/model-acceptance-20261109*/`。没有把密钥、行情正文或账户余额提交到仓库。
+
+## 2026-11-07 原始验收（保留）
 
 | 步骤 | 操作 | 必需标准 | 实际结果 |
 | --- | --- | --- | --- |

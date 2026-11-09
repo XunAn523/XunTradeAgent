@@ -37,3 +37,5 @@ AGENT_LLM_API_KEY=your-new-key
 | 仓库保护 | `.env` 被忽略且不在索引；`.env.example` 可跟踪且无密钥 | 通过 |
 | 回归 | 本机配置、输出预算、HTTP 及 provider 工厂专项；基础回归 | 31 项专项通过；442 passed、236 skipped、26 deselected |
 | 真实新服务 | 用户填写新服务后三项，再执行原预算内实际验收 | 待填写；本批不发起模型 HTTP |
+
+2026-11-09 用户填写后已完成真实验收：目录认证 200；模型名已修正为官方 `deepseek-flash`。当前文件额外显式设置 `AGENT_LLM_THINKING_MODE=disabled`，适用于本次 DeepSeek 结构化研究；其他服务可保持模板的 `provider_default`。真实两阶段、严格语义、PG/API 持久读取及原键复用均通过，实际次数和费用上界见[模型验收](real-model-acceptance.md)。原 `.env` 始终被忽略；不会将用户密钥复制到模板或固定部署配置。

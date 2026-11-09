@@ -13,6 +13,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 import httpx
 
 from platforms.agent_trading_hub.adapters.llm.http_transport import ModelHttpTransport, ModelHttpResponseError, decode_json_object
@@ -50,6 +51,7 @@ class OpenAICompatibleTwoStageEngine:
         timeout_seconds: int = 45,
         max_retries: int = 2,
         max_output_tokens: int = 4096,
+        thinking_mode: str = 'provider_default',
         json_mode: str = "auto",
         request_profile: str = "auto",
         request_json: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -68,6 +70,9 @@ class OpenAICompatibleTwoStageEngine:
         if type(max_output_tokens) is not int or not 128 <= max_output_tokens <= 8192:
             raise ValueError('max_output_tokens must be an integer between 128 and 8192')
         self._max_output_tokens = max_output_tokens
+        if not isinstance(thinking_mode, str) or thinking_mode not in {'provider_default', 'enabled', 'disabled'}:
+            raise ValueError('thinking_mode must be provider_default, enabled or disabled')
+        self._thinking_mode = thinking_mode
         mode = json_mode.casefold().strip()
         if mode not in {"auto", "json_object", "prompt_only"}:
             raise ValueError("AGENT_LLM_JSON_MODE must be 'auto', 'json_object', or 'prompt_only'")
@@ -94,6 +99,9 @@ class OpenAICompatibleTwoStageEngine:
             "You are Stage 1 of a research-only market-analysis workflow. "
             "Use only the supplied canonical closed bars. Do not invent live quotes, "
             "orders, positions, or broker state. Return one JSON object and no Markdown."
+            " Return only the requested stage1 response. All required_json fields must be "
+            "inside the same root object; do not close that object before the last field. "
+            "Do not include response_format, type=json_object, or a second stage response."
         )
         request = {
             "objective": objective,
@@ -141,6 +149,9 @@ class OpenAICompatibleTwoStageEngine:
             "canonical closed bars. Return one JSON object and no Markdown. "
             "stop_loss_price is mandatory as a field but its value may be null; "
             "take_profits is an optional-price array and may be empty."
+            " Return only the requested stage2 response. All required_json fields must be "
+            "inside the same root object; do not close that object before the last field. "
+            "Do not include response_format, type=json_object, or another JSON object."
         )
         request = {
             "objective": objective,
@@ -273,6 +284,7 @@ class OpenAICompatibleTwoStageEngine:
             "stage": stage,
             "max_output_tokens": self._max_output_tokens,
             "max_attempts": self._max_attempts,
+            "thinking_mode": self._thinking_mode,
             "attempts": audits,
         }
 
@@ -296,6 +308,10 @@ class OpenAICompatibleTwoStageEngine:
         }
         if stream:
             payload["stream"] = True
+            if urlsplit(self._endpoint).hostname == 'api.deepseek.com':
+                payload['stream_options'] = {'include_usage': True}
+        if self._thinking_mode != 'provider_default':
+            payload['thinking'] = {'type': self._thinking_mode}
         if self._use_json_object:
             payload["response_format"] = {"type": "json_object"}
         return payload

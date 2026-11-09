@@ -40,6 +40,7 @@ class ModelProviderDefinition:
     timeout_seconds: int = 45
     max_retries: int = 2
     max_output_tokens: int = 4096
+    thinking_mode: str = 'provider_default'
 
     @classmethod
     def from_dict(
@@ -50,6 +51,7 @@ class ModelProviderDefinition:
         default_max_retries: int,
         default_json_mode: str,
         default_max_output_tokens: int = 4096,
+        default_thinking_mode: str = 'provider_default',
     ) -> "ModelProviderDefinition":
         provider_id = str(payload.get("provider_id", "")).casefold().strip()
         adapter = str(payload.get("adapter", "openai_compatible")).casefold().strip()
@@ -73,6 +75,9 @@ class ModelProviderDefinition:
         token_limit = payload.get('max_output_tokens', default_max_output_tokens)
         if type(token_limit) is not int or not 128 <= token_limit <= 8192:
             raise ValueError('Provider max_output_tokens must be an integer between 128 and 8192')
+        thinking_mode = payload.get('thinking_mode', default_thinking_mode)
+        if not isinstance(thinking_mode, str) or thinking_mode not in {'provider_default', 'enabled', 'disabled'}:
+            raise ValueError('Provider thinking_mode must be provider_default, enabled or disabled')
         return cls(
             provider_id=provider_id,
             adapter=adapter,
@@ -84,6 +89,7 @@ class ModelProviderDefinition:
             timeout_seconds=max(5, int(payload.get("timeout_seconds", default_timeout_seconds))),
             max_retries=max(0, int(payload.get("max_retries", default_max_retries))),
             max_output_tokens=token_limit,
+            thinking_mode=thinking_mode,
         )
 
     def summary(self) -> dict[str, object]:
@@ -97,6 +103,7 @@ class ModelProviderDefinition:
             "request_profile": request_profile,
             "capabilities": self.capabilities(),
             "max_output_tokens": self.max_output_tokens,
+            "thinking_mode": self.thinking_mode,
             "credential_configured": bool(_credential_from_environment(self.api_key_env)),
         }
 
@@ -189,6 +196,7 @@ class ModelProviderEngineFactory:
             timeout_seconds=definition.timeout_seconds,
             max_retries=definition.max_retries,
             max_output_tokens=definition.max_output_tokens,
+            thinking_mode=definition.thinking_mode,
             json_mode=definition.json_mode,
             request_profile=definition.effective_request_profile(),
         )
@@ -204,6 +212,7 @@ def provider_definitions_from_environment(
     default_max_retries: int,
     default_json_mode: str,
     default_max_output_tokens: int = 4096,
+    default_thinking_mode: str = 'provider_default',
 ) -> tuple[ModelProviderDefinition, ...]:
     """Load secure provider metadata, with one-provider legacy compatibility."""
     raw = providers_json.strip()
@@ -222,6 +231,7 @@ def provider_definitions_from_environment(
                 default_max_retries=default_max_retries,
                 default_json_mode=default_json_mode,
                 default_max_output_tokens=default_max_output_tokens,
+                default_thinking_mode=default_thinking_mode,
             ),
         )
     parsed = json.loads(raw)
@@ -237,6 +247,7 @@ def provider_definitions_from_environment(
             default_max_retries=default_max_retries,
             default_json_mode=default_json_mode,
             default_max_output_tokens=default_max_output_tokens,
+            default_thinking_mode=default_thinking_mode,
         )
         for item in records
     )

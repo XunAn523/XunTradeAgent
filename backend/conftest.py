@@ -19,6 +19,7 @@ os.environ.update({
     "DATABASE_URL": "", "MIGRATION_DATABASE_URL": "", "MIGRATION_DATABASE_OWNER_ROLE": "",
     "AGENT_LLM_BASE_URL": "", "AGENT_LLM_API_KEY": "", "AGENT_LLM_MODEL": "",
     "AGENT_LLM_PROVIDERS_JSON": "[]", "AGENT_LLM_ACTIVE_PROVIDER": "",
+    "AGENT_LLM_MAX_OUTPUT_TOKENS": "4096", "AGENT_LLM_THINKING_MODE": "provider_default",
     "ARTIFACT_STORE": "filesystem", "S3_ACCESS_KEY": "", "S3_SECRET_KEY": "",
     "ARTIFACT_LOCAL_DIR": str(Path(__file__).parent / "var/tests/artifacts"),
     "AGENT_AUDIT_DIR": str(Path(__file__).parent / "var/tests/audit"),
