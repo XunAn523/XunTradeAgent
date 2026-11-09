@@ -127,8 +127,10 @@ uv run --no-sync python -m pytest -q tests/e2e/test_strategy_authoring_browser.p
 
 完整前端验收先在 frontend 执行 `node scripts/build-chart-benchmark.mjs`，再于 backend 执行 `python -m pytest -q -m browser`；包括十个生产冷路由、图表、策略保存、研究/因子/回测/Paper 和请求生命周期。升级用例需要固定旧 Git 对象 `b54f575a91eeff45579e971382539bdcbebeecfb`，浅克隆先执行 `git fetch --no-tags --depth=1 origin <该完整 SHA>`，CI 已显式执行。测试数据库账户需可创建/删除随机测试库，不可指向业务数据库。
 
-## CI
+## 本地验收与历史 CI
 
-`.github/workflows/ci.yml` 有九个强制任务：Ubuntu/Windows 后端、前端及 Compose 配置、PG/浏览器、ClickHouse、Kafka、Ubuntu/Windows Flink，以及真实 Flink/Paper 升级与十七种金融故障场景。基础任务不连接真实行情、模型或研究库。第三方 Action 固定提交，uv、Node 与 pnpm 固定版本；集成任务使用自己的服务和输入。不同环境中 skips 不代表该场景已验收，整体状态以九任务实际结果及[联合验收](optimization/acceptance/joint-acceptance.md)为准。
+2026-11-09 用户明确不再需要 GitHub CI。原工作流移出 `.github/workflows/`，保存在[历史定义](ci-workflow-reference.yml)，远端 CI 工作流停用；不再因账户账单/消费限额阻塞开发，也不再要求每次 push 等待九项 Actions。当前执行规则见[本地验收政策](local-acceptance-policy.md)。
+
+历史九任务涵盖 Ubuntu/Windows 后端、前端/Compose、PG/浏览器、ClickHouse、Kafka、Ubuntu/Windows Flink 及真实 Flink/Paper 升级与十七种金融故障场景，原[联合验收](optimization/acceptance/joint-acceptance.md)作为历史证据保留。对应测试、冻结输入及原财务比较不删除；本地跳过外部集成不等于这些场景通过。原先只允许专用 CI 运行的故障夹具仍保留归属保护，后续迁移到本机隔离验收入口，不能伪造 CI 标志绕过保护。
 
 [完整优化与验收](optimization/complete-optimization-plan.md) · [第二步方案](optimization/02-runtime-dependencies-and-ci.md)

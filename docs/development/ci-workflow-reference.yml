@@ -1,3 +1,5 @@
+# Historical reference only, archived at the user's request on 2026-11-09.
+# Outside .github/workflows: GitHub must not execute this definition.
 name: CI
 
 on:
