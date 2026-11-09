@@ -25,10 +25,10 @@ class FactorLibrary:
             from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
             left join lateral (select validation_id,report_scope,passed from factor.factor_validation_reports
                 where factor_id=fr.factor_id and factor_revision=fr.revision order by created_at desc,validation_id limit 1) report on true
-            where fd.tenant_id=$1::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
+            where fd.tenant_id=$1::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1','factor_combination_v1')
             order by fr.created_at desc,fd.factor_id,fr.revision desc offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
         total=await pool.fetchval("""select count(*) from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
-            where fd.tenant_id=$1::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')""",LOCAL_TENANT_ID)
+            where fd.tenant_id=$1::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1','factor_combination_v1')""",LOCAL_TENANT_ID)
         return {"items":[self._json(row) for row in rows],"offset":offset,"limit":limit,"total":total}
 
     async def _revision(self,factor_id,revision,report_id=None,*,connection=None):
@@ -84,7 +84,7 @@ class FactorLibrary:
             raise MiningConflict("factor evidence is missing, corrupt or incompatible") from exc
 
     async def _verify_evidence(self,row):
-        if (row["engine_id"] not in {"template_search_v1","alpha_master_rl_qualified_v1"} or row["validation_origin"]!="F1_INDEPENDENT"
+        if (row["engine_id"] not in {"template_search_v1","alpha_master_rl_qualified_v1","factor_combination_v1"} or row["validation_origin"]!="F1_INDEPENDENT"
                 or row["state"] not in {"VALIDATED","PUBLISHED"} or row["validation_state"]!="PASSED"
                 or not row["passed"] or row["report_scope"]!="FORMAL_RESEARCH" or row["protocol_version"]!="f1-validation-v1"
                 or row["validator_engine"]!=VALIDATOR_VERSION or row["validation_id"] is None):
@@ -94,11 +94,25 @@ class FactorLibrary:
                 for key in ("engine_id","evaluator_version","feature_hash","operator_hash"))):
             raise MiningConflict("factor execution definition is incompatible with its registered identity")
         snapshot=await self.snapshots.authorize(str(row["dataset_snapshot_id"]),DataUse.FACTOR)
+        if definition['engine_id']=='factor_combination_v1':
+            for component in definition['components']:
+                child,proof=await self.load_reference(component['factor_id'],component['revision'])
+                if proof['formula_hash']!=component['formula_hash'] or decoded(child['execution_definition'])!=component['definition']:
+                    raise MiningConflict('Combination component no longer matches its frozen revision')
+                original=await self.snapshots.authorize(str(child['dataset_snapshot_id']),DataUse.FACTOR)
+                from platforms.factor_hub.domain.factor_combination import compatible_sources
+                compatible_sources(original,snapshot)
+                if datetime.fromisoformat(original['end_at'])>=datetime.fromisoformat(snapshot['start_at']):
+                    raise MiningConflict('Component study must precede the entire combination input')
         metrics=decoded(row["revision_metrics"])
         run=await self.repository.get(metrics["run_id"])
         if (run is None or run["state"]!="SUCCEEDED" or run["summary"].get("selection_hash")!=row["selection_hash"]
                 or canonical_hash(run['request'])!=run['request_hash']):
             raise MiningConflict("factor revision has no complete immutable mining result")
+        if definition['engine_id']=='factor_combination_v1':
+            configured=[(r['factor_id'],r['revision']) for r in run['request']['combination']['factors']]
+            if configured!=[(r['factor_id'],r['revision']) for r in definition['components']]:
+                raise MiningConflict('Combination definition changed its requested component revisions')
         report=await self.artifacts.get(str(row["report_artifact_id"]),run_id=run["run_id"],request_hash=run["request_hash"],
             role="report."+str(metrics["trial_sequence"]),expected_hash=row["report_hash"])
         if (report!=decoded(row["report_metrics"]) or not report["passed"] or report["validator_version"]!=VALIDATOR_VERSION
@@ -193,7 +207,7 @@ class FactorLibrary:
                         raise MiningConflict("Idempotency-Key was already used for another factor revocation")
                     return {"factor_id":factor_id,"revision":revision,"state":"REVOKED","channel":"RESEARCH"}
                 row=await connection.fetchrow("""select fr.state from factor.factor_revisions fr join factor.factor_definitions fd using(factor_id)
-                    where fr.factor_id=$1::uuid and fr.revision=$2 and fd.tenant_id=$3::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
+                    where fr.factor_id=$1::uuid and fr.revision=$2 and fd.tenant_id=$3::uuid and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1','factor_combination_v1')
                     for update of fr""",factor_id,revision,LOCAL_TENANT_ID)
                 if row is None:
                     raise MiningConflict("F1 factor revision was not found")
@@ -264,14 +278,14 @@ class FactorLibrary:
     async def legacy_history(self,offset=0,limit=20):
         pool=await self.repository.pool()
         runs=await pool.fetch("""select factor_run_id as run_id,engine_id,state,dataset_snapshot_id,created_at
-            from factor.factor_runs where tenant_id=$1::uuid and engine_id not in ('template_search_v1','alpha_master_rl_qualified_v1')
+            from factor.factor_runs where tenant_id=$1::uuid and engine_id not in ('template_search_v1','alpha_master_rl_qualified_v1','factor_combination_v1')
             order by created_at desc,factor_run_id offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
         factors=await pool.fetch("""select fd.factor_id,fd.formula_text,fd.engine_id,fd.created_from_run_id,fr.revision,
             fr.state,fr.validation_state,fr.validation_origin,fr.dataset_snapshot_id
             from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
             where fd.tenant_id=$1::uuid and fr.validation_origin='LEGACY'
             order by fr.created_at desc,fd.factor_id,fr.revision desc offset $2 limit $3""",LOCAL_TENANT_ID,offset,limit)
-        total_runs=await pool.fetchval("select count(*) from factor.factor_runs where tenant_id=$1::uuid and engine_id not in ('template_search_v1','alpha_master_rl_qualified_v1')",LOCAL_TENANT_ID)
+        total_runs=await pool.fetchval("select count(*) from factor.factor_runs where tenant_id=$1::uuid and engine_id not in ('template_search_v1','alpha_master_rl_qualified_v1','factor_combination_v1')",LOCAL_TENANT_ID)
         total_factors=await pool.fetchval("""select count(*) from factor.factor_definitions fd join factor.factor_revisions fr using(factor_id)
             where fd.tenant_id=$1::uuid and fr.validation_origin='LEGACY'""",LOCAL_TENANT_ID)
         return {"runs":[self._json(row) for row in runs],"factors":[{**self._json(row),"can_publish_formal":False} for row in factors],

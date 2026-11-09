@@ -32,6 +32,25 @@ class MiningWorker:
         self.worker_id=worker_id or "f1-worker-"+uuid4().hex
         self.enabled=enabled
 
+    async def verify_combination(self,request,prepared,manifest):
+        if request.engine_id!='factor_combination_v1':return
+        from platforms.factor_hub.application.factor_library import FactorLibrary
+        library=FactorLibrary(self.repository,self.artifacts,self.snapshots)
+        first=datetime.fromisoformat(prepared['snapshot']['start_at'])
+        lookup={(r['factor_id'],r['revision']):r for r in manifest}
+        for ref in request.combination.factors:
+            frozen=lookup.get((str(ref.factor_id),ref.revision))
+            if frozen is None:raise PhaseStopped('FAILED','COMBINATION_REFERENCE_MISSING')
+            row,proof=await library.load_reference(str(ref.factor_id),ref.revision)
+            if proof['formula_hash']!=frozen['formula_hash'] or decoded(row['execution_definition'])!=frozen['definition']:
+                raise PhaseStopped('FAILED','COMBINATION_REFERENCE_CHANGED')
+            source,rows=await self.snapshots.read_rows(str(row['dataset_snapshot_id']),DataUse.FACTOR)
+            from platforms.factor_hub.domain.factor_combination import compatible_sources
+            try:compatible_sources(source,prepared['snapshot'])
+            except ValueError as exc:raise PhaseStopped('FAILED','COMBINATION_COMPONENT_SOURCE_INCOMPATIBLE') from exc
+            if any(datetime.fromisoformat(b['close_time'])>=first for b in rows):
+                raise PhaseStopped('FAILED','COMPONENT_STUDY_MUST_PRECEDE_COMBINATION_INPUT')
+
     async def run_once(self):
         if not self.enabled:
             return False
@@ -145,6 +164,7 @@ class MiningWorker:
                 prepared_ref=evidence_ref(artifact,"prepared")
             if prepared["state"]!="READY":
                 raise PhaseStopped("FAILED","INPUT_PREFLIGHT_FAILED")
+            await self.verify_combination(request,prepared,grant['reference_manifest'])
             artifact=await self.artifacts._catalog.find(prepared_ref["artifact_id"])
             await checkpoint("SEARCHING",artifact,snapshot_id=prepared["snapshot"]["snapshot_id"],
                 summary={"preflight_ready":True,"prepared_artifact_id":artifact.artifact_id,'runtime_policy':RUNTIME_POLICY,
@@ -167,6 +187,7 @@ class MiningWorker:
             stage="FREEZING"
         if stage in {"FREEZING","VALIDATING"}:
             prepared,searched=await read(saved["prepared"]),await read(saved["search"])
+            await self.verify_combination(request,prepared,grant['reference_manifest'])
             snapshot=prepared["snapshot"]
             await self.snapshots.authorize(snapshot["snapshot_id"],DataUse.FACTOR)
             if searched["selected"]:
@@ -199,6 +220,7 @@ class MiningWorker:
             artifact=await put("final",saved)
             await checkpoint("FINALIZING",artifact,summary={"independent_validation_state":validated["state"]})
         prepared,searched,validated=await read(saved["prepared"]),await read(saved["search"]),await read(saved["validation"])
+        await self.verify_combination(request,prepared,grant['reference_manifest'])
         await self.snapshots.authorize(prepared["snapshot"]["snapshot_id"],DataUse.FACTOR)
         artifact=await put("result",saved)
         await MiningFinalizer(self.repository,self.artifacts).finalize(run_id,token,request=request,prepared=prepared,

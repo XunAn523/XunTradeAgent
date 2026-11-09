@@ -35,6 +35,23 @@ class FactorPreflightService:
             return {"state":"WAITING_FOR_DATA","reason":prepared["reason"],"can_create":True,
                     "frozen_request":request.canonical(),"message":"创建任务后将持久化等待；当前尚无可搜索输入。"}
         snapshot,report = prepared["snapshot"],prepared["preflight"]
+        if request.engine_id=='factor_combination_v1':
+            wanted=[str(r.factor_id)+':'+str(r.revision) for r in request.combination.factors]
+            pool=await self.repository.pool()
+            rows=await pool.fetch("""select distinct fr.factor_id,fr.revision,s.end_at
+                from factor.factor_revisions fr join factor.factor_definitions fd using(factor_id)
+                join factor.factor_publications p on p.factor_id=fr.factor_id and p.factor_revision=fr.revision
+                join factor.factor_validation_reports v on v.validation_id=p.validation_id
+                join market.dataset_snapshots s on s.snapshot_id=fr.dataset_snapshot_id
+                join market.dataset_snapshot_members m on m.snapshot_id=s.snapshot_id
+                where fd.tenant_id=$1::uuid and fd.factor_id::text||':'||fr.revision::text=any($2::text[])
+                and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
+                and fr.state='PUBLISHED' and p.state='PUBLISHED' and p.channel='RESEARCH'
+                and v.passed and v.report_scope='FORMAL_RESEARCH' and m.instrument_id=$3 and m.timeframe='1d'""",
+                LOCAL_TENANT_ID,wanted,snapshot['members'][0]['instrument_id'])
+            if len(rows)!=len(wanted) or any(r['end_at']>=datetime.fromisoformat(snapshot['start_at']) for r in rows):
+                return {'state':'REJECTED','reason':'COMBINATION_REQUIRES_PUBLISHED_COMPONENTS_STUDIED_BEFORE_THIS_INPUT',
+                    'can_create':False,'snapshot':snapshot}
         report = {**report,"segments":{name:{key:value for key,value in segment.items() if key!="samples"}
                                       for name,segment in report["segments"].items()}}
         frozen = MiningRequest.model_validate({**request.canonical(),"snapshot_id":snapshot["snapshot_id"],"source":None})

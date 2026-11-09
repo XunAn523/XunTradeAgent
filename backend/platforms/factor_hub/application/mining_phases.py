@@ -40,8 +40,9 @@ def search_phase(payload,*,progress=None,searcher=None):
         definition=validate_formula_definition(reference["definition"])
         if formula_identity(definition)!=reference["formula_hash"]:
             raise ValueError("frozen reference formula identity mismatch")
-        references.append(({key:reference[key] for key in ("factor_id","revision","formula_hash")},
-                           list(evaluate_formula(definition,bars).values)))
+        if config.engine_id!='factor_combination_v1':
+            references.append(({key:reference[key] for key in ("factor_id","revision","formula_hash")},
+                               list(evaluate_formula(definition,bars).values)))
     selected=[]
     def completed(item):
         if item["state"]=="CANDIDATE":

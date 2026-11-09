@@ -28,7 +28,8 @@ async def capabilities(services:FactorMiningServices=Depends(get_factor_mining_s
             {"engine_id": "deterministic_baseline_v1", "runtime_status": "READY", "protocol_status": "LEGACY_COMPATIBILITY"},
             {"engine_id": "alpha_master_rl_v1", "protocol_status": "NOT_ENABLED"},
             {"engine_id":"alpha_master_rl_qualified_v1","protocol_status":"QUALIFIED_SUBSET_V1","runtime_status":alpha_status(),
-             "features":["RET","HL_RANGE"],"operators":["ADD","SUB","MUL","NEG"]}],
+             "features":["RET","HL_RANGE"],"operators":["ADD","SUB","MUL","NEG"]},
+            {"engine_id":"factor_combination_v1","protocol_status":"FIXED_REVISIONS_TRAIN_VALIDATION_HOLDOUT_V1","runtime_status":"READY"}],
             "registry": registry_manifest(), "publication_schema": PublishRevision.model_json_schema()}
 
 

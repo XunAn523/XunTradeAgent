@@ -55,8 +55,6 @@ class PostgresMiningRepository:
             from platforms.factor_hub.adapters.qualified_alpha_runtime import configured_runtime
             try:configured_runtime()
             except (RuntimeError,OSError) as exc:raise MiningConflict('Qualified AlphaMaster runtime is not configured or has changed') from exc
-        if request.engine_id=='factor_combination_v1':
-            raise MiningConflict('Factor combinations are not enabled until their separate acceptance')
         pool = await self.pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -69,6 +67,7 @@ class PostgresMiningRepository:
                 instrument = request.source.instrument_id if request.source else await connection.fetchval(
                     "select instrument_id from market.dataset_snapshot_members where snapshot_id=$1::uuid order by instrument_id limit 1",str(request.snapshot_id))
                 registries=registry_manifest(request.engine_id)
+                wanted=[str(r.factor_id)+':'+str(r.revision) for r in request.combination.factors] if request.combination else None
                 references = await connection.fetch("""
                     select distinct on (fr.factor_id) fr.factor_id,fr.revision,fr.execution_definition,fd.formula_hash
                     from factor.factor_revisions fr join factor.factor_definitions fd using (factor_id)
@@ -80,8 +79,11 @@ class PostgresMiningRepository:
                       and report.passed and report.report_scope='FORMAL_RESEARCH' and member.instrument_id=$2
                       and member.timeframe='1d' and fr.execution_definition is not null
                       and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
+                      and ($3::text[] is null or fd.factor_id::text||':'||fr.revision::text=any($3::text[]))
                     order by fr.factor_id,fr.revision desc
-                """,LOCAL_TENANT_ID,instrument)
+                """,LOCAL_TENANT_ID,instrument,wanted)
+                if wanted and len(references)!=len(wanted):
+                    raise MiningConflict('Combination requires every exact, published, formally validated same-instrument factor revision')
                 if len(references)>5000:
                     raise MiningConflict("reference library exceeds the supported frozen baseline size")
                 manifest = [{"factor_id":str(row["factor_id"]),"revision":row["revision"],
