@@ -14,13 +14,16 @@ EXIT_CODE=73
 
 
 def configuration():
-    if (os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('XUNTRADE_TEST_PIPELINE_REQUIRED')!='1'
-            or os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')!='1'):
+    from tests.local_pipeline_guard import local_manifest,validate_targets,ROOT
+    local=local_manifest()
+    if (not local and (os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('XUNTRADE_TEST_PIPELINE_REQUIRED')!='1'
+            or os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')!='1')):
         raise RuntimeError('Fault injection requires the dedicated isolated CI job')
     database=os.getenv('DATABASE_URL','');parsed=urlsplit(database)
-    if parsed.hostname!='127.0.0.1' or parsed.port!=55432 or not parsed.path.startswith('/xuntradeagent_test_'):
+    if local:validate_targets(database,os.getenv('KAFKA_BOOTSTRAP_SERVERS',''))
+    if not local and (parsed.hostname!='127.0.0.1' or parsed.port!=55432 or not parsed.path.startswith('/xuntradeagent_test_')):
         raise RuntimeError('Fault injection requires an isolated test database')
-    if os.getenv('KAFKA_BOOTSTRAP_SERVERS') not in {'127.0.0.1:19094','127.0.0.1:19096'}:
+    if not local and os.getenv('KAFKA_BOOTSTRAP_SERVERS') not in {'127.0.0.1:19094','127.0.0.1:19096'}:
         raise RuntimeError('Fault injection requires an isolated test broker')
     marker=Path(os.getenv('XUNTRADE_TEST_FAULT_MARKER','')).resolve()
     if not marker.is_relative_to(MARKER_ROOT.resolve()):raise RuntimeError('Fault marker must stay in the owned evidence directory')

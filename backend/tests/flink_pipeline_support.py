@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import time
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -43,19 +44,20 @@ def source_has_checkpointed_records(stream):
 
 
 def command(*args, timeout=180, cwd=None):
-    return subprocess.run(args, cwd=cwd or BACKEND, check=True, capture_output=True,
-                          text=True, timeout=timeout).stdout.strip()
+    return subprocess.run([shutil.which(args[0]) or args[0],*args[1:]], cwd=cwd or BACKEND, check=True, capture_output=True,
+                          text=True, encoding='utf-8', errors='replace', timeout=timeout).stdout.strip()
 
 
 class FlinkCluster:
     """Never attach to or remove an existing service; verify each created label."""
     def __init__(self, directory):
-        if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('XUNTRADE_TEST_PIPELINE_REQUIRED') != '1':
-            raise RuntimeError('The Flink cluster requires the dedicated isolated CI job')
+        from tests.local_pipeline_guard import require_pipeline,PORTS
+        self.local=require_pipeline()
         self.directory = Path(directory)
         self.token = uuid4().hex
         self.containers = []
-        self.http = httpx.Client(base_url='http://127.0.0.1:8081', timeout=5, trust_env=False)
+        self.url='http://127.0.0.1:'+str(PORTS['flink'] if self.local else 8081)
+        self.http = httpx.Client(base_url=self.url, timeout=5, trust_env=False)
         self.jobs = []
 
     def start(self):
@@ -75,10 +77,19 @@ class FlinkCluster:
             'restart-strategy.fixed-delay.delay: 1s',
         ))
         for role in ('jobmanager', 'taskmanager'):
-            identifier = command('docker', 'create', '--network', 'host', '--label',
+            network=self.local['network_name'] if self.local else 'host'
+            settings=properties
+            extra=[]
+            if self.local:
+                from tests.local_pipeline_guard import PORTS
+                settings=settings.replace('jobmanager.rpc.address: localhost','jobmanager.rpc.address: xun-flink-jobmanager-'+self.token)
+                settings=settings.replace('taskmanager.host: localhost','taskmanager.host: xun-flink-taskmanager-'+self.token)
+                extra=['--label','xuntrade.local-run='+self.local['token']]
+                if role=='jobmanager':extra+=['--publish',f'127.0.0.1:{PORTS["flink"]}:8081']
+            identifier = command('docker', 'create', '--network', network, '--label',
                 'xuntrade.validation-token=' + self.token, '--name', 'xun-flink-' + role + '-' + self.token,
                 '--mount', f'type=bind,source={checkpoints},target=/validation-checkpoints',
-                '--env', 'FLINK_PROPERTIES=' + properties, IMAGE, role)
+                '--env', 'FLINK_PROPERTIES=' + settings, *extra, IMAGE, role)
             self.containers.append(identifier)
             command('docker', 'start', identifier)
         deadline = time.monotonic() + 90
@@ -115,6 +126,12 @@ class FlinkCluster:
 
     def run(self, jar, *, group, savepoint=None, legacy=False,
             bootstrap='127.0.0.1:19094',clickhouse_url='http://127.0.0.1:18123'):
+        if self.local:
+            from tests.local_pipeline_guard import PORTS,container_endpoint
+            if bootstrap=='127.0.0.1:19094':bootstrap=f'127.0.0.1:{PORTS["kafka"]}'
+            if clickhouse_url=='http://127.0.0.1:18123':clickhouse_url=f'http://127.0.0.1:{PORTS["clickhouse"]}'
+            bootstrap=container_endpoint(self.local,'kafka' if bootstrap.endswith(':'+str(PORTS['kafka'])) else 'case-kafka')
+            clickhouse_url='http://'+container_endpoint(self.local,'clickhouse' if clickhouse_url.endswith(':'+str(PORTS['clickhouse'])) else 'case-clickhouse')
         with Path(jar).open('rb') as stream:
             response = self.http.post('/jars/upload', files={'jarfile': (Path(jar).name, stream, 'application/java-archive')}, timeout=60)
         response.raise_for_status()

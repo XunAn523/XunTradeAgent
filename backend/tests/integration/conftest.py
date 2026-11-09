@@ -124,6 +124,14 @@ async def f1_fixture(fresh_database_url,tmp_path,request):
     await connection.execute("""insert into market.instrument_trading_specs(instrument_id,spec_version,effective_from,
         quantity_unit,quantity_increment,min_quantity,price_increment,market_calendar_id,market_calendar_version)
         values ($1,'controlled-f1-v1',now()-interval '1 day','SHARE',100,100,.01,'CONTROLLED_F1','v1')""",instrument)
+    # Explicit, stable rights for this isolated historical fixture. Do not make
+    # its validity hinge on a newly created wall-clock boundary on Docker/Windows.
+    # Production profile creation and all future/expiry authorization tests keep
+    # using the real database clock and are not relaxed.
+    from platforms.data_hub.application.data_policy import resolve_profile
+    async with connection.transaction():
+        profile=await resolve_profile(connection,'parquet_replay','EQUITY')
+        await connection.execute("update market.data_profiles set effective_from='2025-01-01T00:00:00+00:00' where data_profile_id=$1::uuid",profile['data_profile_id'])
     await connection.close()
     store=FilesystemArtifactStore(tmp_path/"f1-objects")
     service=DatasetSnapshotService(database_url=fresh_database_url,artifact_store=store,

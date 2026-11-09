@@ -26,13 +26,15 @@ from platforms.shared.kernel.events import EventEnvelope
 def pipeline_required():
     if os.getenv('XUNTRADE_TEST_PIPELINE_REQUIRED')!='1':
         pytest.skip('Requires the dedicated real Flink pipeline CI job')
-    assert os.getenv('GITHUB_ACTIONS')=='true'
+    from tests.local_pipeline_guard import require_pipeline,PORTS,validate_targets
+    local=require_pipeline()
     assert os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')=='1'
-    assert os.getenv('XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS')=='127.0.0.1:19094'
+    assert os.getenv('XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS')==f'127.0.0.1:{PORTS["kafka"] if local else 19094}'
     from urllib.parse import urlsplit
     database=urlsplit(os.getenv('XUNTRADE_TEST_DATABASE_URL',''))
-    assert database.hostname=='127.0.0.1' and database.port==55432 and database.path.startswith('/xuntradeagent_test_')
-    assert os.getenv('XUNTRADE_TEST_CLICKHOUSE_URL')=='http://127.0.0.1:18123'
+    assert database.hostname=='127.0.0.1' and database.port==(PORTS['postgres'] if local else 55432) and database.path.startswith('/xuntradeagent_test_')
+    assert os.getenv('XUNTRADE_TEST_CLICKHOUSE_URL')==f'http://127.0.0.1:{PORTS["clickhouse"] if local else 18123}'
+    if local:validate_targets(os.environ['XUNTRADE_TEST_DATABASE_URL'],os.environ['XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS'])
     import importlib.util
     for module in ('aiokafka','asyncpg','pyarrow','clickhouse_connect','jsonschema'):
         assert importlib.util.find_spec(module) is not None,'Missing required pipeline dependency: '+module
@@ -116,7 +118,7 @@ async def test_real_v2_savepoint_upgrade_and_raw_quarantine(flink,pipeline_topic
     closed,_=await receiver(pipeline_topics,'pipeline-observer-'+uuid4().hex)
     rejected,_=await receiver(pipeline_topics,'pipeline-rejections-'+uuid4().hex,'market.raw.rejected.v1')
     producer=AIOKafkaProducer(bootstrap_servers=pipeline_topics,acks='all')
-    store=ClickHouseMarketFactStore('http://127.0.0.1:18123','default','test-only')
+    store=ClickHouseMarketFactStore(os.environ['XUNTRADE_TEST_CLICKHOUSE_URL'],'default','test-only')
     await producer.start()
     current=None
     try:
@@ -243,7 +245,7 @@ async def run_paper_case(flink,pipeline_topics,bindings,mined,f1_fixture,fresh_d
         'MARKET_CACHE_BACKEND':'memory','ARTIFACT_STORE':'filesystem','ARTIFACT_LOCAL_DIR':str(f1_fixture.root),
         'KAFKA_BOOTSTRAP_SERVERS':pipeline_topics,'PAPER_MATCHING_GROUP_ID':group,'FLINK_NORMALIZER_GROUP_ID':normalizer,
         'CLICKHOUSE_URL':clickhouse_url,'CLICKHOUSE_USER':'default','CLICKHOUSE_PASSWORD':'test-only',
-        'FLINK_REST_URL':'http://127.0.0.1:8081','OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
+        'FLINK_REST_URL':flink.url,'OUTBOX_POLL_SECONDS':'0.05','XUNTRADE_LOAD_LOCAL_CONFIG':'0'}
     if fault_mode:environment['OUTBOX_LEASE_SECONDS']='1'
     if fault_mode=='invalid-notifications':environment['PAPER_FACT_MAX_ATTEMPTS']='1'
     if fault_mode=='kafka-outage':environment['OUTBOX_SEND_TIMEOUT_SECONDS']='1'
@@ -420,7 +422,7 @@ async def test_real_outbox_flink_facts_fixed_factor_and_independent_paper_worker
             await create_topics(services.bootstrap)
         await run_paper_case(flink,services.bootstrap if services else pipeline_topics,bindings,mined,f1_fixture,
             fresh_database_url,monkeypatch,directory=directory,
-            clickhouse_url=services.clickhouse_url if services else 'http://127.0.0.1:18123',
+            clickhouse_url=services.clickhouse_url if services else os.environ['XUNTRADE_TEST_CLICKHOUSE_URL'],
             fault_mode=case if case not in {'baseline','fresh-owned-market-services'} else None,services=services)
     finally:
         if services:await asyncio.to_thread(services.close)
