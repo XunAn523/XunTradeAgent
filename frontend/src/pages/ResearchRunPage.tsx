@@ -21,6 +21,7 @@ import {
   type AgentRun,
   type AgentRunEvent,
   type AgentSourceProfile,
+  type AgentReplayCatalog,
   type AnalysisSnapshot,
   createAgentRun,
   createAnalysisSnapshot,
@@ -156,6 +157,7 @@ export default function ResearchRunPage() {
   const [activeStage, setActiveStage] = useState<StageKey>('diagnosis');
   const [openTool, setOpenTool] = useState<string | null>(null);
   const [sourceProfiles, setSourceProfiles] = useState<AgentSourceProfile[]>([]);
+  const [replayCatalog,setReplayCatalog] = useState<AgentReplayCatalog | null>(null);
   const [capabilities, setCapabilities] = useState<AgentCapability[]>([]);
   const [modelProviders, setModelProviders] = useState<AgentModelProvider[]>([]);
   const [selectedModelProviderId, setSelectedModelProviderId] = useState('');
@@ -214,6 +216,7 @@ export default function ResearchRunPage() {
         if (!request.current()) return;
         setSourceProfiles(response.sources);
         setCapabilities([...response.skills, ...response.mcp]);
+        setReplayCatalog(response.replay_catalog ?? null);
         const configuredModels = (response.model_providers ?? []).filter((provider) => provider.credential_configured);
         setModelProviders(configuredModels);
         setSelectedModelProviderId((current) => (
@@ -254,6 +257,8 @@ export default function ResearchRunPage() {
     && provider.status === 'ENABLED'
     && provider.supports_instrument_search
   )) ?? null;
+  const replaySelection=source===replayCatalog?.provider_id && replayCatalog?.data_kind==='SYNTHETIC_FIXTURE';
+  const instrumentSelectionEnabled=Boolean(instrumentSearchProvider) || replaySelection;
   const parsedKlineCount = Number(klineCount);
   const hasValidKlineCount = Number.isInteger(parsedKlineCount) && parsedKlineCount >= 1 && parsedKlineCount <= 5000;
   const selectedGroup = stageGroups.find((group) => group.id === activeStage)!;
@@ -271,6 +276,14 @@ export default function ResearchRunPage() {
 
   useEffect(() => {
     const keyword = instrumentQuery.trim();
+    if (replaySelection && replayCatalog) {
+      requests.cancel('suggestions');
+      const normalized=keyword.toLocaleLowerCase();
+      setInstrumentSuggestions(keyword ? replayCatalog.instruments.filter((item)=>
+        [item.instrument_id,item.symbol,item.display_name].some((value)=>value.toLocaleLowerCase().includes(normalized))) : []);
+      setLoadingInstrumentSuggestions(false);
+      return () => requests.cancel('suggestions');
+    }
     if (!keyword || !instrumentSearchProvider) {
       setInstrumentSuggestions([]);
       setLoadingInstrumentSuggestions(false);
@@ -285,7 +298,7 @@ export default function ResearchRunPage() {
         .finally(() => { if (request.finish()) setLoadingInstrumentSuggestions(false); });
     }, 220);
     return () => { requests.cancel('suggestions'); window.clearTimeout(timer); };
-  }, [instrumentQuery, instrumentSearchProvider, requests]);
+  }, [instrumentQuery, instrumentSearchProvider, replaySelection, replayCatalog, requests]);
 
   useEffect(() => {
     if (!snapshot) {
@@ -448,9 +461,9 @@ export default function ResearchRunPage() {
         <div className="research-controlbar__content">
           <label className="research-source-select">
             <Database size={14} />
-            <select value={source} onChange={(event) => { setSource(event.target.value); resetInputState(); }} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
+            <select value={source} onChange={(event) => { setSource(event.target.value); setInstrumentId(''); setInstrumentQuery(''); setInstrumentSuggestionsOpen(false); resetInputState(); }} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
               {sourceProfiles.length === 0 && <option value="">读取后端数据源…</option>}
-              {sourceProfiles.map((profile) => <option key={profile.provider_id} value={profile.provider_id}>{profile.provider_id} · {profile.source_profile}</option>)}
+              {sourceProfiles.map((profile) => <option key={profile.provider_id} value={profile.provider_id}>{profile.provider_id} · {profile.provider_id===replayCatalog?.provider_id ? '内置模拟数据' : profile.source_profile}</option>)}
             </select>
           </label>
           <label className="research-model-select" title="模型列表来自后端已配置凭据的 Provider；切换仅影响下一次分析。">
@@ -501,14 +514,14 @@ export default function ResearchRunPage() {
                   event.preventDefault();
                   selectInstrument(instrumentSuggestions[0]);
                 }}
-                placeholder={instrumentSearchProvider ? '搜索股票代码或名称' : '当前数据源不支持标的搜索'}
+                placeholder={replaySelection ? '搜索 600519 或模拟标的名称' : instrumentSearchProvider ? '搜索股票代码或名称' : '当前数据源不支持标的搜索'}
                 aria-label="搜索并选择股票标的"
                 aria-autocomplete="list"
-                aria-expanded={instrumentSuggestionsOpen && Boolean(instrumentSearchProvider)}
-                disabled={dataSnapshotState === 'loading' || !instrumentSearchProvider}
+                aria-expanded={instrumentSuggestionsOpen && instrumentSelectionEnabled}
+                disabled={dataSnapshotState === 'loading' || !instrumentSelectionEnabled}
               />
             </label>
-            {instrumentSuggestionsOpen && instrumentSearchProvider && instrumentQuery.trim() && <div className="research-instrument-suggestions" role="listbox" aria-label="股票模糊查询结果">
+            {instrumentSuggestionsOpen && instrumentSelectionEnabled && instrumentQuery.trim() && <div className="research-instrument-suggestions" role="listbox" aria-label="股票模糊查询结果">
               {loadingInstrumentSuggestions ? <p>正在查询标的目录…</p> : instrumentSuggestions.length ? instrumentSuggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => selectInstrument(instrument)}>
                 <strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small>
               </button>) : <p>当前来源未找到匹配的股票标的。</p>}
@@ -535,6 +548,7 @@ export default function ResearchRunPage() {
         </div>
       </div>
 
+      {replaySelection && <p className="research-replay-banner" data-testid="research-replay-banner" role="status">模拟数据 · 内置 600519 回放，仅用于研究功能验证。</p>}
       <div className="research-layout research-layout--workbench">
         <main className="research-analysis-pane">
           <header className="research-analysis-pane__header">

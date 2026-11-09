@@ -32,6 +32,8 @@ from platforms.shared.kernel.errors import (
 # chart viewport.  Keep this bounded so a public provider or an LLM prompt
 # cannot be expanded without an explicit product-level capacity decision.
 MAX_AGENT_SNAPSHOT_BAR_LIMIT = 5_000
+BUILTIN_REPLAY_INSTRUMENT='EQUITY:CN.SSE:600519'
+BUILTIN_REPLAY_VERSION='builtin-cn-equity-v1'
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,14 @@ class AnalysisInputGateway:
 
     def profiles(self) -> tuple[AnalysisSourceProfile, ...]:
         return tuple(self._profiles.values())
+
+    @staticmethod
+    def replay_catalog() -> dict:
+        """Only the actual registered Agent fixture, never a fake market provider."""
+        return {'provider_id':'parquet_replay','data_kind':'SYNTHETIC_FIXTURE','fixture_version':BUILTIN_REPLAY_VERSION,
+            'instruments':[{'instrument_id':BUILTIN_REPLAY_INSTRUMENT,'asset_class':'EQUITY','venue_id':'CN.SSE',
+                'symbol':'600519','display_name':'贵州茅台 · 内置模拟行情','quote_currency':'CNY','volume_unit':'SHARE',
+                'native_timeframes':[value.value for value in CanonicalTimeframe],'derived_timeframes':[]}]}
 
     def get_profile(self, provider_id: str) -> AnalysisSourceProfile:
         profile = self._profiles.get(provider_id)
@@ -154,7 +164,7 @@ class AnalysisInputGateway:
     def _resolve_replay(
         self, profile: AnalysisSourceProfile, request: AnalysisInputRequest
     ) -> AnalysisSnapshot:
-        if request.instrument_id != "EQUITY:CN.SSE:600519":
+        if request.instrument_id != BUILTIN_REPLAY_INSTRUMENT:
             raise AgentSourceCapabilityError(
                 "The built-in replay fixture currently registers only EQUITY:CN.SSE:600519"
             )
@@ -165,7 +175,7 @@ class AnalysisInputGateway:
             forming_bar=None,
             observed_at=bars[-1].close_time,
             cache_state="REPLAY",
-            fixture_version="builtin-cn-equity-v1",
+            fixture_version=BUILTIN_REPLAY_VERSION,
             artifact_sha256=self._hash_bars(bars),
         )
 

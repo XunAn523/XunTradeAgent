@@ -200,6 +200,7 @@ async def capabilities(services: AgentServices = Depends(get_agent_services)) ->
         model_providers.extend(services._model_providers.summaries())
     return {
         "sources": [profile.to_dict() for profile in services.inputs.profiles()],
+        "replay_catalog":services.inputs.replay_catalog(),
         "model_providers": model_providers,
         "active_model_provider_id": services.active_model_provider_id,
         "skills": [

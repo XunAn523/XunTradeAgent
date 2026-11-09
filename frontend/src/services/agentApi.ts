@@ -1,4 +1,4 @@
-import type { CanonicalMarketBar, CanonicalTimeframe } from './marketApi';
+import type { CanonicalMarketBar, CanonicalTimeframe, CatalogInstrument } from './marketApi';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
@@ -15,6 +15,13 @@ export type AgentSourceProfile = {
   allow_forming_context: boolean;
   allow_factor_signal: boolean;
   allow_order_intent: boolean;
+};
+
+export type AgentReplayCatalog = {
+  provider_id: string;
+  data_kind: 'SYNTHETIC_FIXTURE';
+  fixture_version: string;
+  instruments: CatalogInstrument[];
 };
 
 export type AnalysisSnapshot = AgentSourceProfile & {
@@ -189,6 +196,7 @@ export function getAgentRun(runId: string, signal?: AbortSignal): Promise<{ run:
 
 export function getAgentCapabilities(signal?: AbortSignal): Promise<{
   sources: AgentSourceProfile[];
+  replay_catalog?: AgentReplayCatalog;
   model_providers?: AgentModelProvider[];
   active_model_provider_id?: string;
   skills: AgentCapability[];
