@@ -1,6 +1,6 @@
 # 开发环境与验证入口
 
-本机常驻研究界面当前为 <http://127.0.0.1:5173/research>，固定源码 `e9fb2628a81f`，已启用 `research_new/deepseek-flash`。实际部署、重启/回退入口和逐步验收见[2026-11-09 记录](research-deployment-20261109.md)。以下安装命令用于准备开发或明确的新隔离环境，不用于覆盖该常驻部署及独立合成 Paper。
+本机常驻研究界面当前为 <http://127.0.0.1:5173/research>，固定源码 `c688d681084c`，默认 `research_new/deepseek-flash`，已接入 AlphaMaster 验证子集、F3 固定因子组合和内置模拟回放选择。实际部署、重启/回退入口和逐步验收见[五步交付及当前部署](five-steps-delivery-20261109.md)。以下安装命令用于准备开发或明确的新隔离环境，不用于覆盖该常驻部署及独立合成 Paper。
 
 后端统一由 uv 0.13.7 和 `backend/uv.lock` 管理，项目 Python 基线为 3.11。前端使用 Node 24.14.1、pnpm 10.33.0 和现有锁文件，版本同时记录在根目录 `.tool-versions`。Windows 启动脚本只调用项目 `.venv`。
 
@@ -28,7 +28,7 @@ uv sync --locked --extra dev --extra storage --extra events
 .\scripts\start_local_workers.ps1
 ```
 
-启动脚本按当前模式启动实际需要的发布、撮合、回测、F1 和恢复 worker，`-Check` 展示无凭据清单；进程归属、两平台命令及停止方式见[独立 worker 启动](worker-startup.md)。AlphaMaster 新搜索仍为 NOT_ENABLED，安装 `alphamaster` 可选依赖不代表启用或正式支持；F1 当前使用模板引擎。锁文件使用官方 HTTPS PyPI 分发及制品摘要。
+启动脚本按当前模式启动实际需要的发布、撮合、回测、F1 和恢复 worker，`-Check` 展示无凭据清单；进程归属、两平台命令及停止方式见[独立 worker 启动](worker-startup.md)。默认 F1 使用模板引擎；[AlphaMaster 已验证子集](qualified-alphamaster.md)需要明确配置独立解释器/冻结源码，[F3](f3-factor-combination.md)需要合格固定修订。旧完整上游 `alpha_master_rl_v1` 仍为 NOT_ENABLED，安装可选依赖不自动开放它。锁文件使用官方 HTTPS PyPI 分发及制品摘要。
 
 ## 新数据库与 F1 研究
 
@@ -89,7 +89,7 @@ API 与 worker 同时设置 `MVP_RESEARCH_BACKEND=postgres`、`STRATEGY_STATE_BA
 
 `uv run --no-sync python -m scripts.check_compose` 实际展开默认及改为 19094 的配置，检查广播/映射一致、固定 Flink 镜像和 raw 隔离主题；不启动服务。`worker_runtime --check` 在完整配置下应列出五个 worker。启动后等首个已完成 Flink checkpoint 和全部必要 worker READY，再核对 `/readyz`、`/v1/runtime/status` 及 `/runtime`。明确批准固定策略/账户绑定后才产生新的自动委托，来源/日历/账户资格不能靠开启总开关获得。
 
-升级时先按[Paper 部署顺序](paper-strategy-routing.md#部署与恢复)停止旧消费与发布，再迁移及启动同版 API/worker；保留消费组、offset、收据及账本。实际完整链路与故障验证使用 CI 的独立容器和受控输入，见 [S07](optimization/acceptance/07-paper-loop-and-recovery.md)。本机只执行 Compose 配置展开，未启动或改动用户 Docker 服务；MinIO/Spark 是可选基础设施，不属于文件产物/F1 Paper 的必需路径。
+升级时先按[Paper 部署顺序](paper-strategy-routing.md#部署与恢复)停止旧消费与发布，再迁移及启动同版 API/worker；保留消费组、offset、收据及账本。完整链路与故障验证现使用[本机隔离入口](local-pipeline-acceptance.md)，新建并只操作归属明确的实验容器，不使用持续试运行资源；历史 [S07](optimization/acceptance/07-paper-loop-and-recovery.md) 证据保留。MinIO/Spark 是可选基础设施，不属于文件产物/F1 Paper 的必需路径。
 
 ## 配置来源
 
