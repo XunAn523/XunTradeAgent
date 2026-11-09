@@ -1,5 +1,7 @@
 # 开发环境与验证入口
 
+本机常驻研究界面当前为 <http://127.0.0.1:5173/research>，固定源码 `e9fb2628a81f`，已启用 `research_new/deepseek-flash`。实际部署、重启/回退入口和逐步验收见[2026-11-09 记录](research-deployment-20261109.md)。以下安装命令用于准备开发或明确的新隔离环境，不用于覆盖该常驻部署及独立合成 Paper。
+
 后端统一由 uv 0.13.7 和 `backend/uv.lock` 管理，项目 Python 基线为 3.11。前端使用 Node 24.14.1、pnpm 10.33.0 和现有锁文件，版本同时记录在根目录 `.tool-versions`。Windows 启动脚本只调用项目 `.venv`。
 
 锁文件使用官方 `https://pypi.org/simple` 及 `files.pythonhosted.org` 分发地址，保留包版本和 SHA-256。原镜像在 CI 下载单个 wheel 时返回 403，已核对全部分发元数据后切换来源；不要以忽略锁或关闭哈希/TLS 检查解决下载问题。

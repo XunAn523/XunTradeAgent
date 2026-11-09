@@ -26,6 +26,8 @@ AGENT_LLM_API_KEY=your-new-key
 
 固定部署、测试和 CI 设置 `XUNTRADE_LOAD_LOCAL_CONFIG=0`，不会读取 `.env`、`.env.local` 或用户注册表。当前已运行的研究和合成 Paper 发布使用该隔离设置，编辑此文件不会切换或重启它们。普通本地进程需要重新读取设置/重启才能采用新的配置。
 
+2026-11-09 已将 `research_new/deepseek-flash` 部署到实际研究界面。私有部署操作器在原检出中受控读取 `.env`、核对固定路由，再仅向 API 进程注入模型密钥；发布进程自身仍关闭本机回退。修改密钥后使用[部署记录中的 restart 命令](research-deployment-20261109.md)；修改模型路由需要重新准备验收。合成 Paper 的配置和进程继续独立保留。
+
 ## 本批逐步验收
 
 | 步骤 | 标准 | 结果 |
