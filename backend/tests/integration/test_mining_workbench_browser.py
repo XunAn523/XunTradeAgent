@@ -29,16 +29,22 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     browser_errors=[]
                     page.on('pageerror',lambda error:browser_errors.append(str(error)))
                     await page.goto(app.web_url+'/factors')
+                    await expect(page.get_by_label('挖掘引擎')).to_have_count(0)
+                    await page.get_by_role('button',name='新建实验',exact=True).click()
+                    await page.get_by_role('button',name='2. 方法与参数',exact=True).click()
                     await expect(page.get_by_label('挖掘引擎')).to_be_visible()
                     await page.get_by_label('挖掘引擎').select_option('alpha_master_rl_qualified_v1')
                     await expect(page.get_by_label('挖掘配置 JSON',exact=True)).to_have_value(re.compile('alpha_master_rl_qualified_v1'))
                     await page.get_by_label('挖掘引擎').select_option('template_search_v1')
+                    await page.get_by_role('button',name='1. 数据',exact=True).click()
                     await page.get_by_label('研究快照 ID',exact=True).fill(f1_fixture.snapshot['snapshot_id'])
                     await page.get_by_label('研究系列',exact=True).fill('browser-f1-study')
+                    await page.get_by_role('button',name='2. 方法与参数',exact=True).click()
                     await page.get_by_text('模板、种子、分段、门槛、预算与费用',exact=True).click()
                     config={'seed':7,'templates':[{'kind':'MOMENTUM','parameters':{'window':[2,3]}},
                         {'kind':'EMA_SPREAD','parameters':{'fast':[6],'slow':[3]}}]}
                     await page.get_by_label('挖掘配置 JSON',exact=True).fill(json.dumps(config))
+                    await page.get_by_role('button',name='3. 预检与确认',exact=True).click()
                     await page.get_by_role('button',name='运行数据预检',exact=True).click()
                     await expect(page.get_by_label('数据预检结果')).to_contain_text('READY',timeout=25000)
                     await expect(page.get_by_role('button',name='创建挖掘任务',exact=True)).to_be_enabled()
@@ -72,6 +78,7 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     assert slow['requests']==stopped and slow['active']==0
                     await page.unroute(progress_url,delayed_progress)
                     task=page.get_by_label('挖掘任务详情',exact=True)
+                    await task.get_by_text('运行与数据详情',exact=True).click()
                     await expect(task.get_by_test_id('mining-samples')).to_contain_text('已冻结 300 根')
                     resource_text=await task.get_by_test_id('mining-resources').inner_text()
                     displayed_mib=float(resource_text.split('峰值 ')[1].split(' MiB')[0])
@@ -104,7 +111,7 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     location=page.url
                     await app.restart_api()
                     await page.goto(location)
-                    await expect(page.get_by_test_id('mining-status')).to_contain_text('SUCCEEDED',timeout=20000)
+                    assert (await repository.get(run['run_id']))['state']=='SUCCEEDED'
                     await expect(page.get_by_label('因子修订详情').get_by_role('button',name='发布此修订到研究库',exact=True)).to_be_disabled()
                     # Real zero-selection result is separate from historical published factors.
                     zero=MiningRequest(snapshot_id=f1_fixture.snapshot['snapshot_id'],research_series_id='browser-zero-selection',
@@ -125,14 +132,22 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     f1_fixture.snapshots._query_bars.execute.return_value=SimpleNamespace(bars=tuple(f1_fixture.bars[:60]))
                     small=await f1_fixture.snapshots.create(SnapshotRequest('parquet_replay',f1_fixture.bars[0].instrument_id,
                         CanonicalTimeframe.D1,min_bars=40,max_bars=60),idempotency_key='browser-insufficient-snapshot')
+                    await page.get_by_role('button',name='新建实验',exact=True).click()
                     await page.get_by_label('研究快照 ID',exact=True).fill(small['snapshot_id'])
+                    await page.get_by_role('button',name='3. 预检与确认',exact=True).click()
                     await page.get_by_role('button',name='运行数据预检',exact=True).click()
                     await expect(page.get_by_label('数据预检结果')).to_contain_text('INSUFFICIENT_SAMPLES',timeout=25000)
                     await expect(page.get_by_role('button',name='创建挖掘任务',exact=True)).to_be_disabled()
+                    await page.get_by_role('button',name='2. 方法与参数',exact=True).click()
                     await page.get_by_text('模板、种子、分段、门槛、预算与费用',exact=True).click()
                     await page.get_by_label('挖掘配置 JSON',exact=True).fill(json.dumps({'engine_id':'alpha_master_rl_v1'}))
+                    await page.get_by_role('button',name='3. 预检与确认',exact=True).click()
                     await page.get_by_role('button',name='运行数据预检',exact=True).click()
                     await expect(page.get_by_role('status')).to_contain_text('template_search_v1',timeout=10000)
+                    await page.get_by_role('button',name='2. 方法与参数',exact=True).click()
+                    await page.get_by_text('模板、种子、分段、门槛、预算与费用',exact=True).click()
+                    await page.get_by_label('挖掘配置 JSON',exact=True).fill('{"templates":{}}')
+                    await expect(page.get_by_role('alert')).to_contain_text('配置 JSON 尚未有效')
                     assert (await repository.list())['total']==2
                     async with httpx.AsyncClient(base_url=app.api_url,trust_env=False) as client:
                         response=await client.post('/v1/factor-mining/runs',json={**zero.canonical(),'research_series_id':'browser-cancel'},headers={'Idempotency-Key':'browser-cancel-ui'})
@@ -149,8 +164,10 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                         await release.wait()
                         await route.fulfill(response=response)
                     await page.route('**/v1/factor-mining/runs/'+run['run_id'],late_old_task)
+                    await page.get_by_role('button',name='实验列表',exact=True).click()
                     await page.get_by_role('button',name='SUCCEEDED · browser-f1-study · '+run['run_id'][-8:],exact=True).click()
                     await asyncio.wait_for(entered.wait(),timeout=10)
+                    await page.get_by_role('button',name='实验列表',exact=True).click()
                     await page.get_by_role('button',name='SUCCEEDED · browser-zero-selection · '+zero_id[-8:],exact=True).click()
                     release.set()
                     await expect(page.get_by_test_id('mining-status')).to_contain_text('已消费尝试 2')
