@@ -1,6 +1,6 @@
 # 开发环境与验证入口
 
-本机常驻研究界面当前为 <http://127.0.0.1:5173/research>，固定源码 `c688d681084c`，默认 `research_new/deepseek-flash`，已接入 AlphaMaster 验证子集、F3 固定因子组合和内置模拟回放选择。实际部署、重启/回退入口和逐步验收见[五步交付及当前部署](five-steps-delivery-20261109.md)。以下安装命令用于准备开发或明确的新隔离环境，不用于覆盖该常驻部署及独立合成 Paper。
+本机常驻研究界面当前为 <http://127.0.0.1:5173/workspace>，固定源码 `22ecc55f2017`，默认 `research_new/deepseek-flash`；U0–U7 前端精简已部署，独立一级交易终端保留，AlphaMaster 验证子集、F3 和内置模拟回放继续可用。实际部署、重启/回退边界和逐步验收见[前端精简交付](frontend-deployment-20261111.md)。独立合成 Paper 数据/版本保留，其 API/界面/供数与 worker 当前关闭，持续试运行仍待后续证据。以下安装命令用于准备开发或明确的新隔离环境，不用于覆盖常驻部署。
 
 后端统一由 uv 0.13.7 和 `backend/uv.lock` 管理，项目 Python 基线为 3.11。前端使用 Node 24.14.1、pnpm 10.33.0 和现有锁文件，版本同时记录在根目录 `.tool-versions`。Windows 启动脚本只调用项目 `.venv`。
 

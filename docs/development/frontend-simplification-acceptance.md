@@ -80,4 +80,4 @@ Paper 运行、委托、审计和绑定管理分视图；只有管理绑定读�
 - 最后布局修正后，三尺寸截图、导航、慢自选及生产路由 5 项通过；严格按钮尺寸检查 1 项、导航对比度/焦点 1 项复验通过。
 - 新旧两套各 30 张截图；当前十路由在三个尺寸下均无整页横向溢出。原一万根图表在最后样式构建后复验 1 项通过；冷路由预算仍为每路由 gzip 总闭包 132750 字节。
 
-计量、截图和对照收据保存在忽略目录的 `baseline-visible/`、`current/`、`reduction-comparison.json`、`style-cleanup.json`。U0–U7 已完成本机验收，常驻部署另外记录。
+计量、截图和对照收据保存在忽略目录的 `baseline-visible/`、`current/`、`reduction-comparison.json`、`style-cleanup.json`。U0–U7 已完成本机验收并逐批 push；固定 `22ecc55` 的[实际部署、数据保留和重启验收](frontend-deployment-20261111.md)亦已完成。
