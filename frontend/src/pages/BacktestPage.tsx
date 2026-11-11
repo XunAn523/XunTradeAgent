@@ -1,5 +1,6 @@
+import DatasetSnapshotPicker from '../components/research/DatasetSnapshotPicker';
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import BacktestReport from '../components/research/BacktestReport';
 import { useTaskPolling } from '../hooks/useTaskPolling';
 import { cancelReplay, createReplay, getReplay, isReplayTerminal, listReplays, type ReplayMode, type ReplayRequest, type ReplayRun } from '../services/backtestApi';
@@ -11,6 +12,7 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export default function BacktestPage() {
   const [params, setParams] = useSearchParams();
   const initialMode = params.get('mode') === 'strategy' ? 'USER_STRATEGY' : 'FACTOR';
+  const [manualResource, setManualResource] = useState(false);
   const [mode, setMode] = useState<ReplayMode>(initialMode);
   const [resource, setResource] = useState(params.get('resource') ?? '');
   const [revision, setRevision] = useState(params.get('revision') ?? '1');
@@ -30,6 +32,9 @@ export default function BacktestPage() {
   const [legacy, setLegacy] = useState<unknown>(null);
   const command = useRef<AbortController | null>(null);
   const taskId = params.get('run');
+  const creating = params.get('view') === 'new' || Boolean(params.get('resource') && !taskId);
+  const showList = () => setParams(current => { const next = new URLSearchParams(current); next.delete('run'); next.delete('view'); next.delete('resource'); return next; });
+  const showCreate = () => setParams(current => { const next = new URLSearchParams(current); next.set('view', 'new'); next.delete('run'); return next; });
   const task = useTaskPolling(taskId, getReplay, isReplayTerminal);
   const frozen = scope === 'FACTOR_HOLDOUT_REPLAY';
   const valid = uuid.test(resource) && uuid.test(snapshot) && /^[1-9]\d*$/.test(revision)
@@ -59,7 +64,7 @@ export default function BacktestPage() {
     return () => controller.abort();
   }, [taskId, task.value?.state]);
 
-  const selectRun = (id: string) => setParams((current) => { const next = new URLSearchParams(current); next.set('run', id); return next; });
+  const selectRun = (id: string) => setParams((current) => { const next = new URLSearchParams(current); next.set('run', id); next.delete('view'); return next; });
   const start = async () => {
     if (!valid || busy) return;
     const controller = new AbortController(); command.current?.abort(); command.current = controller;
@@ -90,26 +95,31 @@ export default function BacktestPage() {
 
   return <section className="page page--scroll research-workspace">
     <header><h2>版本回测</h2><span>沪市普通主板 · 日频 · 现金长仓</span></header>
-    <section className="research-panel"><h3>创建回测</h3>
+    {resource && <Link to={mode === 'FACTOR' ? `/factors?factor=${resource}&revision=${revision}` : `/strategies?strategy=${resource}&view=versions`}>返回原{mode === 'FACTOR' ? '因子修订' : '策略版本'}</Link>}
+    <nav className="research-actions"><button type="button" onClick={showList}>回测列表</button><button type="button" className="primary-button" onClick={showCreate}>新建回测</button></nav>
+    {creating && <section className="research-panel"><h3>创建回测</h3>
       <p>决策在收盘后确定，下一根可成交行情执行。费用、滑点、数量及 T+1 规则随报告冻结。</p>
       <fieldset className="research-form" disabled={busy}>
         <label>回测类型<select value={mode} onChange={(event) => { const next = event.target.value as ReplayMode; setMode(next); setScope(next === 'FACTOR' ? 'FACTOR_HOLDOUT_REPLAY' : 'EXPLORATORY'); setResource(''); }}><option value="FACTOR">已发布 F1 因子</option><option value="USER_STRATEGY">已发布自定义策略</option></select></label>
-        <label>从已发布版本选择<select value="" onChange={(event) => { const item = choices[Number(event.target.value)]; setResource(item.id); setRevision(String(item.revision)); }}><option value="" disabled>也可直接填写 ID 和历史修订</option>{choices.map((item, index) => item.mode === mode && <option key={`${item.id}:${item.revision}`} value={index}>{item.label} · r{item.revision}</option>)}</select></label>
+        {!manualResource && <label>从已发布版本选择<select value={choices.findIndex(item => item.id === resource && item.revision === Number(revision) && item.mode === mode)} onChange={(event) => { const item = choices[Number(event.target.value)]; setResource(item.id); setRevision(String(item.revision)); }}><option value="-1" disabled>{resource ? `指定版本 r${revision} · ${resource.slice(-8)}` : '选择已发布版本'}</option>{choices.map((item, index) => item.mode === mode && <option key={`${item.id}:${item.revision}`} value={index}>{item.label} · r{item.revision}</option>)}</select></label>}
+        <label><input type="checkbox" checked={manualResource} onChange={event => setManualResource(event.target.checked)} /> 按 ID 指定历史修订</label>
+        {manualResource && <>
         <label>资源 ID<input value={resource} onChange={(event) => setResource(event.target.value.trim())} placeholder="UUID" /></label>
         <label>明确修订<input type="number" min="1" step="1" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
-        <label>数据快照 ID<input value={snapshot} onChange={(event) => setSnapshot(event.target.value.trim())} placeholder="已冻结的日频快照 UUID" /></label>
+        </>}
+        <DatasetSnapshotPicker value={snapshot} onChange={setSnapshot} disabled={busy} />
         <label>回放范围<select value={scope} onChange={(event) => setScope(event.target.value as ReplayRequest['scope'])}>{mode === 'FACTOR' && <option value="FACTOR_HOLDOUT_REPLAY">原留出段复现</option>}<option value="EXPLORATORY">探索回放</option></select></label>
-        {!frozen && <><label>初始现金<input value={cash} onChange={(event) => setCash(event.target.value)} /></label><label>初始持仓数量<input value={position} onChange={(event) => setPosition(event.target.value)} /></label><label>佣金率<input value={commission} onChange={(event) => setCommission(event.target.value)} /></label><label>最低佣金<input value={minimumFee} onChange={(event) => setMinimumFee(event.target.value)} /></label><label>卖出税率<input value={tax} onChange={(event) => setTax(event.target.value)} /></label><label>滑点（bps）<input value={slippage} onChange={(event) => setSlippage(event.target.value)} /></label></>}
+        {!frozen && <details><summary>探索回放费用与初始持仓</summary><label>初始现金<input value={cash} onChange={(event) => setCash(event.target.value)} /></label><label>初始持仓数量<input value={position} onChange={(event) => setPosition(event.target.value)} /></label><label>佣金率<input value={commission} onChange={(event) => setCommission(event.target.value)} /></label><label>最低佣金<input value={minimumFee} onChange={(event) => setMinimumFee(event.target.value)} /></label><label>卖出税率<input value={tax} onChange={(event) => setTax(event.target.value)} /></label><label>滑点（bps）<input value={slippage} onChange={(event) => setSlippage(event.target.value)} /></label></details>}
       </fieldset>
       {frozen && <p>沿用原独立验证的快照、初始现金、费用和映射，初始持仓为零；该留出段已经使用，复现不构成新的独立检验。</p>}
       <div className="research-actions"><button disabled={!valid || busy} onClick={() => void start()}>创建回测任务</button><span role="status">{notice}</span></div>
-    </section>
-    <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
+    </section>}
+    {!creating && <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
       {taskId && <p data-testid="replay-status">{taskId} · {task.value?.state ?? '读取中'} · 尝试 {task.value?.attempt_count ?? '—'}{task.value?.error_reason && ` · ${task.value.error_reason}`}</p>}
       {task.error && <p className="research-error" role="alert">{task.error} <button onClick={task.refresh}>重新读取</button></p>}
-      <div className="research-history">{history.map((item) => <button key={item.run_id} aria-pressed={taskId === item.run_id} onClick={() => selectRun(item.run_id)}>{item.state} · r{item.request.revision} · {item.run_id.slice(-8)}</button>)}</div>
-    </section>
-    {task.value?.report && <BacktestReport key={taskId} report={task.value.report} hash={task.value.result_hash} runId={task.value.run_id} />}
+      {!taskId && <div className="research-history">{history.map((item) => <button key={item.run_id} aria-pressed={taskId === item.run_id} onClick={() => selectRun(item.run_id)}>{item.state} · r{item.request.revision} · {item.run_id.slice(-8)}</button>)}</div>}
+    </section>}
+    {!creating && task.value?.report && <BacktestReport key={taskId} report={task.value.report} hash={task.value.result_hash} runId={task.value.run_id} />}
     <details className="research-panel"><summary>读取旧版报告</summary><p>旧报告按原版本保留，不在读取时改算。旧模型的费用和空头假设以原报告为准。</p><div className="research-actions"><label>旧报告 ID <input value={legacyId} onChange={(event) => setLegacyId(event.target.value)} /></label><button disabled={!legacyId || busy} onClick={() => void readLegacy()}>读取原报告</button></div>{legacy !== null && <pre>{JSON.stringify(legacy, null, 2)}</pre>}</details>
   </section>;
 }

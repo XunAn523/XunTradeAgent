@@ -1,3 +1,4 @@
+import DatasetSnapshotPicker from './DatasetSnapshotPicker';
 import MiningParameters from './MiningParameters';
 import { useEffect, useRef, useState } from 'react';
 import { createMining, preflightMining, type MiningPreflight, type MiningRequest } from '../../services/miningApi';
@@ -74,7 +75,7 @@ export default function MiningConfiguration({ enabled, onCreated }: { enabled: b
       </>}
       {step === 0 && <>
       <label>输入方式<select value={input} onChange={(event) => change(() => setInput(event.target.value))}><option value="snapshot">已冻结快照</option><option value="source">从来源准备并冻结</option></select></label>
-      {input === 'snapshot' ? <label>研究快照 ID<input value={snapshot} onChange={(event) => change(() => setSnapshot(event.target.value.trim()))} placeholder="UUID" /></label> : <><label>来源 ID<input value={provider} onChange={(event) => change(() => setProvider(event.target.value))} /></label><label>标的 ID<input value={instrument} onChange={(event) => change(() => setInstrument(event.target.value))} /></label><label>请求 K 线数量<input type="number" min="40" max="10000" value={barLimit} onChange={(event) => change(() => setBarLimit(event.target.value))} /></label></>}
+      {input === 'snapshot' ? <DatasetSnapshotPicker label="研究快照" value={snapshot} onChange={value => change(() => setSnapshot(value))} disabled={busy} /> : <><label>来源 ID<input value={provider} onChange={(event) => change(() => setProvider(event.target.value))} /></label><label>标的 ID<input value={instrument} onChange={(event) => change(() => setInstrument(event.target.value))} /></label><label>请求 K 线数量<input type="number" min="40" max="10000" value={barLimit} onChange={(event) => change(() => setBarLimit(event.target.value))} /></label></>}
       <label>研究系列<input value={series} onChange={(event) => change(() => setSeries(event.target.value))} /></label>
       </>}
     </fieldset>

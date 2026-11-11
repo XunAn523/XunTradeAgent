@@ -35,6 +35,7 @@ async def test_strategy_selection_and_saved_response_preserve_current_edits(fres
             releases = []
             try:
                 page = await browser.new_page()
+                page.on('dialog', lambda dialog: dialog.accept())
                 failures = []
                 page.on('requestfailed', lambda request: failures.append(request.url))
                 started = asyncio.Event(); release = asyncio.Event(); finished = asyncio.Event(); releases.append(release)
@@ -108,7 +109,8 @@ async def test_strategy_accounts_and_validation_are_scoped_to_current_input(fres
             browser = await playwright.chromium.launch(channel=os.getenv('XUNTRADE_BROWSER_CHANNEL', 'msedge'), headless=True)
             release = asyncio.Event()
             try:
-                page = await browser.new_page(); started = asyncio.Event(); finished = asyncio.Event(); validations = []
+                page = await browser.new_page()
+                page.on('dialog', lambda dialog: dialog.accept()); started = asyncio.Event(); finished = asyncio.Event(); validations = []
                 failures = []; page.on('requestfailed', lambda request: failures.append(request.url))
                 async def connections(route):
                     await route.fulfill(json={'connections': [{'connection_id': value, 'display_name': value,
@@ -124,6 +126,7 @@ async def test_strategy_accounts_and_validation_are_scoped_to_current_input(fres
                 await page.route('**/v1/trading/connections/*/accounts', accounts)
                 await page.goto(app.web_url + '/strategies')
                 await page.get_by_role('button').filter(has=page.get_by_text(first['name'], exact=True)).click()
+                await page.get_by_role('button',name='运行通道',exact=True).click()
                 await page.get_by_label('运行通道', exact=False).select_option('PAPER')
                 await page.get_by_label('交易连接', exact=False).select_option('connection_a')
                 await asyncio.wait_for(started.wait(), 3)
@@ -142,6 +145,7 @@ async def test_strategy_accounts_and_validation_are_scoped_to_current_input(fres
                     validations.append(route.request.url); await route.continue_()
                 await page.route('**/v1/user-strategies/*/draft', save_response)
                 await page.route('**/v1/user-strategies/*/validate', validate)
+                await page.get_by_role('button',name='编辑',exact=True).click()
                 editor = page.get_by_label('Python 策略代码')
                 await editor.fill('# validation request source')
                 await page.get_by_role('button', name='校验', exact=True).click()

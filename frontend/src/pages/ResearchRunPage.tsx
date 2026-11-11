@@ -132,7 +132,7 @@ export default function ResearchRunPage() {
   const [instrumentSuggestions, setInstrumentSuggestions] = useState<CatalogInstrument[]>([]);
   const [instrumentSuggestionsOpen, setInstrumentSuggestionsOpen] = useState(false);
   const [loadingInstrumentSuggestions, setLoadingInstrumentSuggestions] = useState(false);
-  const [timeframe, setTimeframe] = useState<CanonicalTimeframe>('1d');
+  const [timeframe, setTimeframe] = useState<CanonicalTimeframe>(timeframes.includes(params.get('timeframe') as CanonicalTimeframe) ? params.get('timeframe') as CanonicalTimeframe : '1d');
   const [klineCount, setKlineCount] = useState('300');
   const [objective, setObjective] = useState('评估当前趋势、风险位与可观察的开仓条件。');
   const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('ready');
@@ -191,7 +191,7 @@ export default function ResearchRunPage() {
               ? response.active_model_provider_id
               : configuredModels[0]?.provider_id ?? ''
         ));
-        setSource((current) => current || response.sources[0]?.provider_id || '');
+        setSource((current) => current || response.sources.find(item => item.provider_id === params.get('provider_id'))?.provider_id || response.sources[0]?.provider_id || '');
       })
       .catch((error) => {
         if (!request.current()) return;
@@ -336,6 +336,24 @@ export default function ResearchRunPage() {
     setInstrumentQuery(`${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)} · ${instrument.display_name}`);
     resetInputState();
   };
+
+  const contextKey = `${params.get('provider_id') ?? ''}:${params.get('instrument_id') ?? ''}`;
+  const resolvedContext = useRef('');
+  useEffect(() => {
+    const target = params.get('instrument_id');
+    if (restoreId || !target || source !== params.get('provider_id') || resolvedContext.current === contextKey) return;
+    const local = replaySelection ? replayCatalog?.instruments.find(item => item.instrument_id === target) : null;
+    if (local) { resolvedContext.current = contextKey; selectInstrument(local); return; }
+    if (!instrumentSearchProvider) return;
+    const request = requests.begin('context-instrument');
+    void searchMarketInstruments(source, target, undefined, request.signal).then(result => {
+      if (!request.current()) return;
+      const item = result.instruments.find(candidate => candidate.instrument_id === target);
+      if (item) { resolvedContext.current = contextKey; selectInstrument(item); }
+      else setApiError('当前来源未找到传入的标的，请重新选择。');
+    }).catch(error => { if (request.current()) setApiError(error instanceof Error ? error.message : '无法确认研究标的'); });
+    return () => requests.cancel('context-instrument');
+  }, [contextKey, restoreId, source, replaySelection, replayCatalog, instrumentSearchProvider, requests]);
 
   const validateSnapshot = async () => {
     if (!sourceProfile) {

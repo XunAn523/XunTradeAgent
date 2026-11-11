@@ -37,7 +37,7 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     await expect(page.get_by_label('挖掘配置 JSON',exact=True)).to_have_value(re.compile('alpha_master_rl_qualified_v1'))
                     await page.get_by_label('挖掘引擎').select_option('template_search_v1')
                     await page.get_by_role('button',name='1. 数据',exact=True).click()
-                    await page.get_by_label('研究快照 ID',exact=True).fill(f1_fixture.snapshot['snapshot_id'])
+                    await page.get_by_label('选择研究快照',exact=True).select_option(f1_fixture.snapshot['snapshot_id'])
                     await page.get_by_label('研究系列',exact=True).fill('browser-f1-study')
                     await page.get_by_role('button',name='2. 方法与参数',exact=True).click()
                     await page.get_by_text('模板、种子、分段、门槛、预算与费用',exact=True).click()
@@ -133,7 +133,7 @@ async def test_real_workbench_preflight_search_compare_publish_replay_and_empty_
                     small=await f1_fixture.snapshots.create(SnapshotRequest('parquet_replay',f1_fixture.bars[0].instrument_id,
                         CanonicalTimeframe.D1,min_bars=40,max_bars=60),idempotency_key='browser-insufficient-snapshot')
                     await page.get_by_role('button',name='新建实验',exact=True).click()
-                    await page.get_by_label('研究快照 ID',exact=True).fill(small['snapshot_id'])
+                    await page.get_by_label('选择研究快照',exact=True).select_option(small['snapshot_id'])
                     await page.get_by_role('button',name='3. 预检与确认',exact=True).click()
                     await page.get_by_role('button',name='运行数据预检',exact=True).click()
                     await expect(page.get_by_label('数据预检结果')).to_contain_text('INSUFFICIENT_SAMPLES',timeout=25000)

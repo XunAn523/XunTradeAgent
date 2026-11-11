@@ -17,7 +17,7 @@ import {
 import { useRequestScope } from '../hooks/useRequestScope';
 import { useUserStrategyDraft } from '../hooks/useUserStrategyDraft';
 import UserStrategyEvaluationPanel from '../components/strategy/UserStrategyEvaluationPanel';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 type Channel = 'RESEARCH' | 'PAPER' | 'LIVE';
 const assetClasses: AssetClass[] = ['EQUITY', 'FUND', 'INDEX', 'BOND', 'FUTURE', 'OPTION', 'FX_SPOT', 'FX_FORWARD', 'CFD', 'COMMODITY'];
@@ -63,6 +63,10 @@ strategy = Strategy(
 )`;
 
 export default function StrategyPage() {
+  const [params, setParams] = useSearchParams();
+  const [creating, setCreating] = useState(false);
+  const view = params.get('view') ?? 'edit';
+  const requestedStrategy = params.get('strategy');
   const requests = useRequestScope();
   const [newName, setNewName] = useState('');
   const [channel, setChannel] = useState<Channel>('RESEARCH');
@@ -77,6 +81,28 @@ export default function StrategyPage() {
     setChannel(binding?.channel ?? 'RESEARCH'); setConnectionId(binding?.connection_id ?? '');
     setAccountBindingId(binding?.account_binding_id ?? '');
   });
+  useEffect(() => {
+    if (requestedStrategy && requestedStrategy !== selectedId) void loadStrategy(requestedStrategy);
+  }, [requestedStrategy]);
+  useEffect(() => {
+    if (selectedId && params.get('strategy') !== selectedId) setParams(current => { const next = new URLSearchParams(current); next.set('strategy', selectedId); return next; }, { replace: true });
+  }, [selectedId]);
+  useEffect(() => {
+    if (!isDirty) return;
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    const navigate = (event: MouseEvent) => {
+      const link = (event.target as HTMLElement).closest('a');
+      if (link?.href && new URL(link.href).pathname !== location.pathname && !window.confirm('当前有未保存的策略编辑，确认离开？')) { event.preventDefault(); event.stopPropagation(); }
+    };
+    window.addEventListener('beforeunload', unload); document.addEventListener('click', navigate, true);
+    return () => { window.removeEventListener('beforeunload', unload); document.removeEventListener('click', navigate, true); };
+  }, [isDirty]);
+  const selectStrategy = (id: string) => {
+    if (isDirty && !window.confirm('当前有未保存的策略编辑，确认切换？')) return;
+    if (id === selectedId) void loadStrategy(id);
+    setParams(current => { const next = new URLSearchParams(current); next.set('strategy', id); next.set('view', 'edit'); return next; });
+  };
+  const selectView = (nextView: string) => setParams(current => { const next = new URLSearchParams(current); next.set('view', nextView); return next; });
   const accounts = accountResult.connection === connectionId ? accountResult.accounts : [];
   const activeConnection = connections.find((item) => item.connection_id === connectionId) ?? null;
   const activeAccount = accounts.find((item) => item.account_binding_id === accountBindingId) ?? null;
@@ -84,15 +110,16 @@ export default function StrategyPage() {
   const currentRevision = selected?.current_revision ?? null;
 
   useEffect(() => {
+    if (view !== 'route') return;
     const request = requests.begin('connections');
     void listTradingConnections(request.signal)
       .then((result) => { if (request.current()) setConnections(result.connections); })
       .catch((error) => { if (request.current()) setNotice(errorMessage(error)); });
     return () => requests.cancel('connections');
-  }, [requests, setNotice]);
+  }, [view, requests, setNotice]);
 
   useEffect(() => {
-    if (!connectionId) { setAccountResult({ connection: '', accounts: [] }); return; }
+    if (view !== 'route' || !connectionId) { setAccountResult({ connection: '', accounts: [] }); return; }
     const request = requests.begin('accounts');
     void listTradingConnectionAccounts(connectionId, request.signal)
       .then((result) => {
@@ -102,11 +129,12 @@ export default function StrategyPage() {
       })
       .catch((error) => { if (request.current()) setNotice(errorMessage(error)); });
     return () => requests.cancel('accounts');
-  }, [connectionId, requests, setNotice]);
+  }, [view, connectionId, requests, setNotice]);
 
   const create = async () => {
     const submittedName = newName;
-    if (await createDraft(submittedName)) setNewName((current) => current === submittedName ? '' : current);
+    if (isDirty && !window.confirm('当前有未保存的策略编辑，确认新建？')) return;
+    if (await createDraft(submittedName)) { setNewName((current) => current === submittedName ? '' : current); setCreating(false); selectView('edit'); }
   };
   const save = () => mutate('save', async ({ strategy, source, signal }) => ({
     ...await saveUserStrategyDraft(strategy.strategy_id, source, signal), message: '草稿已保存；修改后需要重新校验。',
@@ -146,27 +174,30 @@ export default function StrategyPage() {
   return <section className="page page--scroll strategy-page strategy-authoring-page">
     <header className="route-title"><h2>自动化策略</h2></header>
 
-    <section className="strategy-authoring-create">
+    <button type="button" className="primary-button" onClick={() => setCreating(current => !current)}>新建策略</button>
+    {creating && <section className="strategy-authoring-create">
       <label><span>策略名称</span><input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="例如：沪深 300 趋势跟随" /></label>
       <button className="primary-button" type="button" disabled={busy !== null || !newName.trim()} onClick={() => void create()}>{busy === 'create' ? <RefreshCw className="is-spinning" size={15} /> : <FilePlus2 size={15} />} 新建空白策略</button>
       <span><ShieldCheck size={14} /> 不会自动生成或自动部署策略</span>
-    </section>
+    </section>}
 
-    <section className="strategy-authoring-layout">
+    <section className={`strategy-authoring-layout ${selected ? 'strategy-authoring-layout--focused' : 'strategy-authoring-layout--list'}`}>
       <aside className="strategy-registry strategy-authoring-registry">
         <header className="strategy-registry__title"><span>策略登记簿</span><small>{strategies.length} 条</small></header>
-        <div className="strategy-registry__list">{strategies.map((item) => <button key={item.strategy_id} type="button" className={`strategy-list-item${selectedId === item.strategy_id ? ' is-selected' : ''}`} onClick={() => void loadStrategy(item.strategy_id)}><span className="strategy-list-item__icon"><Workflow size={15} /></span><span><small>{item.strategy_id.slice(0, 12)}</small><strong>{item.name}</strong><em>{item.state} · {item.current_revision === null ? '未发布' : `rev ${item.current_revision}`} · {item.draft_validation_state}</em></span></button>)}{!strategies.length && <p className="strategy-registry__empty">尚无用户策略。新建后由你填写规则代码。</p>}</div>
+        <div className="strategy-registry__list">{strategies.map((item) => <button key={item.strategy_id} type="button" className={`strategy-list-item${selectedId === item.strategy_id ? ' is-selected' : ''}`} onClick={() => selectStrategy(item.strategy_id)}><span className="strategy-list-item__icon"><Workflow size={15} /></span><span><small>{item.strategy_id.slice(0, 12)}</small><strong>{item.name}</strong><em>{item.state} · {item.current_revision === null ? '未发布' : `rev ${item.current_revision}`} · {item.draft_validation_state}</em></span></button>)}{!strategies.length && <p className="strategy-registry__empty">尚无用户策略。新建后由你填写规则代码。</p>}</div>
       </aside>
 
       {selected ? <main className="strategy-authoring-main">
         <header className="strategy-authoring-main__header"><div><span className="eyebrow">{selected.strategy_id} · {selected.state}</span><h3>{selected.name}</h3><small>草稿状态：{isDirty ? '本地未保存' : selected.draft.validation_state} · 源码：{selected.draft.source_format} · 更新时间：{formatMoment(selected.draft.updated_at)}</small></div><div className="strategy-authoring-main__actions"><button className="toolbar-button" type="button" onClick={() => void save()} disabled={busy !== null}><Save size={14} /> 保存</button><button className="secondary-button" type="button" onClick={() => void validate()} disabled={busy !== null}><BadgeCheck size={14} /> 校验</button><button className="primary-button" type="button" onClick={() => void publish()} disabled={busy !== null || isDirty || selected.draft.validation_state !== 'VALIDATED' || selected.draft.source_format !== 'PYTHON'}><Send size={14} /> 发布版本</button></div></header>
+        <nav className="research-actions" aria-label="策略视图">{[['edit', '编辑'], ['versions', '版本与回测'], ['evaluate', '单次评估'], ['route', '运行通道']].map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => selectView(id)}>{label}</button>)}</nav>
+        {view === 'edit' && <>
         <section className="strategy-authoring-editor"><header><span><Code2 size={15} /> Python 策略编码区</span><small>使用 Python DSL；后端只解析 AST，不导入、不执行任意 Python 代码。</small></header><textarea className="strategy-authoring-editor__python" value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} placeholder={pythonStrategyPlaceholder} aria-label="Python 策略代码" /></section>
         {isDirty && <p role="status">当前编辑尚未保存和校验；下方编译结果对应上次保存的草稿。</p>}
         <section className="strategy-authoring-validation"><header><span>Python 编译与校验结果</span><code>{selected.draft.validation_hash ?? '未校验'}</code></header>{selected.draft.validation_errors.length ? <ul>{selected.draft.validation_errors.map((issue, index) => <li key={`${issue.path}-${index}`}><code>{issue.path}</code><span>{issue.message}</span></li>)}</ul> : <p>{selected.draft.validation_state === 'VALIDATED' ? 'Python DSL 静态校验通过。发布时将冻结 canonical definition 与哈希。' : '保存后点击“校验”，查看字段级错误。'}</p>}</section>
-        <UserStrategyEvaluationPanel key={selected.strategy_id} strategy={selected} />
-      </main> : <main className="strategy-detail strategy-detail--empty"><Workflow size={28} /><strong>选择或新建一条策略</strong><span>策略页面只展示用户编写的 Python 策略；因子推导策略和回测数据仍保留在各自页面。</span></main>}
-
-      <aside className="strategy-authoring-route">
+        </>}
+        {view === 'evaluate' && <UserStrategyEvaluationPanel key={selected.strategy_id} strategy={selected} />}
+        {view === 'versions' && <section className="research-panel"><h3>已发布固定版本</h3>{selected.revisions.map(item => <article key={item.revision}><h4>r{item.revision} · {item.state}</h4><p>{formatMoment(item.created_at)}</p><details><summary>版本证明与代码</summary><p>{item.revision_hash}</p><pre>{item.source_text}</pre></details><div className="research-actions"><Link to={`/backtests?view=new&mode=strategy&resource=${selected.strategy_id}&revision=${item.revision}`}>回测 r{item.revision}</Link><Link to={`/paper?view=bindings&strategy=${selected.strategy_id}&revision=${item.revision}`}>用于 Paper r{item.revision}</Link></div></article>)}{!selected.revisions.length && <p>尚无发布版本，请先保存并校验。</p>}</section>}
+      {view === 'route' && <aside className="strategy-authoring-route">
         <header><span>运行与交易路由</span><small>必须显式绑定</small></header>
         {selected && <p>通道预览与自动执行分别启用。<Link to={`/paper?strategy=${selected.strategy_id}&revision=${currentRevision ?? ''}`}>管理 Paper 自动执行</Link></p>}
         <label><span>运行通道</span><select value={channel} onChange={(event) => setChannel(event.target.value as Channel)} disabled={!selected || busy !== null}><option value="RESEARCH">RESEARCH · 只产出信号</option><option value="PAPER">PAPER · 模拟交易</option><option value="LIVE">LIVE · 实盘（需连接）</option></select></label>
@@ -175,7 +206,8 @@ export default function StrategyPage() {
         <button className="primary-button" type="button" onClick={() => void bindRoute()} disabled={!selected || currentRevision === null || busy !== null || (channel !== 'RESEARCH' && (!activeConnection || !activeAccount))}>{busy === 'bind' ? <RefreshCw className="is-spinning" size={14} /> : <ShieldCheck size={14} />} 校验并绑定当前版本</button>
         <div className="strategy-authoring-route__bindings"><span>当前版本绑定</span>{selected?.bindings.filter((binding) => binding.revision === currentRevision).map((binding) => <p key={binding.binding_id}><strong>{binding.channel}</strong><code>{binding.state}</code><small>{binding.connection_id ?? '无券商路由'}</small></p>)}{!selected?.bindings.some((binding) => binding.revision === currentRevision) && <p className="is-empty">尚未绑定运行通道。</p>}</div>
         {selected && <div className="strategy-authoring-route__states">{selected.state === 'ACTIVE' ? <button className="toolbar-button" type="button" onClick={() => void changeState('PAUSED')} disabled={busy !== null}><Pause size={14} /> 暂停</button> : selected.current_revision !== null ? <button className="toolbar-button" type="button" onClick={() => void changeState('ACTIVE')} disabled={busy !== null}><Play size={14} /> 启用</button> : null}<button className="toolbar-button" type="button" onClick={() => void changeState('ARCHIVED')} disabled={busy !== null || selected.state === 'ARCHIVED'}><Archive size={14} /> 归档</button></div>}
-      </aside>
+      </aside>}
+      </main> : null}
     </section>
     <p className="factor-mining-notice"><CircleAlert size={14} /> {notice}</p>
   </section>;

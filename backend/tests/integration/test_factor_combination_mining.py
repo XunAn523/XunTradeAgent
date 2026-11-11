@@ -97,7 +97,7 @@ async def test_actual_combination_workbench_preflight_and_durable_run(combinatio
             try:
                 page=await browser.new_page(viewport={'width':1440,'height':1000});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 await page.goto(app.web_url+'/factors?view=new')
-                await page.get_by_label('研究快照 ID',exact=True).fill(f1_fixture.snapshot['snapshot_id'])
+                await page.get_by_label('选择研究快照',exact=True).select_option(f1_fixture.snapshot['snapshot_id'])
                 await page.get_by_label('研究系列',exact=True).fill('combination-browser')
                 await page.get_by_role('button',name='2. 方法与参数',exact=True).click()
                 await page.get_by_label('挖掘引擎').select_option('factor_combination_v1')
