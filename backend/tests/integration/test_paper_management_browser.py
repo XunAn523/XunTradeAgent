@@ -35,7 +35,7 @@ async def test_paper_management_lost_ack_fixed_revision_pause_restart_and_audit(
                     else:await route.continue_()
                 await page.route('**/v1/paper-strategies',lambda route:lose_first_ack(route) if route.request.method=='POST' else route.continue_())
                 await page.goto(app.web_url+'/paper?strategy='+strategy_id+'&revision=1')
-                await page.get_by_label('初始历史快照 ID',exact=True).fill(r.seed)
+                await page.get_by_label('选择初始历史快照',exact=True).select_option(r.seed)
                 enable=page.get_by_role('button',name='审批并启用 Paper',exact=True)
                 await expect(enable).to_be_enabled()
                 await enable.click()
