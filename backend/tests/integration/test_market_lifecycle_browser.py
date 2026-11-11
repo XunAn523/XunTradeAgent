@@ -60,6 +60,7 @@ async def test_market_cancels_old_resources_and_keeps_slow_timeframes_serial(fre
                 await page.route('**/v1/**',handle)
                 await page.clock.set_fixed_time(datetime(2026,11,6,2,0,tzinfo=timezone.utc))
                 await page.goto(app.web_url+'/market')
+                await page.locator('.market-depth-tape-aside > summary').click()
                 await page.locator('.market-quick-jump__item').filter(has_text='600519.SH').click()
                 await asyncio.wait_for(all_old.wait(),5)
                 await page.locator('.market-quick-jump__item').filter(has_text='600518.SH').click()
@@ -81,7 +82,7 @@ async def test_market_cancels_old_resources_and_keeps_slow_timeframes_serial(fre
                 await asyncio.wait_for(auto_started.wait(),8)
                 await page.wait_for_timeout(3300)
                 assert calls[('600518','bars','1m')]==2,'Automatic market cycles overlapped'
-                await page.locator('a[href="/workspace"]').click()
+                await page.get_by_role('link',name='工作台',exact=True).click()
                 await expect(page.get_by_role('heading',name='总览',exact=True)).to_be_visible()
                 automatic.set();await page.wait_for_timeout(3300)
                 assert calls[('600518','bars','1m')]==2,'Unmount retained a market timer'

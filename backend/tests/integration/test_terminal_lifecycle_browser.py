@@ -153,7 +153,7 @@ async def test_terminal_slow_market_poll_is_serial_and_unmount_aborts_it(fresh_d
                 assert len(calls)==2,'Hidden page continued polling'
                 await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'))")
                 await asyncio.wait_for(third_started.wait(),5)
-                await page.locator('a[href="/workspace"]').click()
+                await page.get_by_role('link',name='工作台',exact=True).click()
                 await expect(page.get_by_role('heading',name='总览',exact=True)).to_be_visible()
                 second_release.set()
                 await page.wait_for_timeout(3300)

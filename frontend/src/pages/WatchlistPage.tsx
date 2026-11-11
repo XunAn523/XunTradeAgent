@@ -142,6 +142,9 @@ function DetailKlineCard({
 }
 
 export default function WatchlistPage() {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewFrame, setPreviewFrame] = useState<'1m' | '1d'>('1d');
+  const [extraColumns, setExtraColumns] = useState(false);
   const [category, setCategory] = useState<WatchlistCategory>('CN_A_SHARE');
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
   const [query, setQuery] = useState('');
@@ -277,7 +280,7 @@ export default function WatchlistPage() {
     () => providers.find((provider) => provider.provider_id === selectedProviderId) ?? null,
     [providers, selectedProviderId],
   );
-  const { minuteChart, dailyChart } = useWatchlistCharts(selected, selectedProvider);
+  const { minuteChart, dailyChart } = useWatchlistCharts(previewOpen ? selected : null, selectedProvider, previewFrame);
   const quotesOpen = () => items.some((item) => getRealtimePollingState({
     providerId: item.provider_id, assetClass: item.asset_class, venueId: item.venue_id,
   }).isTradingSession);
@@ -379,25 +382,12 @@ export default function WatchlistPage() {
 
   return <section className="watchlist-page">
     <header className="route-title"><h2>自选资产</h2></header>
-    <div className="watchlist-command-strip" aria-label="自选操作">
-      <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
-      <div className="watchlist-header__button-group">
-        <button type="button" className="toolbar-button watchlist-header__refresh" onClick={() => void loadWatchlist()} disabled={loading || mutationBusy} title="刷新自选与报价">
-          <RefreshCw size={15} className={loading ? 'is-spinning' : ''} /><span>刷新</span>
-        </button>
-        <button type="button" className="primary-button" onClick={() => navigate('/market')}>
-          <CirclePlus size={16} /> 添加品种
-        </button>
-      </div>
+    <div className="research-actions"><button type="button" className="toolbar-button" onClick={() => void loadWatchlist()} disabled={loading || mutationBusy}>刷新</button><span>{loading ? '正在读取…' : `${items.length} 个自选 · ${liveRefreshActive ? '交易时段更新' : '最近报价'}`}</span></div>
+    <div className="research-form">
+      <label>市场<select aria-label="筛选自选市场" value={category} onChange={event => { setCategory(event.target.value as WatchlistCategory); setGroupFilter('all'); }}>{categories.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+      <label>板块<select aria-label="筛选自选板块" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}><option value="all">全部板块</option><option value="ungrouped">未归入板块</option>{visibleGroups.map(group => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
     </div>
-
-    <div className="watchlist-summary" aria-label="自选摘要">
-      <div><span>自选标的</span><strong>{items.length}</strong><small>后端持久化列表</small></div>
-      <div><span>{categoryLabel} 板块</span><strong>{visibleGroups.length}</strong><small>{category === 'ALL' ? '请先选择市场' : '仅显示当前市场下的板块'}</small></div>
-      <div><span>行情状态</span><strong className="watchlist-summary__live"><i className={`status-dot${liveRefreshActive ? ' status-dot--success' : ''}`} /> {liveRefreshActive ? '实时更新' : '已降频'}</strong><small>{liveRefreshActive ? '交易时段按 Provider 批量刷新' : '非交易时段保留最近报价'}</small></div>
-    </div>
-
-    <section className="watchlist-groups watchlist-hierarchy" aria-label="市场与自选板块管理">
+    <details className="watchlist-groups watchlist-hierarchy" aria-label="市场与自选板块管理"><summary>管理市场与板块</summary>
       <header><div><span className="eyebrow">WATCHLIST HIERARCHY</span><h3>市场 → 自选板块</h3><p>先选市场，再在该市场下创建和管理自选板块。</p></div><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup((current) => !current); setEditingGroupId(null); }} disabled={category === 'ALL' || mutationBusy} title={category === 'ALL' ? '请先选择一个市场' : `在${categoryLabel}下新建板块`}><FolderPlus size={15} /> 新建{category === 'ALL' ? '板块' : `${categoryLabel}板块`}</button></header>
       <div className="watchlist-market-level" aria-label="市场类型">
         <span>一级：市场</span>
@@ -412,9 +402,10 @@ export default function WatchlistPage() {
           <div className={`watchlist-group-card${groupFilter === 'ungrouped' ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter('ungrouped')}><strong>未归入板块</strong><small>{ungroupedCount} 个标的</small></button></div>
           {visibleGroups.map((group) => <div key={group.group_id} className={`watchlist-group-card${groupFilter === group.group_id ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter(group.group_id)}><strong>{group.name}</strong><small>{groupCounts.get(group.group_id) ?? 0} 个标的</small></button>{groupFilter === group.group_id && editingGroupId !== group.group_id && <span className="watchlist-group-card__actions"><button type="button" aria-label={`重命名 ${group.name}`} onClick={() => { setEditingGroupId(group.group_id); setEditingName(group.name); setCreatingGroup(false); }}><Pencil size={13} /></button><button type="button" aria-label={`删除 ${group.name}`} onClick={() => void removeGroup(group)} disabled={mutationBusy}><Trash2 size={13} /></button></span>}</div>)}
         </div></div>}
-    </section>
+    </details>
 
     <div className="watchlist-toolbar">
+      <details><summary>添加自选</summary>
       <label className="watchlist-catalog-source"><Database size={14} /><select value={catalogProviderId} onChange={(event) => setCatalogProviderId(event.target.value)} aria-label="选择自选标的的数据源">{providers.filter((provider) => provider.supports_instrument_search).map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{provider.provider_id}</option>)}</select></label>
       <MarketInstrumentAutocomplete
         provider={providers.find((provider) => provider.provider_id === catalogProviderId) ?? null}
@@ -426,28 +417,29 @@ export default function WatchlistPage() {
         ariaLabel="搜索并添加自选标的"
         className="watchlist-catalog-search"
       />
+      </details>
       <span className="watchlist-toolbar__context">{category === 'ALL' ? '跨市场总览' : `${categoryLabel} / ${activeGroupLabel}`}</span>
-      <label className="watchlist-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索代码、名称或 instrument_id" aria-label="搜索自选资产" /></label>
+      <label className="watchlist-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="筛选当前自选" aria-label="搜索自选资产" /></label>
     </div>
 
+    <label className="research-actions"><input type="checkbox" checked={extraColumns} onChange={event => setExtraColumns(event.target.checked)} /> 显示行情扩展列</label>
     {error && <p className="market-request-error">{error}</p>}
 
     <div className="watchlist-layout">
       <section className="watchlist-table-card">
         <div className="watchlist-table-card__header"><span>{category === 'ALL' ? '跨市场自选' : `${categoryLabel} · ${activeGroupLabel}`}</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的 · 覆盖 ${marketCount} 个市场 · ${liveRefreshActive ? '实时 3 秒' : '降频 60 秒'}`}</small></div>
-        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>板块</th><th>市场 / 类型</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
+        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>板块</th>{extraColumns && <th>市场 / 类型</th>}<th>最新价</th><th>涨跌幅</th>{extraColumns && <><th>成交量</th><th>成交额</th></>}<th>更新时间</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
           const change = Number(item.quote?.change_percent);
           const positive = Number.isFinite(change) && change >= 0;
           const priceDigits = item.quote_currency === 'CNY' ? 2 : 4;
           return <tr key={item.instrument_id} className={selected?.instrument_id === item.instrument_id ? 'is-selected' : ''} onClick={() => setSelectedId(item.instrument_id)}>
             <td><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></td>
             <td><span className="watchlist-group-tag">{item.group_id ? groupNames.get(item.group_id) ?? '已删除板块' : '未分类'}</span></td>
-            <td><span className="watchlist-market-tag">{item.venue_id}</span><small>{assetLabels[item.asset_class]}</small></td>
+            {extraColumns && <td><span className="watchlist-market-tag">{item.venue_id}</span><small>{assetLabels[item.asset_class]}</small></td>}
             <td>{formatNumber(item.quote?.last, priceDigits)} <small>{item.quote_currency}</small></td>
             <td className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(change) ? <>{positive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{positive ? '+' : ''}{formatNumber(item.quote?.change_percent)}%</> : '—'}</td>
-            <td>{formatCompact(item.quote?.volume)}</td>
-            <td>{formatCompact(item.quote?.turnover)}</td>
-            <td><span className={`watchlist-session${item.quote ? ' is-live' : ''}`}><i />{item.quote ? '已刷新' : '待获取'}</span></td>
+            {extraColumns && <><td>{formatCompact(item.quote?.volume)}</td><td>{formatCompact(item.quote?.turnover)}</td></>}
+            <td><span className={`watchlist-session${item.quote ? ' is-live' : ''}`}><i />{item.quote?.observed_at ? new Date(item.quote.observed_at).toLocaleTimeString('zh-CN', { hour12: false }) : '待获取'}</span></td>
             <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 自选`} disabled={mutationBusy} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
           </tr>;
         })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>当前板块没有匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
@@ -456,13 +448,12 @@ export default function WatchlistPage() {
       {selected ? <aside className="watchlist-detail watchlist-detail--charts">
         <div className="watchlist-detail__title"><span>标的详情</span><span className="demo-tag">{selected.provider_id}</span></div>
         <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div></div>
-        <div className="watchlist-detail__chart-stack">
-          <DetailKlineCard title="当前分钟 K 线" timeframe="1m" item={selected} state={minuteChart} />
-          <DetailKlineCard title="日 K 线" timeframe="1d" item={selected} state={dailyChart} />
-        </div>
+        <details onToggle={event => setPreviewOpen(event.currentTarget.open)}><summary>图表预览</summary>
+          <label>预览周期<select aria-label="自选预览周期" value={previewFrame} onChange={event => setPreviewFrame(event.target.value as '1m' | '1d')}><option value="1d">日 K 线</option><option value="1m">分钟 K 线</option></select></label>
+          {previewOpen && <DetailKlineCard title={previewFrame === '1d' ? '日 K 线' : '当前分钟 K 线'} timeframe={previewFrame} item={selected} state={previewFrame === '1d' ? dailyChart : minuteChart} />}
+        </details>
         <label className="watchlist-group-select"><span>所属板块（{categories.find((item) => item.id === marketScopeForItem(selected))?.label ?? assetLabels[selected.asset_class]}）</span><select value={selected.group_id ?? ''} disabled={mutationBusy} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未归入板块</option>{selectedItemGroups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
-        <dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
-        <div className="watchlist-detail__note"><Clock3 size={15} /><p>市场类型是一级归属，板块仅在同一市场内组织自选；不影响统一标的、Provider 映射、行情查询或后续交易信号。</p></div>
+        <details><summary>标的信息</summary><dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl></details>
         <div className="watchlist-detail__actions"><button type="button" className="secondary-button" onClick={() => navigate(`/market?${new URLSearchParams({ instrument_id: selected.instrument_id, provider_id: selected.provider_id, symbol: selected.symbol })}`)}>查看行情 <CandlestickChart size={15} /></button><button type="button" className="primary-button" onClick={() => navigate('/terminal')}>打开交易终端 <ChevronRight size={15} /></button></div>
       </aside> : <aside className="watchlist-detail watchlist-detail--empty"><Star size={22} /><strong>从行情页添加自选</strong><span>选择标的后点击收藏按钮，再通过这里归入自定义板块。</span></aside>}
     </div>

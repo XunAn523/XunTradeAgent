@@ -49,6 +49,7 @@ async def test_watchlist_group_write_keeps_new_market_and_cancels_on_unmount(fre
                 await page.clock.set_fixed_time(datetime(2026, 11, 6, 2, 0, tzinfo=timezone.utc))
                 await page.goto(app.web_url + '/watchlist')
                 await expect(page.get_by_role('row').filter(has_text='600519.SH')).to_be_visible()
+                await page.get_by_text('管理市场与板块',exact=True).click()
                 await page.get_by_role('button', name='新建A 股板块', exact=True).click()
                 await page.get_by_label('新板块名称').fill('CN_GROUP_PENDING')
                 await page.get_by_role('button', name='保存', exact=True).click(); await asyncio.wait_for(started.wait(), 3)
@@ -66,7 +67,7 @@ async def test_watchlist_group_write_keeps_new_market_and_cancels_on_unmount(fre
                 await page.get_by_role('button', name='新建美股板块', exact=True).click()
                 await page.get_by_label('新板块名称').fill('US_GROUP_PENDING')
                 await page.get_by_role('button', name='保存', exact=True).click(); await asyncio.wait_for(started.wait(), 3)
-                await page.get_by_role('link', name='总览', exact=True).first.click()
+                await page.get_by_role('link', name='工作台', exact=True).first.click()
                 await page.get_by_role('heading', name='总览', exact=True).wait_for()
                 release.set(); await asyncio.wait_for(finished.wait(), 3)
                 async with asyncio.timeout(3):
@@ -108,6 +109,9 @@ async def test_watchlist_cancels_pending_selection_and_serializes_slow_minute_ch
                 await page.route('**/v1/**',handle)
                 await page.clock.set_fixed_time(datetime(2026,11,6,2,0,tzinfo=timezone.utc))
                 await page.goto(app.web_url+'/watchlist')
+                assert not calls, 'Collapsed preview must not request hidden charts'
+                await page.get_by_text('图表预览',exact=True).click()
+                await page.get_by_label('自选预览周期').select_option('1m')
                 await asyncio.wait_for(pending_sent.wait(),5)
                 await expect(page.get_by_role('region',name='600519 当前分钟 K 线')).to_contain_text('正在读取真实行情')
                 await page.get_by_role('row').filter(has_text='600518.SH').click()
@@ -123,7 +127,7 @@ async def test_watchlist_cancels_pending_selection_and_serializes_slow_minute_ch
                 await asyncio.wait_for(auto_started.wait(),8)
                 await page.wait_for_timeout(3300)
                 assert calls.count('EQUITY:CN.SSE:600518')==2,'Automatic minute cycles overlapped'
-                await page.locator('a[href="/workspace"]').click()
+                await page.get_by_role('link',name='工作台',exact=True).click()
                 await expect(page.get_by_role('heading',name='总览',exact=True)).to_be_visible()
                 auto_release.set()
                 await page.wait_for_timeout(3300)

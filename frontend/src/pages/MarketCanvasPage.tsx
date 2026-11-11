@@ -148,8 +148,9 @@ export default function MarketCanvasPage() {
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [loadingBars, setLoadingBars] = useState(false);
   const [loadingLiveBars, setLoadingLiveBars] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const { orderBook, tradeTape, loadingOrderBook, loadingTradeTape, orderBookMessage, tradeTapeMessage,
-    loadMarketDetails, resetDetails } = useMarketDetails(selectedInstrumentKeyRef, apiErrorMessage);
+    loadMarketDetails, resetDetails } = useMarketDetails(selectedInstrumentKeyRef, apiErrorMessage, detailsOpen);
   const [marketRealtimeActive, setMarketRealtimeActive] = useState(false);
   const [watchlistRealtimeActive, setWatchlistRealtimeActive] = useState(false);
 
@@ -235,7 +236,6 @@ export default function MarketCanvasPage() {
     setInterval(nextTimeframe);
     await Promise.all([
       loadBars(source.provider_id, instrument, nextTimeframe),
-      loadMarketDetails(source, instrument),
     ]);
   };
 
@@ -492,7 +492,6 @@ export default function MarketCanvasPage() {
     setInterval(nextTimeframe);
     await Promise.all([
       loadBars(provider.provider_id, instrument, nextTimeframe),
-      loadMarketDetails(provider, instrument),
     ]);
   };
 
@@ -502,6 +501,10 @@ export default function MarketCanvasPage() {
     setInterval(timeframe);
     void loadBars(source.provider_id, selected, timeframe);
   };
+
+  useEffect(() => {
+    if (detailsOpen && source && selected) void loadMarketDetails(source, selected);
+  }, [detailsOpen, source, selected, loadMarketDetails]);
 
   const refresh = () => {
     if (source && selected) void Promise.all([
@@ -523,11 +526,11 @@ export default function MarketCanvasPage() {
       <section className="market-workspace__main">
         {!selected ? <section className="market-search-empty"><Search size={23} /><h3>搜索后展示市场行情</h3><p>{searchMessage}</p>{source && <span>请输入与当前市场分区及数据源相匹配的代码、名称或 instrument_id。</span>}</section> : <>
           <section className="market-instrument-strip"><div><span className="market-instrument-strip__market">{selected.venue_id}</span><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div><code>{selected.instrument_id}</code><div className="market-instrument-strip__quote"><span>LAST</span><strong>{chartBars.length ? formatPrice(latest, precision) : '—'}</strong><em className={change >= 0 ? 'is-positive' : 'is-negative'}>{chartBars.length ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</em></div><button type="button" className={`toolbar-button market-watchlist-toggle${watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? ' is-active' : ''}`} onClick={() => void toggleSelectedWatchlist()}><Star size={14} fill={watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? 'currentColor' : 'none'} /> {watchlistItems.some((item) => item.instrument_id === selected.instrument_id) ? '已收藏' : '加入自选'}</button></section>
-          <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><span className={`status-chip${marketRealtimeActive ? ' status-chip--success' : ''}`}>{loadingLiveBars ? '同步中' : marketRealtimeActive ? '实时 · 3 秒' : '降频 · 60 秒'}</span><button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars || loadingLiveBars}><RefreshCw size={15} className={loadingLiveBars ? 'is-spinning' : ''} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
-          {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={formatInstrumentSymbol(selected.symbol, selected.venue_id)} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} showIndicators /><footer className="market-chart-meta"><span><i className="legend-line" /> 可选技术指标</span><span><i className="legend-volume" /> {hasReportedVolume ? '成交量' : '成交量：数据源未提供'}</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>{barsResult?.history_complete ? '完整公开历史' : '来源可用历史窗口'} · {barsResult?.history_row_count ?? chartBars.length} 根</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
+          <div className="market-toolbar"><div className="segmented-control market-timeframe-control" aria-label="K 线周期选择">{supportedTimeframes.map((item) => <button key={item} type="button" onClick={() => selectTimeframe(item)} className={interval === item ? 'is-active' : ''}>{item}</button>)}</div><div><span className={`status-chip${marketRealtimeActive ? ' status-chip--success' : ''}`}>{loadingLiveBars ? '同步中' : marketRealtimeActive ? '实时 · 3 秒' : '降频 · 60 秒'}</span>{barsResult && <small>{barsResult.freshness === 'FRESH' ? '来源数据' : '缓存可能陈旧'} · {new Date(barsResult.observed_at).toLocaleString('zh-CN', { hour12: false })}</small>}<button className="toolbar-button" type="button" onClick={refresh} disabled={loadingBars || loadingLiveBars}><RefreshCw size={15} className={loadingLiveBars ? 'is-spinning' : ''} /> {loadingBars ? '读取中' : '刷新行情'}</button></div></div>
+          {chartBars.length ? <section className="market-data-layout"><main className="market-chart-card"><InteractiveCandlestickChart name={selected.display_name} symbol={formatInstrumentSymbol(selected.symbol, selected.venue_id)} timeframe={interval} bars={barsResult?.bars ?? []} quoteCurrency={selected.quote_currency} showIndicators /><details><summary>数据详情</summary><footer className="market-chart-meta"><span><i className="legend-line" /> 可选技术指标</span><span><i className="legend-volume" /> {hasReportedVolume ? '成交量' : '成交量：数据源未提供'}</span><span><i className="legend-dot" /> {displayProvider(source!)}</span><span><Check size={12} /> {latestBar?.quality_status ?? '—'}</span><span>{barsResult?.history_complete ? '完整公开历史' : '来源可用历史窗口'} · {barsResult?.history_row_count ?? chartBars.length} 根</span><span>延迟 {barsResult?.provider_latency_ms ?? '—'} ms</span><span>{latestBar?.source.transformer_version ?? '—'}</span></footer></details></main></section> : <section className="market-search-empty"><CandlestickChart size={23} /><h3>{loadingBars ? '正在读取规范 K 线…' : '暂无可展示的 K 线'}</h3><p>{searchMessage}</p><button className="secondary-button" type="button" onClick={refresh} disabled={loadingBars}><RefreshCw size={15} /> 重试</button></section>}
         </>}
       </section>
-      <aside className="market-depth-tape-aside" aria-label="盘口与逐笔成交">
+      <details className="market-depth-tape-aside" aria-label="盘口与逐笔成交" onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary>盘口与逐笔成交</summary>
         <MarketDepthTapePanel
           orderBook={orderBook}
           orderBookLoading={loadingOrderBook}
@@ -538,7 +541,7 @@ export default function MarketCanvasPage() {
           quoteCurrency={selected?.quote_currency ?? null}
           volumeUnit={selected?.volume_unit ?? null}
         />
-      </aside>
+      </details>
       <aside className="market-quick-jump" aria-label="自选快捷跳转">
         <header><div><span className="eyebrow">WATCHLIST</span><h3>自选快捷跳转</h3></div><span>{watchlistItems.length}</span></header>
         <p>{watchlistRealtimeActive ? '交易时段内每 3 秒刷新报价；点击标的可直接切换行情与 K 线。' : '非交易时段每 60 秒检查一次；点击标的可直接切换行情与 K 线。'}</p>

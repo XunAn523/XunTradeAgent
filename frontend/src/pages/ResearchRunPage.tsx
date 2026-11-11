@@ -466,7 +466,7 @@ export default function ResearchRunPage() {
     {apiError && <p className="research-error" role="alert">{apiError}</p>}
     {!run && <p className="research-start-hint">{snapshot ? `已冻结 ${snapshot.closed_bar_count} 根闭合 K 线，可开始分析。` : '选择标的并准备数据，开始一次研究。'}</p>}
     {run && <>
-      <p className="run-context">本次使用：{run.model_provider_id} · {run.snapshot.provider_id} · {run.snapshot.instrument_id} · {run.snapshot.timeframe} · {run.snapshot.closed_bar_count} 根</p>
+      <p className="run-context">本次使用：{run.model_provider_id} · {run.snapshot.provider_id} · {run.snapshot.instrument_id} · {run.snapshot.timeframe} · {run.snapshot.closed_bar_count > 0 ? `${run.snapshot.closed_bar_count} 根` : '已冻结输入'}</p>
       <nav className="research-actions" aria-label="研究结果视图">{([['result', '结论'], ['evidence', '依据'], ['progress', '过程'], ['data', '数据']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</nav>
       {view === 'result' && <section className="research-panel" aria-label="研究结论">
         <h3>{run.decision?.stance ?? (isRunning ? '分析进行中' : '研究尚无完整结论')}</h3>

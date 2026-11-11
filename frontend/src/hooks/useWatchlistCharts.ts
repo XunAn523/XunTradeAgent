@@ -9,7 +9,7 @@ export type DetailChartState = { result: MarketBarsResult | null; loading: boole
 const empty = (): DetailChartState => ({ result: null, loading: false, error: null });
 type Frame = '1m' | '1d';
 
-export function useWatchlistCharts(item: WatchlistItem | null, provider: MarketProvider | null) {
+export function useWatchlistCharts(item: WatchlistItem | null, provider: MarketProvider | null, frame: Frame = '1d') {
   const instrument = item?.instrument_id;
   const source = item?.provider_id;
   const key = item ? `${source}:${instrument}` : null;
@@ -49,11 +49,11 @@ export function useWatchlistCharts(item: WatchlistItem | null, provider: MarketP
   }, [key, instrument, source, provider, requests]);
   useEffect(() => {
     setView({ key, '1m': { ...empty(), loading: Boolean(key) }, '1d': { ...empty(), loading: Boolean(key) } });
-    void load('1m'); void load('1d');
+    void load(frame);
     return () => { requests.cancel('1m'); requests.cancel('1d'); };
-  }, [key, load, requests]);
+  }, [key, frame, load, requests]);
   const polling = () => item ? getRealtimePollingState({ providerId: item.provider_id, assetClass: item.asset_class, venueId: item.venue_id }) : null;
-  useSerialPolling(key, async (signal) => {
+  useSerialPolling(frame === '1m' ? key : null, async (signal) => {
     if (provider?.native_timeframes.includes('1m') && polling()?.isTradingSession && !requests.pending('1m')) return load('1m', true, signal);
   }, () => polling()?.pollIntervalMs ?? IDLE_MARKET_POLL_INTERVAL_MS);
   const unavailable = { ...empty(), loading: Boolean(key) };

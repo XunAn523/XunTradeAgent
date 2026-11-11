@@ -1,4 +1,4 @@
-import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { getMarketOrderBook, getMarketTradeTape, isMarketCollectionPending, type CatalogInstrument,
   type MarketOrderBook, type MarketProvider, type MarketTradeTape, type MarketCollectionPending } from '../services/marketApi';
 import { useRequestScope } from './useRequestScope';
@@ -8,7 +8,7 @@ type Resource<T> = { key: string | null; value: T | null; loading: boolean; mess
 const bookEmpty: Resource<MarketOrderBook> = { key: null, value: null, loading: false, message: '请选择标的以读取真实盘口。' };
 const tapeEmpty: Resource<MarketTradeTape> = { key: null, value: null, loading: false, message: '请选择标的以读取真实逐笔成交。' };
 
-export function useMarketDetails(target: { current: string | null }, formatError: (error: unknown) => string) {
+export function useMarketDetails(target: { current: string | null }, formatError: (error: unknown) => string, enabled = true) {
   const requests = useRequestScope();
   const [book, setBook] = useState(bookEmpty);
   const [tape, setTape] = useState(tapeEmpty);
@@ -42,6 +42,7 @@ export function useMarketDetails(target: { current: string | null }, formatError
     }
   }, [requests, target, formatError]);
   const loadMarketDetails = useCallback(async (provider: MarketProvider, instrument: CatalogInstrument, signal?: AbortSignal, skipBusy = false) => {
+    if (!enabled) return true;
     const results = await Promise.all([
       read('book', provider, instrument, setBook, (request) => getMarketOrderBook(provider.provider_id, instrument.instrument_id, request),
         provider.supported_data_kinds.includes('ORDER_BOOK'), {
@@ -57,13 +58,14 @@ export function useMarketDetails(target: { current: string | null }, formatError
         }, signal, skipBusy),
     ]);
     return results.every((result) => result !== false);
-  }, [read]);
+  }, [read, enabled]);
   const resetDetails = useCallback(() => {
     const request = requests.begin('reset');
     requests.cancel('book'); requests.cancel('tape');
     if (request.current()) { setBook(bookEmpty); setTape(tapeEmpty); }
     request.finish();
   }, [requests]);
+  useEffect(() => { if (!enabled) resetDetails(); }, [enabled, resetDetails]);
   const currentBook = book.key === target.current ? book : bookEmpty;
   const currentTape = tape.key === target.current ? tape : tapeEmpty;
   return { orderBook: currentBook.value, tradeTape: currentTape.value, loadingOrderBook: currentBook.loading,
