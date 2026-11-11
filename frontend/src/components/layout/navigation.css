@@ -1,0 +1,31 @@
+.application-shell { display: grid; grid-template-columns: 184px minmax(0, 1fr); min-height: 100vh; background: var(--color-bg-page); }
+.application-shell--compact { grid-template-columns: 64px minmax(0, 1fr); }
+.application-rail { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 16px; padding: 16px 10px; border-right: 1px solid var(--color-border-muted); background: #0d0f12; }
+.application-brand { display: flex; align-items: center; gap: 12px; color: var(--color-text-primary); text-decoration: none; min-height: 40px; }
+.application-brand b { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #9bb8ef; color: #dce8ff; background: #172c4d; }
+.application-brand span { font-size: 16px; font-weight: 650; }
+.application-collapse { display: grid; place-items: center; width: 36px; height: 32px; border: 1px solid var(--color-border-muted); background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.application-navigation { display: grid; gap: 4px; }
+.application-nav-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 10px; color: #c0c8d5; text-decoration: none; font-size: 14px; white-space: nowrap; }
+.application-nav-item:hover { background: #171a1f; }
+.application-nav-item.is-active, .application-system.active { background: #172c4d; color: #dce8ff; }
+.application-system { margin-top: auto; }
+.application-shell--compact .application-nav-item span, .application-shell--compact .application-brand span { display: none; }
+.application-more, .application-mobile-menu { display: none; }
+.application-main { min-width: 0; }
+.workflow-navigation { display: flex; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--color-border-muted); }
+.workflow-navigation a { display: flex; align-items: center; min-height: 44px; color: #aeb8c8; text-decoration: none; font-size: 14px; border-bottom: 2px solid transparent; }
+.workflow-navigation a.active { color: #edf2fb; border-bottom-color: #9bb8ef; }
+@media (max-width: 767px) {
+  .application-shell, .application-shell--compact { display: block; padding-bottom: 72px; }
+  .application-rail { position: fixed; inset: auto 0 0; height: 64px; padding: 4px; z-index: 30; border-top: 1px solid var(--color-border-muted); border-right: 0; }
+  .application-brand, .application-collapse, .application-system { display: none; }
+  .application-navigation { display: flex; justify-content: space-around; }
+  .application-nav-item, .application-more { display: flex; flex-direction: column; gap: 4px; justify-content: center; min-width: 56px; min-height: 54px; padding: 4px; font-size: 12px; }
+  .application-shell--compact .application-nav-item span { display: inline; }
+  .application-nav-item--secondary { display: none; }
+  .application-more { border: 0; background: transparent; color: #c0c8d5; }
+  .application-mobile-menu { display: grid; position: absolute; right: 8px; bottom: 72px; min-width: 180px; padding: 8px; border: 1px solid var(--color-border-muted); background: #171a1f; }
+  .application-mobile-menu a, .application-mobile-menu button { padding: 12px; color: #edf2fb; text-decoration: none; text-align: left; background: transparent; border: 0; font-size: 14px; }
+  .workflow-navigation { padding: 0 16px; gap: 20px; }
+}

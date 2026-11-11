@@ -61,3 +61,45 @@ async def test_production_screens_at_three_sizes_and_connection_failure(fresh_da
                 (directory / 'screens.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding='utf-8')
             finally:
                 await browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.integration
+async def test_navigation_groups_preserve_deep_links_history_and_live_terminal(fresh_database_url, tmp_path):
+    from playwright.async_api import async_playwright, expect
+    directory = Path(__file__).resolve().parents[2] / 'var/validation/frontend-simplification-20261111/navigation'
+    async with browser_app(fresh_database_url, tmp_path, directory) as app:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(channel=os.getenv('XUNTRADE_BROWSER_CHANNEL', 'msedge'), headless=True)
+            try:
+                page = await browser.new_page(viewport={'width': 1440, 'height': 1000})
+                deep = '/factors?run=00000000-0000-4000-8000-000000000001&revision=2'
+                await page.goto(app.web_url + deep)
+                await expect(page.get_by_role('navigation', name='主要功能').get_by_role('link')).to_have_count(6)
+                await expect(page.get_by_role('link', name='研究', exact=True)).to_have_attribute('aria-current', 'page')
+                await page.get_by_role('link', name='Agent 研究', exact=True).click()
+                await page.go_back()
+                assert page.url.endswith(deep)
+                await page.reload()
+                assert page.url.endswith(deep)
+                await page.get_by_role('button', name='收起导航', exact=True).click()
+                await page.reload()
+                await expect(page.get_by_role('button', name='展开导航', exact=True)).to_be_visible()
+                await page.get_by_role('button', name='展开导航', exact=True).click()
+                await page.get_by_role('link', name='交易终端', exact=True).click()
+                await expect(page.get_by_role('heading', name='交易终端', exact=True)).to_be_visible()
+                await expect(page.get_by_label('主导航').get_by_role('link', name='交易终端', exact=True)).to_have_attribute('aria-current', 'page')
+                await page.screenshot(path=str(directory / 'desktop.png'), full_page=True)
+                await page.set_viewport_size({'width': 390, 'height': 844})
+                await page.get_by_role('button', name='更多功能', exact=True).click()
+                await page.get_by_role('navigation', name='更多功能', exact=True).get_by_role('link', name='Paper', exact=True).click()
+                await expect(page.get_by_role('heading', name='Paper 执行与审计', exact=True)).to_be_visible()
+                await page.get_by_role('button', name='更多功能', exact=True).click()
+                await page.get_by_role('navigation', name='更多功能', exact=True).get_by_role('link', name='交易终端', exact=True).click()
+                await expect(page.get_by_role('heading', name='交易终端', exact=True)).to_be_visible()
+                await page.screenshot(path=str(directory / 'mobile.png'), full_page=True)
+                await page.goto(app.web_url + '/backtest?run=00000000-0000-4000-8000-000000000001')
+                await expect(page.get_by_role('heading', name='版本回测', exact=True)).to_be_visible()
+                assert page.url.endswith('/backtests?run=00000000-0000-4000-8000-000000000001')
+            finally:
+                await browser.close()
