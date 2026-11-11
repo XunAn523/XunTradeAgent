@@ -68,7 +68,7 @@ async def test_watchlist_group_write_keeps_new_market_and_cancels_on_unmount(fre
                 await page.get_by_label('新板块名称').fill('US_GROUP_PENDING')
                 await page.get_by_role('button', name='保存', exact=True).click(); await asyncio.wait_for(started.wait(), 3)
                 await page.get_by_role('link', name='工作台', exact=True).first.click()
-                await page.get_by_role('heading', name='总览', exact=True).wait_for()
+                await page.get_by_role('heading', name='工作台', exact=True).wait_for()
                 release.set(); await asyncio.wait_for(finished.wait(), 3)
                 async with asyncio.timeout(3):
                     while not any(url.endswith('/v1/watchlist/groups') for url in failures): await asyncio.sleep(.05)
@@ -128,7 +128,7 @@ async def test_watchlist_cancels_pending_selection_and_serializes_slow_minute_ch
                 await page.wait_for_timeout(3300)
                 assert calls.count('EQUITY:CN.SSE:600518')==2,'Automatic minute cycles overlapped'
                 await page.get_by_role('link',name='工作台',exact=True).click()
-                await expect(page.get_by_role('heading',name='总览',exact=True)).to_be_visible()
+                await expect(page.get_by_role('heading',name='工作台',exact=True)).to_be_visible()
                 auto_release.set()
                 await page.wait_for_timeout(3300)
                 assert calls.count('EQUITY:CN.SSE:600518')==2,'Unmount left chart polling alive'

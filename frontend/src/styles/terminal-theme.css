@@ -3,94 +3,13 @@
  *
  * The trading terminal is the visual source of truth: compact dark surfaces,
  * square controls and one-pixel seams between neighbouring work areas.  This
- * file deliberately sits after every feature stylesheet so a new feature
- * inherits the same terminal language without duplicating visual primitives.
+ * file provides terminal primitives after feature styles; workflow layout
+ * and shared tokens are maintained separately.
  */
 
-:root {
-  --color-bg-page: #08090b;
-  --color-bg-card: #0d0f12;
-  --color-bg-elevated: #171a1f;
-  --color-bg-hover: rgba(143, 166, 211, .09);
-  --color-bg-subtle: #0a0c0f;
-  --color-border-muted: rgba(222, 231, 245, .12);
-  --color-border-default: #252a32;
-  --color-text-primary: #edf2fb;
-  --color-text-secondary: #8993a2;
-  --color-text-tertiary: #c0c8d5;
-  --color-accent-primary: #395b9a;
-  --color-accent-soft: rgba(78, 113, 178, .19);
-  --color-accent-light: #9bb8ef;
-  --radius: 0;
-  --radius-lg: 0;
-}
-
 /* Application frame ----------------------------------------------------- */
-.app-shell,
 .app-main {
   background: #08090b;
-}
-
-.reference-rail {
-  background: #0b0d10;
-  border-right-color: var(--color-border-muted);
-}
-
-.reference-logo {
-  margin: 12px 0 16px;
-  border: 1px solid rgba(155, 184, 239, .58);
-  border-radius: 0;
-  background: #172c4d;
-  box-shadow: none;
-  color: #dce8ff;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.reference-nav {
-  gap: 0;
-  padding: 0 10px;
-}
-
-.reference-nav__item {
-  width: 58px;
-  height: 42px;
-  border-radius: 0;
-}
-
-.reference-nav__item:hover {
-  background: #141820;
-}
-
-.reference-nav__item.is-active {
-  background: #15233a;
-}
-
-.reference-nav__item.is-active::before {
-  left: -10px;
-  height: 100%;
-  border-radius: 0;
-}
-
-.reference-nav__group {
-  margin: 7px 4px;
-  background: var(--color-border-muted);
-}
-
-.reference-rail:hover {
-  width: 196px;
-  box-shadow: 1px 0 0 var(--color-border-muted), 14px 0 28px rgba(0, 0, 0, .28);
-}
-
-.reference-rail:hover .reference-logo {
-  margin-left: 18px;
-}
-
-.reference-rail:hover .reference-nav {
-  padding-inline: 10px;
-}
-
-.reference-rail:hover .reference-nav__item {
-  padding-inline: 12px;
 }
 
 .app-main__topbar {
@@ -100,7 +19,7 @@
   background: #0d0f12;
   color: #778292;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: .025em;
 }
 
@@ -113,7 +32,7 @@
   min-height: 32px;
   border-radius: 0;
   box-shadow: none;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .app-main .primary-button {
@@ -134,14 +53,14 @@
   min-height: 22px;
   border-radius: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .app-main .eyebrow,
 .app-main .section-label {
   color: #738096;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-size: 12px;
   letter-spacing: .1em;
 }
 
@@ -507,24 +426,6 @@
 }
 
 @media (max-width: 767px) {
-  .reference-rail,
-  .reference-rail:hover {
-    background: #0d0f12;
-  }
-
-  .reference-nav__item,
-  .reference-rail:hover .reference-nav__item,
-  .reference-nav__more {
-    border-radius: 0;
-  }
-
-  .reference-nav__item.is-active::before {
-    left: 0;
-    bottom: 0;
-    width: 100%;
-    height: 2px;
-    transform: none;
-  }
 
   .page {
     padding: 12px;
@@ -583,7 +484,7 @@
 .backtest-console-page > .page-header p,
 .strategy-authoring-page > .page-header p {
   max-width: 820px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -606,7 +507,7 @@
 
 .workspace-page .strategy-summary span,
 .workspace-page .strategy-summary small {
-  font-size: 9px;
+  font-size: 12px;
   letter-spacing: .06em;
 }
 
@@ -649,7 +550,7 @@
 
 .workspace-page .workspace-card p {
   max-width: 34em;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
@@ -679,7 +580,7 @@
 }
 
 .market-header > p {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .market-header__stats {
@@ -1069,7 +970,7 @@
   padding: 8px 14px;
   border-bottom: 1px solid rgba(222, 231, 245, .08);
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .order-card > p:last-child {
@@ -1735,7 +1636,7 @@
   overflow: hidden;
   max-width: min(760px, 65vw);
   margin: 2px 0 0;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1745,7 +1646,7 @@
 .watchlist-header .eyebrow,
 .market-header .eyebrow,
 .research-runbar__title .eyebrow {
-  font-size: 8px;
+  font-size: 12px;
 }
 
 /* Workspace: compact status cells and direct navigation surfaces. */

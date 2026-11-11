@@ -18,7 +18,7 @@ async def test_all_production_routes_load_only_their_required_route_chunk(fresh_
     assert manifest_path.is_file(),'Run pnpm build before production-route acceptance'
     manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
     directory=backend/'var/validation/s08-routes'
-    routes={'workspace':('WorkspacePage','总览'),'watchlist':('WatchlistPage','自选资产'),
+    routes={'workspace':('WorkspacePage','工作台'),'watchlist':('WatchlistPage','自选资产'),
         'research':('ResearchRunPage','Agent 研究'),'strategies':('StrategyPage','自动化策略'),
         'market':('MarketCanvasPage','市场行情'),'factors':('FactorMiningPage','因子挖掘工作台'),
         'backtests':('BacktestPage','版本回测'),'terminal':('TradingTerminalPage','交易终端'),

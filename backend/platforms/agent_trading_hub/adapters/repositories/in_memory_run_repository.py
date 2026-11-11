@@ -29,6 +29,16 @@ class InMemoryAgentRunRepository:
             run = self._runs.get(run_id)
             return deepcopy(run) if run is not None else None
 
+    async def list_workspace_runs(self, workspace_id: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        async with self._lock:
+            matches = sorted((run for run in self._runs.values() if run.workspace_id == workspace_id),
+                key=lambda run: (run.updated_at, run.run_id), reverse=True)
+            items = [{"run_id": run.run_id, "state": run.state.value, "created_at": run.created_at.isoformat(),
+                "updated_at": run.updated_at.isoformat(), "model_provider_id": run.model_provider_id,
+                "instrument_id": run.snapshot.instrument_id, "provider_id": run.snapshot.profile.provider_id,
+                "timeframe": run.snapshot.timeframe} for run in matches[offset:offset+limit]]
+            return {"items": items, "total": len(matches), "limit": limit, "offset": offset}
+
     async def find_latest_completed(
         self,
         workspace_id: str,

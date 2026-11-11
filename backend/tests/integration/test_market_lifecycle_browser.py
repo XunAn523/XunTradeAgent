@@ -83,7 +83,7 @@ async def test_market_cancels_old_resources_and_keeps_slow_timeframes_serial(fre
                 await page.wait_for_timeout(3300)
                 assert calls[('600518','bars','1m')]==2,'Automatic market cycles overlapped'
                 await page.get_by_role('link',name='工作台',exact=True).click()
-                await expect(page.get_by_role('heading',name='总览',exact=True)).to_be_visible()
+                await expect(page.get_by_role('heading',name='工作台',exact=True)).to_be_visible()
                 automatic.set();await page.wait_for_timeout(3300)
                 assert calls[('600518','bars','1m')]==2,'Unmount retained a market timer'
                 assert not errors

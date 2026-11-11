@@ -27,5 +27,6 @@
   .application-more { border: 0; background: transparent; color: #c0c8d5; }
   .application-mobile-menu { display: grid; position: absolute; right: 8px; bottom: 72px; min-width: 180px; padding: 8px; border: 1px solid var(--color-border-muted); background: #171a1f; }
   .application-mobile-menu a, .application-mobile-menu button { padding: 12px; color: #edf2fb; text-decoration: none; text-align: left; background: transparent; border: 0; font-size: 14px; }
+  .application-rail > .application-system { display: none; }
   .workflow-navigation { padding: 0 16px; gap: 20px; }
 }

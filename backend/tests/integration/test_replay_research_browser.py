@@ -56,6 +56,11 @@ async def test_actual_replay_selection_snapshot_analysis_restart_and_source_swit
                 await page.locator('.analysis-settings > summary').click()
                 await page.get_by_label('研究数据来源').select_option('eastmoney_public')
                 await expect(field).to_have_value('');await expect(page.get_by_role('button',name='开始分析',exact=True)).to_be_disabled()
+                await page.goto(app.web_url+'/workspace')
+                resume=page.get_by_role('link',name=re.compile('继续Agent 研究'))
+                await expect(resume).to_have_attribute('href','/research?run='+run['run_id'])
+                await resume.click()
+                await expect(page.get_by_test_id('agent-run-state')).to_contain_text('COMPLETED')
                 assert errors==[]
                 connection=await asyncpg.connect(fresh_database_url)
                 try:

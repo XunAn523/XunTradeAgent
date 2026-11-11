@@ -77,9 +77,12 @@ class ApiProcess:
 
 
 @asynccontextmanager
-async def browser_app(database_url,artifact_dir,directory,*,production=False,app_target='apps.api.src.main:app'):
+async def browser_app(database_url,artifact_dir,directory,*,production=False,app_target='apps.api.src.main:app',frontend_root=None):
     backend=Path(__file__).resolve().parents[1]
     frontend=backend.parent/"frontend"
+    if frontend_root is not None:
+        frontend=Path(frontend_root).resolve()
+        assert frontend.is_relative_to((backend/'var/validation').resolve()) and (frontend/'package.json').is_file()
     directory.mkdir(parents=True,exist_ok=True)
     listener=socket.socket()
     listener.bind(('127.0.0.1',0))

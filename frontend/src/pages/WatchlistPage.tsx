@@ -142,6 +142,8 @@ function DetailKlineCard({
 }
 
 export default function WatchlistPage() {
+  const [manageOpen, setManageOpen] = useState(false);
+  const [addingOpen, setAddingOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewFrame, setPreviewFrame] = useState<'1m' | '1d'>('1d');
   const [extraColumns, setExtraColumns] = useState(false);
@@ -387,7 +389,7 @@ export default function WatchlistPage() {
       <label>市场<select aria-label="筛选自选市场" value={category} onChange={event => { setCategory(event.target.value as WatchlistCategory); setGroupFilter('all'); }}>{categories.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
       <label>板块<select aria-label="筛选自选板块" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}><option value="all">全部板块</option><option value="ungrouped">未归入板块</option>{visibleGroups.map(group => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
     </div>
-    <details className="watchlist-groups watchlist-hierarchy" aria-label="市场与自选板块管理"><summary>管理市场与板块</summary>
+    <details className="watchlist-groups watchlist-hierarchy" aria-label="市场与自选板块管理" onToggle={event => setManageOpen(event.currentTarget.open)}><summary>管理市场与板块</summary>{manageOpen && <>
       <header><div><span className="eyebrow">WATCHLIST HIERARCHY</span><h3>市场 → 自选板块</h3><p>先选市场，再在该市场下创建和管理自选板块。</p></div><button type="button" className="toolbar-button" onClick={() => { setCreatingGroup((current) => !current); setEditingGroupId(null); }} disabled={category === 'ALL' || mutationBusy} title={category === 'ALL' ? '请先选择一个市场' : `在${categoryLabel}下新建板块`}><FolderPlus size={15} /> 新建{category === 'ALL' ? '板块' : `${categoryLabel}板块`}</button></header>
       <div className="watchlist-market-level" aria-label="市场类型">
         <span>一级：市场</span>
@@ -402,10 +404,10 @@ export default function WatchlistPage() {
           <div className={`watchlist-group-card${groupFilter === 'ungrouped' ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter('ungrouped')}><strong>未归入板块</strong><small>{ungroupedCount} 个标的</small></button></div>
           {visibleGroups.map((group) => <div key={group.group_id} className={`watchlist-group-card${groupFilter === group.group_id ? ' is-active' : ''}`}><button type="button" onClick={() => setGroupFilter(group.group_id)}><strong>{group.name}</strong><small>{groupCounts.get(group.group_id) ?? 0} 个标的</small></button>{groupFilter === group.group_id && editingGroupId !== group.group_id && <span className="watchlist-group-card__actions"><button type="button" aria-label={`重命名 ${group.name}`} onClick={() => { setEditingGroupId(group.group_id); setEditingName(group.name); setCreatingGroup(false); }}><Pencil size={13} /></button><button type="button" aria-label={`删除 ${group.name}`} onClick={() => void removeGroup(group)} disabled={mutationBusy}><Trash2 size={13} /></button></span>}</div>)}
         </div></div>}
-    </details>
+    </>}</details>
 
     <div className="watchlist-toolbar">
-      <details><summary>添加自选</summary>
+      <details onToggle={event => setAddingOpen(event.currentTarget.open)}><summary>添加自选</summary>{addingOpen && <>
       <label className="watchlist-catalog-source"><Database size={14} /><select value={catalogProviderId} onChange={(event) => setCatalogProviderId(event.target.value)} aria-label="选择自选标的的数据源">{providers.filter((provider) => provider.supports_instrument_search).map((provider) => <option key={provider.provider_id} value={provider.provider_id}>{provider.provider_id}</option>)}</select></label>
       <MarketInstrumentAutocomplete
         provider={providers.find((provider) => provider.provider_id === catalogProviderId) ?? null}
@@ -417,7 +419,7 @@ export default function WatchlistPage() {
         ariaLabel="搜索并添加自选标的"
         className="watchlist-catalog-search"
       />
-      </details>
+      </>}</details>
       <span className="watchlist-toolbar__context">{category === 'ALL' ? '跨市场总览' : `${categoryLabel} / ${activeGroupLabel}`}</span>
       <label className="watchlist-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="筛选当前自选" aria-label="搜索自选资产" /></label>
     </div>

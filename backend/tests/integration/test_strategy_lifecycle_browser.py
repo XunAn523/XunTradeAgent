@@ -166,7 +166,7 @@ async def test_strategy_accounts_and_validation_are_scoped_to_current_input(fres
                 await page.get_by_role('button').filter(has=page.get_by_text(first['name'], exact=True)).click()
                 await asyncio.wait_for(started.wait(), 3)
                 await page.get_by_role('link', name='工作台', exact=True).first.click(); await page.wait_for_url('**/workspace')
-                await page.get_by_role('heading', name='总览', exact=True).wait_for()
+                await page.get_by_role('heading', name='工作台', exact=True).wait_for()
                 release.set(); await asyncio.wait_for(finished.wait(), 3)
                 async with asyncio.timeout(3):
                     while not any(url.endswith(first['strategy_id']) for url in failures):

@@ -21,8 +21,11 @@ async def test_production_screens_at_three_sizes_and_connection_failure(fresh_da
     directory = Path(__file__).resolve().parents[2] / 'var/validation/frontend-simplification-20261111'
     label = os.getenv('XUNTRADE_UI_MEASUREMENT', 'current')
     assert label.replace('-', '').isalnum()
+    baseline_frontend = os.getenv('XUNTRADE_UI_BASELINE_FRONTEND')
+    if baseline_frontend:
+        assert label == 'baseline-visible'
     directory = directory / label
-    async with browser_app(fresh_database_url, tmp_path, directory, production=True) as app:
+    async with browser_app(fresh_database_url, tmp_path, directory, production=True, frontend_root=baseline_frontend) as app:
         async with async_playwright() as p:
             browser = await p.chromium.launch(channel=os.getenv('XUNTRADE_BROWSER_CHANNEL', 'msedge'), headless=True)
             evidence = []
@@ -43,12 +46,20 @@ async def test_production_screens_at_three_sizes_and_connection_failure(fresh_da
                         await page.wait_for_load_state('networkidle')
                         await page.screenshot(path=str(directory / f'{route}-{width}.png'), full_page=True)
                         counts = await page.evaluate("""() => {
-                          const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-                          return {visible_controls:[...document.querySelectorAll('main button,main input,main select,main textarea')].filter(visible).length,
+                          const visible = el => {
+                            const closed = el.closest('details:not([open])');
+                            if (closed && !closed.querySelector(':scope > summary')?.contains(el)) return false;
+                            return el.checkVisibility() && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+                          };
+                          return {visible_controls:[...document.querySelectorAll('main button,main input,main select,main textarea,main summary')].filter(visible).length,
                             visible_sections:[...document.querySelectorAll('main section,main article')].filter(visible).length,
+                            undersized_buttons:[...document.querySelectorAll('main button:not(:disabled)')].filter(visible).map(el=>({label:el.getAttribute('aria-label')||el.textContent,rect:el.getBoundingClientRect()})).filter(item=>item.rect.width < (innerWidth < 768 ? 43.9 : 31.9) || item.rect.height < (innerWidth < 768 ? 43.9 : 31.9)).map(item=>item.label),
                             horizontal_overflow:document.documentElement.scrollWidth > innerWidth};
                         }""")
                         evidence.append({'route': route, 'width': width, **counts})
+                        if label == 'current':
+                            assert not counts['horizontal_overflow'], (route, width)
+                            assert not counts['undersized_buttons'], (route, width, counts['undersized_buttons'])
                     await context.close()
                     assert not errors, errors
                 context = await browser.new_context(viewport={'width': 1440, 'height': 1000})
@@ -77,6 +88,16 @@ async def test_navigation_groups_preserve_deep_links_history_and_live_terminal(f
                 await page.goto(app.web_url + deep)
                 await expect(page.get_by_role('navigation', name='主要功能').get_by_role('link')).to_have_count(6)
                 await expect(page.get_by_role('link', name='研究', exact=True)).to_have_attribute('aria-current', 'page')
+                contrasts = await page.locator('.application-navigation a,.workflow-navigation a').evaluate_all("""items => items.map(el => {
+                  const rgb = value => value.match(/[\\d.]+/g).slice(0,3).map(Number);
+                  const luminance = values => values.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+                  let bg=el;while(bg.parentElement && ['transparent','rgba(0, 0, 0, 0)'].includes(getComputedStyle(bg).backgroundColor))bg=bg.parentElement;
+                  const fg=luminance(rgb(getComputedStyle(el).color)),back=luminance(rgb(getComputedStyle(bg).backgroundColor));
+                  return (Math.max(fg,back)+.05)/(Math.min(fg,back)+.05);
+                })""")
+                assert contrasts and min(contrasts) >= 4.5
+                await page.get_by_role('button', name='收起导航', exact=True).focus()
+                await expect(page.get_by_role('button', name='收起导航', exact=True)).to_be_focused()
                 await page.get_by_role('link', name='Agent 研究', exact=True).click()
                 await page.go_back()
                 assert page.url.endswith(deep)
