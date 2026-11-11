@@ -20,10 +20,11 @@ def local_agent(monkeypatch, tmp_path):
 
 async def prepare(page, app):
     await page.goto(app.web_url + '/research')
+    await page.locator('.analysis-settings > summary').click()
     await page.get_by_label('研究数据来源').select_option('parquet_replay')
     await page.get_by_label('获取K线数量').fill('80')
     await page.get_by_label('搜索并选择股票标的').fill('600519')
-    await page.get_by_role('option', name='600519').first.click()
+    await page.get_by_role('option').filter(has_text='600519').first.click()
     await page.get_by_role('button', name='获取/验证', exact=True).click()
     await page.get_by_role('button', name='已验证', exact=True).wait_for()
     await page.get_by_role('button', name='开始分析', exact=True).click()
@@ -42,6 +43,8 @@ async def test_agent_terminal_does_not_wait_for_endless_stream(local_agent, fres
                 await prepare(page, app)
                 await expect(page.get_by_role('button', name='开始分析', exact=True)).to_be_enabled(timeout=6000)
                 await expect(page.get_by_text('COMPLETED · 阶段二', exact=True)).to_be_visible()
+                await page.get_by_role('button',name='过程',exact=True).click()
+                await page.get_by_text('技术详情',exact=True).click()
                 await page.get_by_role('button', name='模型输出', exact=True).click()
                 await expect(page.get_by_text('VALIDATED', exact=True)).to_be_visible()
                 async with httpx.AsyncClient() as client:
@@ -77,6 +80,7 @@ async def test_agent_reconnect_cursor_duplicate_and_reference_retry(local_agent,
                     await expect(page.get_by_role('button', name='开始分析', exact=True)).to_be_enabled(timeout=6000)
                     stats = (await client.get(app.api_url + '/acceptance/streams')).json()
                     assert len(stats['requests']) == 2 and stats['requests'][1]['after']
+                    await page.get_by_role('button',name='过程',exact=True).click()
                     identifiers = await page.locator('[data-event-id]').evaluate_all('(items)=>items.map(item=>item.dataset.eventId)')
                     assert identifiers and len(identifiers) == len(set(identifiers))
                     await client.post(app.api_url + '/acceptance/mode/wrong-reference')
@@ -124,7 +128,7 @@ async def test_agent_hidden_and_unmounted_followers_close_requests(local_agent, 
                     async with asyncio.timeout(3):
                         while len((await client.get(app.api_url + '/acceptance/streams')).json()['requests']) < 2:
                             await asyncio.sleep(.05)
-                    await page.get_by_role('link', name='总览', exact=True).first.click()
+                    await page.get_by_role('link', name='工作台', exact=True).first.click()
                     await page.wait_for_url('**/workspace')
                     await asyncio.sleep(.4)
                     unmounted = (await client.get(app.api_url + '/acceptance/streams')).json()
