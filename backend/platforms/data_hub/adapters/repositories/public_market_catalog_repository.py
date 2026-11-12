@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import os
 from datetime import datetime, timezone
 
 from platforms.data_hub.domain.instrument import AssetClass, Instrument
@@ -63,6 +64,14 @@ class PublicMarketCatalogRepository:
         existing = await self._primary.search(query, provider_id, asset_class)
         if existing:
             return existing
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            instruments=self._public_matches(query,provider_id,asset_class)
+            effective_from=datetime(2020,1,1,tzinfo=timezone.utc)
+            for instrument in instruments:
+                mapping=SymbolMapping(provider_id,self._provider_symbol(provider_id,instrument.symbol),instrument.instrument_id,
+                                      'public-web-runtime-map-v1',effective_from)
+                await self._primary.upsert_public_instrument_mapping(instrument,mapping)
+            return instruments
         instruments = self._remember(self._public_matches(query, provider_id, asset_class), provider_id)
         await self._persist_for_local_watchlist(instruments, provider_id)
         return instruments

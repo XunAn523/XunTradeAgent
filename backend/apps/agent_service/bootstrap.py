@@ -39,6 +39,7 @@ class AgentServices:
     _repository: AgentRunRepository
 
     async def close(self) -> None:
+        await self.inputs.close()
         await self._repository.close()
 
 

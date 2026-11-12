@@ -19,6 +19,7 @@ from platforms.shared.kernel.errors import TradingOrderValidationError
 from platforms.shared.kernel.events import EventEnvelope
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.strategy_hub.domain.evaluator import evaluate_definition
+from platforms.shared.adapters.indicator_cache import configured_indicator_cache
 from platforms.strategy_hub.domain.factor_references import factor_references
 from platforms.trading_hub.application.paper_execution_context import decoded,freeze_paper_context,paper_session
 from platforms.trading_hub.application.paper_strategy_bindings import PaperBindingConflict
@@ -188,7 +189,7 @@ class PaperStrategyRouter:
         pending=await self.pending(connection,account_id)
         input_.update(position={'cash':str(account.cash),'quantity':str(account.quantity),'available':str(account.available)},pending_orders=pending[1],
             data_use=profile_proof(profile),factor_context={alias:values[-1] for alias,values in prepared['factors'].items()})
-        signal=await asyncio.to_thread(evaluate_definition,definition,prepared['rows'],quantity=float(account.quantity),cash=float(account.cash),factor_values=prepared['factors'])
+        signal=await asyncio.to_thread(evaluate_definition,definition,prepared['rows'],quantity=float(account.quantity),cash=float(account.cash),factor_values=prepared['factors'],vector_store=configured_indicator_cache(prepared['rows']))
         own=()
         if signal.get('state')=='SUCCEEDED' and signal.get('rules',{}).get('exit_long'):
             own=await connection.fetch("""select o.order_id from trading.orders o join trading.order_intents i using(order_intent_id)

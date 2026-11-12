@@ -1,0 +1,27 @@
+services:
+  redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --maxmemory, "${REDIS_CACHE_MAXMEMORY:-256mb}", --maxmemory-policy, allkeys-lfu]
+    ports:
+      - "127.0.0.1:${REDIS_CACHE_PORT:-6381}:6379"
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+  redis-coordination:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --maxmemory, "${REDIS_COORD_MAXMEMORY:-64mb}", --maxmemory-policy, noeviction, --appendonly, "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_COORD_PORT:-6382}:6379"
+    volumes:
+      - redis_coordination_data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+volumes:
+  redis_coordination_data:

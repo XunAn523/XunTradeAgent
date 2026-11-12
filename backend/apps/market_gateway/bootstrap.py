@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+import os
 
 from apps.market_gateway.config import MarketGatewaySettings
 from platforms.data_hub.adapters.cache.memory_market_cache import MemoryMarketCache
@@ -70,6 +71,8 @@ class MarketGatewayServices:
 
     async def close(self) -> None:
         await self.collector.close()
+        await self.watchlist.close()
+        await self.search_instruments.close()
         for callback in self._close_callbacks:
             await callback()
 
@@ -108,15 +111,21 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
     close_callbacks: list[Callable[[], Awaitable[None]]] = []
     if settings.cache_backend == "redis":
         cache = RedisMarketCache.from_url(settings.redis_url)
+        coordination=cache.client
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            from redis.asyncio import Redis
+            coordination=Redis.from_url(os.environ['REDIS_COORDINATION_URL'],decode_responses=True,
+                socket_connect_timeout=2,socket_timeout=2,max_connections=16)
+            close_callbacks.append(coordination.aclose)
         limiter = RedisProviderLimiter(
-            cache.client,
+            coordination,
             rate_per_second=settings.provider_rate_per_second,
             burst=settings.provider_burst,
             max_inflight=settings.provider_max_inflight,
             failure_threshold=settings.provider_failure_threshold,
             circuit_break_seconds=settings.provider_circuit_break_seconds,
         )
-        singleflight = RedisSingleFlightCoordinator(cache.client)
+        singleflight = RedisSingleFlightCoordinator(coordination)
         close_callbacks.append(cache.close)
     elif settings.cache_backend == "memory":
         cache = MemoryMarketCache()

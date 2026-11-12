@@ -6,6 +6,9 @@ import asyncio
 import json
 import re
 import time
+import os
+from dataclasses import asdict
+from platforms.shared.adapters.cache import RedisJsonCache
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -39,11 +42,35 @@ class EastMoneyInstrumentSearchClient:
         self._cache: dict[str, tuple[float, tuple[Instrument, ...]]] = {}
         self._request_lock = asyncio.Lock()
         self._last_request_at = 0.0
+        self._redis_cache=RedisJsonCache.configured('eastmoney-search')
+        self._redis_coordination=None
+        if self._redis_cache is not None:
+            from redis.asyncio import Redis
+            self._redis_coordination=Redis.from_url(os.environ['REDIS_COORDINATION_URL'],socket_connect_timeout=2,socket_timeout=2,max_connections=8)
 
     async def search(self, query: str) -> list[Instrument]:
         normalized = self.normalize_query(query)
         if not normalized:
             return []
+        if self._redis_cache is not None:
+            identity={'query':normalized.casefold(),'source':'eastmoney_public','schema':'suggest-v1'}
+            cached=await self._redis_cache.get(identity)
+            if cached is not None:return [Instrument(**{**item,'asset_class':AssetClass(item['asset_class'])}) for item in cached]
+            from platforms.data_hub.adapters.cache.redis_singleflight_coordinator import RedisSingleFlightCoordinator
+            async with RedisSingleFlightCoordinator(self._redis_coordination).lock('search:'+self._redis_cache.key(identity)):
+                cached=await self._redis_cache.get(identity)
+                if cached is not None:return [Instrument(**{**item,'asset_class':AssetClass(item['asset_class'])}) for item in cached]
+                from platforms.data_hub.adapters.rate_limit.redis_provider_limiter import RedisProviderLimiter
+                limiter=RedisProviderLimiter(self._redis_coordination,rate_per_second=2,burst=4)
+                await limiter.acquire('eastmoney_public')
+                try:
+                    instruments=await asyncio.to_thread(self._fetch_sync,normalized)
+                    await limiter.record_success('eastmoney_public')
+                except BaseException:
+                    await limiter.record_failure('eastmoney_public')
+                    raise
+                await self._redis_cache.set(identity,[asdict(item) for item in instruments],30)
+                return instruments
         cached = self._cache.get(normalized.casefold())
         if cached is not None and time.monotonic() - cached[0] < self._cache_ttl_seconds:
             return list(cached[1])
@@ -63,6 +90,10 @@ class EastMoneyInstrumentSearchClient:
             result = tuple(instruments)
             self._cache[normalized.casefold()] = (time.monotonic(), result)
             return list(result)
+
+    async def close(self):
+        if self._redis_cache is not None:await self._redis_cache.close()
+        if self._redis_coordination is not None:await self._redis_coordination.aclose()
 
     @staticmethod
     def normalize_query(query: str) -> str:

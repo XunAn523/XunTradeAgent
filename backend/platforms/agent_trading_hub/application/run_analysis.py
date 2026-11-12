@@ -109,18 +109,18 @@ class RunAnalysis:
 
     async def register_snapshot(self, snapshot: AnalysisSnapshot) -> None:
         """Persist input evidence as soon as it is materialized by Data Hub."""
-        self._inputs.remember(snapshot)
         await self._repository.save_snapshot(snapshot)
+        await self._inputs.remember(snapshot)
         await self._audit_store.save_snapshot(snapshot)
 
     async def snapshot(self, snapshot_id: str) -> AnalysisSnapshot:
-        cached = self._inputs.get(snapshot_id)
+        cached = await self._inputs.get(snapshot_id)
         if cached is not None:
             return cached
         snapshot = await self._repository.get_snapshot(snapshot_id)
         if snapshot is None:
             raise AgentSnapshotNotFoundError(f"Snapshot '{snapshot_id}' does not exist")
-        self._inputs.remember(snapshot)
+        await self._inputs.remember(snapshot)
         return snapshot
 
     async def start(

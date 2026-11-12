@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 from typing import Any, cast
 from uuid import UUID, uuid4
+from platforms.shared.adapters.cache import RedisJsonCache
 
 from platforms.data_hub.domain.instrument import Instrument
 from platforms.data_hub.domain.watchlist import (
@@ -49,11 +50,12 @@ class ManageWatchlist:
         self._quote_cache: dict[tuple[str, str], tuple[dict[str, str | None], float]] = {}
         self._quote_refresh_lock = asyncio.Lock()
         self._quote_cache_ttl_seconds = 2.0
+        self._redis_quotes=RedisJsonCache.configured('watchlist-quotes')
 
     async def list_items(self) -> list[dict[str, object]]:
         entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
         resolved = await self._resolve_entries(entries)
-        quotes = self._cached_quotes(resolved)
+        quotes = await self._cached_quotes(resolved)
         return [
             self._to_dict(entry, instrument, provider_symbol, quotes.get((entry.provider_id, provider_symbol)))
             for entry, instrument, provider_symbol in resolved
@@ -197,12 +199,12 @@ class ManageWatchlist:
             if not callable(fetch_quotes):
                 continue
             normalized_symbols = tuple(dict.fromkeys(symbols))
-            cached = self._fresh_quotes(provider_id, normalized_symbols)
+            cached = await self._fresh_quotes(provider_id, normalized_symbols)
             if cached is not None:
                 result.update(cached)
                 continue
             async with self._quote_refresh_lock:
-                cached = self._fresh_quotes(provider_id, normalized_symbols)
+                cached = await self._fresh_quotes(provider_id, normalized_symbols)
                 if cached is not None:
                     result.update(cached)
                     continue
@@ -220,43 +222,66 @@ class ManageWatchlist:
                 if fetched:
                     cached_at = time.monotonic()
                     for cache_key, quote in fetched.items():
-                        self._quote_cache[cache_key] = (quote, cached_at)
+                        if self._redis_quotes is not None:
+                            await self._redis_quotes.set(cache_key,{'quote':quote,'fetched_at':time.time()},300)
+                        else:self._quote_cache[cache_key] = (quote, cached_at)
                     result.update(fetched)
                 else:
-                    result.update(self._stale_quotes(provider_id, normalized_symbols))
+                    result.update(await self._stale_quotes(provider_id, normalized_symbols))
         return result
 
-    def _cached_quotes(
+    async def _cached_quotes(
         self, resolved: Iterable[tuple[WatchlistEntry, Instrument, str]]
     ) -> dict[tuple[str, str], dict[str, str | None]]:
         """Return any known quote, including a stale one, without source I/O."""
 
+        if self._redis_quotes is not None:
+            result={}
+            for entry,_,symbol in resolved:
+                if symbol:
+                    cached=await self._redis_quotes.get((entry.provider_id,symbol))
+                    if cached is not None:result[(entry.provider_id,symbol)]=cached['quote']
+            return result
         return {
             (entry.provider_id, symbol): cached[0]
             for entry, _, symbol in resolved
             if symbol and (cached := self._quote_cache.get((entry.provider_id, symbol))) is not None
         }
 
-    def _fresh_quotes(
+    async def _fresh_quotes(
         self, provider_id: str, symbols: tuple[str, ...]
     ) -> dict[tuple[str, str], dict[str, str | None]] | None:
         now = time.monotonic()
         quotes: dict[tuple[str, str], dict[str, str | None]] = {}
         for symbol in symbols:
+            if self._redis_quotes is not None:
+                cached=await self._redis_quotes.get((provider_id,symbol))
+                if cached is None or not 0<=time.time()-cached['fetched_at']<=self._quote_cache_ttl_seconds:return None
+                quotes[(provider_id,symbol)]=cached['quote']
+                continue
             cached = self._quote_cache.get((provider_id, symbol))
             if cached is None or now - cached[1] > self._quote_cache_ttl_seconds:
                 return None
             quotes[(provider_id, symbol)] = cached[0]
         return quotes
 
-    def _stale_quotes(
+    async def _stale_quotes(
         self, provider_id: str, symbols: tuple[str, ...]
     ) -> dict[tuple[str, str], dict[str, str | None]]:
+        if self._redis_quotes is not None:
+            result={}
+            for symbol in symbols:
+                cached=await self._redis_quotes.get((provider_id,symbol))
+                if cached is not None:result[(provider_id,symbol)]=cached['quote']
+            return result
         return {
             (provider_id, symbol): cached[0]
             for symbol in symbols
             if (cached := self._quote_cache.get((provider_id, symbol))) is not None
         }
+
+    async def close(self):
+        if self._redis_quotes is not None:await self._redis_quotes.close()
 
     @staticmethod
     def _to_dict(

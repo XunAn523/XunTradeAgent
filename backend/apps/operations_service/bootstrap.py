@@ -12,6 +12,7 @@ from platforms.shared.adapters.postgres.consumer_replay_repository import Postgr
 from platforms.shared.kernel.errors import DataHubError
 from platforms.shared.runtime.worker_heartbeat import COMPONENTS
 from platforms.shared.runtime.stack import StackSettings
+from platforms.shared.adapters.cache import RedisJsonCache
 
 
 class RuntimeNotEnabled(DataHubError):
@@ -47,6 +48,7 @@ class RuntimeOperations:
             'kafka':self._kafka,'flink':self._flink,'artifacts':self._artifacts}
         self.cache_seconds=cache_seconds
         self._lock=asyncio.Lock();self._cached=None;self._cached_at=0
+        self._status_cache=RedisJsonCache.configured('runtime-status')
 
     @staticmethod
     def flag(name):
@@ -78,7 +80,12 @@ class RuntimeOperations:
 
     async def status(self):
         async with self._lock:
-            if self._cached is not None and time.monotonic()-self._cached_at<self.cache_seconds:
+            identity={'database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
+                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled}
+            if self._status_cache is not None:
+                cached=await self._status_cache.get(identity)
+                if cached is not None:return cached
+            elif self._cached is not None and time.monotonic()-self._cached_at<self.cache_seconds:
                 return deepcopy(self._cached)
             dependencies=await asyncio.gather(*(self._probe(name) for name in self.required))
             statistics=None
@@ -113,7 +120,8 @@ class RuntimeOperations:
                 'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
                 'dependencies':dependencies,'workers':workers,'queues':{key:statistics[key] if statistics else None for key in ('outbox','consumption','replays','strategies')},
                 'streams':next(row for row in dependencies if row['dependency']=='kafka').get('streams')}
-            self._cached,self._cached_at=result,time.monotonic()
+            if self._status_cache is not None:await self._status_cache.set(identity,result,self.cache_seconds)
+            else:self._cached,self._cached_at=result,time.monotonic()
             return deepcopy(result)
 
     async def _postgres(self):
@@ -189,5 +197,6 @@ class RuntimeOperations:
             raise RuntimeError('Unknown artifact mode')
 
     async def close(self):
+        if self._status_cache is not None:await self._status_cache.close()
         if self.repository: await self.repository.close()
         if self.replays: await self.replays.close()

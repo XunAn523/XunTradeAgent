@@ -39,6 +39,7 @@ class ReadOnlyContext:
     operations: int = 0
     _cache: dict = field(default_factory=dict)
     factor_values: dict = field(default_factory=dict)
+    vector_store: Any = None
 
     def spend(self, count=1):
         self.operations += count
@@ -71,6 +72,12 @@ class ReadOnlyContext:
         if key not in self._cache:
             n = len(self.bars)
             self.spend(n * 4)
+            cached=self.vector_store.get(key) if self.vector_store is not None else None
+            if cached is not None:
+                if not isinstance(cached,list) or len(cached)!=n:
+                    raise EvaluationUnavailable('INDICATOR_CACHE_INVALID','indicator vector scope is invalid')
+                self._cache[key]=cached
+                return finite(cached[index])
             close = [finite(bar["close"]) for bar in self.bars]
             values: list[float | None] = [None] * n
             if name == "sma":
@@ -109,6 +116,7 @@ class ReadOnlyContext:
                 else:
                     raise ValueError("unsupported indicator")
             self._cache[key] = values
+            if self.vector_store is not None:self.vector_store.set(key,values)
         return finite(self._cache[key][index])
 
 
@@ -153,17 +161,18 @@ def interpret(expression: dict, context: ReadOnlyContext, index: int) -> float |
 
 
 def evaluate_definition(definition: dict, bars: tuple[dict, ...], *, quantity: float, cash: float, budget: int = 500_000,
-                        factor_values:dict | None=None) -> dict:
-    evaluator = PreparedStrategy(definition, bars, budget=budget, factor_values=factor_values)
+                        factor_values:dict | None=None, vector_store=None) -> dict:
+    evaluator = PreparedStrategy(definition, bars, budget=budget, factor_values=factor_values,vector_store=vector_store)
     return evaluator.evaluate(len(bars)-1, quantity=quantity, cash=cash)
 
 
 class PreparedStrategy:
     """Compile once; causal indicators are cached across sequential replay decisions."""
 
-    def __init__(self, definition, bars, *, budget=500_000, factor_values=None):
+    def __init__(self, definition, bars, *, budget=500_000, factor_values=None, vector_store=None):
         self.definition = definition
         self.context = ReadOnlyContext(bars, 0, budget, factor_values=factor_values or {})
+        self.context.vector_store=vector_store
         self.ir = prepare_definition(definition, bars)
 
     def evaluate(self, index, *, quantity, cash):

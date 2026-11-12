@@ -10,6 +10,7 @@ from platforms.data_hub.domain.data_use import DataUse
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.strategy_hub.domain.evaluator import evaluate_definition, EVALUATOR_VERSION
+from platforms.shared.adapters.indicator_cache import configured_indicator_cache
 from platforms.strategy_hub.domain.expressions import IR_VERSION
 from platforms.strategy_hub.domain.factor_references import factor_references
 
@@ -96,7 +97,7 @@ class UserStrategyRuntimeService:
             return await self.get(str(previous["resource_id"]))
         try:
             result = await asyncio.to_thread(evaluate_definition, definition, history,
-                quantity=position["quantity"], cash=position["cash"],factor_values=factors)
+                quantity=position["quantity"], cash=position["cash"],factor_values=factors,vector_store=configured_indicator_cache(history))
             if position.get("pending_orders"):
                 result = {**result, "state": "UNAVAILABLE", "reason": "PENDING_ORDERS_REQUIRE_RECONCILIATION",
                           "target_exposure": None, "stop_loss_price": None, "take_profit_price": None,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from platforms.shared.adapters.cache import RedisJsonCache
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -82,6 +83,7 @@ class AnalysisInputGateway:
         self._market_query = market_query
         self._database_url = database_url
         self._snapshots: dict[str, AnalysisSnapshot] = {}
+        self._snapshot_cache = RedisJsonCache.configured('agent-input')
 
     def profiles(self) -> tuple[AnalysisSourceProfile, ...]:
         return tuple(self._profiles.values())
@@ -116,19 +118,36 @@ class AnalysisInputGateway:
             raise AgentSourceCapabilityError(
                 f"Provider '{request.provider_id}' is not implemented by AnalysisInputGateway"
             )
-        self._snapshots[snapshot.snapshot_id] = snapshot
+        await self.remember(snapshot)
         return snapshot
 
-    def get(self, snapshot_id: str) -> AnalysisSnapshot | None:
+    async def get(self, snapshot_id: str) -> AnalysisSnapshot | None:
+        if self._snapshot_cache is not None:
+            value=await self._snapshot_cache.get({'snapshot_id':snapshot_id,'namespace':'agent'})
+            if value is None:return None
+            from platforms.agent_trading_hub.adapters.repositories.pg_run_repository import PostgresAgentRunRepository
+            snapshot=PostgresAgentRunRepository._snapshot_from_payload(value['metadata'],value['bars'])
+            canonical=json.dumps([bar.to_dict() for bar in snapshot.closed_bars],sort_keys=True,ensure_ascii=False,separators=(',',':'))
+            if snapshot.snapshot_id!=snapshot_id or hashlib.sha256(canonical.encode()).hexdigest()!=snapshot.snapshot_hash:
+                from platforms.shared.kernel.errors import AgentSnapshotHashMismatchError
+                raise AgentSnapshotHashMismatchError('Cached Agent input scope or checksum does not match')
+            return snapshot
         return self._snapshots.get(snapshot_id)
 
-    def remember(self, snapshot: AnalysisSnapshot) -> None:
+    async def remember(self, snapshot: AnalysisSnapshot) -> None:
         """Warm the process-local cache from the durable snapshot authority.
 
         The in-process cache keeps the request path fast, but it is never the
         only location in which an Agent input snapshot can be recovered.
         """
-        self._snapshots[snapshot.snapshot_id] = snapshot
+        if self._snapshot_cache is not None:
+            await self._snapshot_cache.set({'snapshot_id':snapshot.snapshot_id,'namespace':'agent'},
+                {'metadata':{**snapshot.to_dict(),'forming_bar':snapshot.forming_bar.to_dict() if snapshot.forming_bar else None},
+                 'bars':[bar.to_dict() for bar in snapshot.closed_bars]},300)
+        else:self._snapshots[snapshot.snapshot_id] = snapshot
+
+    async def close(self):
+        if self._snapshot_cache is not None:await self._snapshot_cache.close()
 
     async def _resolve_eastmoney(
         self, profile: AnalysisSourceProfile, request: AnalysisInputRequest
