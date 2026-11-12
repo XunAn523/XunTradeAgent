@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+from dataclasses import asdict
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -187,7 +189,7 @@ class RunAnalysis:
             parent_run_id=parent_run_id,
             model_provider_id=model_provider_id,
         )
-        if created:
+        if created and os.getenv('XUNTRADE_STACK_PROFILE','').casefold()!='unified':
             task = asyncio.create_task(
                 self._execute(run, engine, raise_errors=False),
                 name=f"agent-analysis-{run.run_id}",
@@ -254,7 +256,10 @@ class RunAnalysis:
             parent_run_id=incremental.parent_run_id,
             model_provider_id=selected_provider_id,
         )
-        await self._repository.create(run)
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            context={'incremental':asdict(incremental),'provider_fingerprint':self._provider_fingerprint(selected_provider_id)}
+            await self._repository.create(run,execution_context=context)
+        else:await self._repository.create(run)
         await self._record_artifact(
             run,
             "input",
@@ -285,13 +290,17 @@ class RunAnalysis:
         engine: TwoStageAnalysisEngine,
         *,
         raise_errors: bool,
+        frozen_context: dict | None = None,
     ) -> None:
         """Advance one created run through both stages and record every step."""
         snapshot = run.snapshot
         try:
-            recent_runs = await self._repository.find_recent_completed(run.workspace_id, snapshot, limit=5)
-            parent = await self._resolve_parent(run.workspace_id, run.parent_run_id, recent_runs)
-            incremental = await self._incremental_context(snapshot, parent, recent_runs)
+            if frozen_context is not None:
+                incremental=IncrementalAnalysisContext(**frozen_context)
+            else:
+                recent_runs = await self._repository.find_recent_completed(run.workspace_id, snapshot, limit=5)
+                parent = await self._resolve_parent(run.workspace_id, run.parent_run_id, recent_runs)
+                incremental = await self._incremental_context(snapshot, parent, recent_runs)
             await self._transition(run, RunState.QUEUED)
             await self._emit(
                 run,
@@ -427,6 +436,32 @@ class RunAnalysis:
                     await self._repository.save(run)
             if raise_errors:
                 raise
+
+    def _provider_fingerprint(self,provider):
+        if provider=='deterministic':return 'deterministic-v1'
+        return self._model_provider_resolver.config_fingerprint(provider)
+
+    async def execute_queued(self,grant):
+        run=await self.get(grant['aggregate_id'])
+        if run.state in self._terminal_states:return True
+        run.snapshot=await self.snapshot(run.snapshot.snapshot_id)
+        self._repository._dispatch_fences[run.run_id]=(str(grant['dispatch_id']),str(grant['lease_token']))
+        try:
+            if (run.model_provider_id!='deterministic' and (run.state is not RunState.CREATED or grant['delivery_count']>1)):
+                run.state=RunState.FAILED
+                run.error={'code':'MODEL_RESULT_UNKNOWN','message':'Interrupted model request requires reconciliation; no automatic paid retry'}
+                await self._repository.save(run)
+                await self._emit(run,'run_failed',run.error)
+                return True
+            if grant['payload']['context']['provider_fingerprint']!=self._provider_fingerprint(run.model_provider_id):
+                run.state=RunState.FAILED
+                run.error={'code':'MODEL_CONFIGURATION_CHANGED','message':'Frozen model configuration has changed'}
+                await self._repository.save(run)
+                return True
+            _,engine=self._select_engine(run.model_provider_id)
+            await self._execute(run,engine,raise_errors=False,frozen_context=grant['payload']['context']['incremental'])
+            return run.state in self._terminal_states
+        finally:self._repository._dispatch_fences.pop(run.run_id,None)
 
     @staticmethod
     def _diagnosis_stream_message(diagnosis: dict[str, Any]) -> str:

@@ -98,6 +98,7 @@ class RuntimeOperations:
                     pg.update(state='UNAVAILABLE',error_class=type(error).__name__)
             required_workers={'outbox-publisher':self.events,'paper-matching':self.paper or self.routing,'consumer-replay':self.replay_enabled,
                 'factor-mining':self.mining,'versioned-backtest':self.research_enabled}
+            required_workers.update({name:self.stack.unified for name in ('market-collector','agent-analysis','analytics-projection','dispatch-recovery')})
             if statistics and statistics['replays']['queued']+statistics['replays']['running']:
                 required_workers['consumer-replay']=True
             workers=[]
@@ -154,6 +155,9 @@ class RuntimeOperations:
         if self.market.market_ingestion_backend=='postgres':
             groups.append(('flink-normalizer',os.getenv('FLINK_NORMALIZER_GROUP_ID','xuntrade-flink-normalize-bars-v2'),'market.raw.normalized.v1'))
         topics=('market.raw.rejected.v1',) if self.market.market_ingestion_backend=='postgres' else ()
+        if self.stack.unified:
+            from platforms.shared.kernel.dispatch import dispatch_topics
+            topics=topics+dispatch_topics()
         return await observe_kafka(os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),groups,required_topics=topics)
 
     async def _flink(self):

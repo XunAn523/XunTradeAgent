@@ -189,7 +189,12 @@ class MarketQueryService:
             if age_seconds <= soft_ttl:
                 return self._result_from_cached(query, cached, CacheStatus.FRESH)
             if age_seconds <= hard_ttl:
-                asyncio.create_task(self._refresh_in_background(query, cache_key, cached.created_at))
+                import os
+                if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                    collector=getattr(self,'dispatch_collector',None)
+                    if collector is None:raise RuntimeError('Unified refresh requires a Kafka collector')
+                    await collector.request_bars(query)
+                else:asyncio.create_task(self._refresh_in_background(query, cache_key, cached.created_at))
                 return self._result_from_cached(query, cached, CacheStatus.STALE_REVALIDATING)
 
         try:

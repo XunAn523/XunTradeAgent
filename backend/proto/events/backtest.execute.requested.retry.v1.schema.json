@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuntradeagent.local/schemas/backtest.execute.requested.retry.v1.json",
+  "allOf": [
+    {
+      "$ref": "event-envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "backtest.execute.requested.retry.v1"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dispatch_id",
+        "generation"
+      ],
+      "properties": {
+        "dispatch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "partition_key": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      }
+    }
+  }
+}

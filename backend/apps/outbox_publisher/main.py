@@ -117,6 +117,8 @@ class KafkaOutboxPublisher:
                     }
                     try:
                         key=event.dedup_key
+                        from platforms.shared.kernel.dispatch import dispatch_topics
+                        if event.event_type in dispatch_topics():key=event.payload.get('partition_key',key)
                         if event.event_type in MARKET_EVENTS:
                             key=market_stream_key(event.tenant_id,event.event_type,event.payload)
                             if event.stream_key!=key:

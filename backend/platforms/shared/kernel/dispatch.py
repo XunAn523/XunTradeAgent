@@ -26,7 +26,7 @@ CONTRACTS = {
         DispatchContract('market-background', 'market.collect.background.v1', 'market-collector', 'tenant/provider/series'),
         DispatchContract('agent', 'agent.run.requested.v1', 'agent-analysis', 'tenant/run'),
         DispatchContract('mining', 'factor.mining.requested.v1', 'factor-mining', 'tenant/run'),
-        DispatchContract('backtest', 'backtest.run.requested.v1', 'versioned-backtest', 'tenant/run'),
+        DispatchContract('backtest', 'backtest.execute.requested.v1', 'versioned-backtest', 'tenant/run'),
         DispatchContract('replay', 'operations.replay.requested.v1', 'consumer-replay', 'tenant/replay'),
         DispatchContract('projection', 'analytics.projection.requested.v1', 'analytics-projection', 'tenant/aggregate'),
     )

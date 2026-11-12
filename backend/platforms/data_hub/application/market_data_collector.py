@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict,dataclass
+import os
+import time
 from enum import IntEnum
 
 from platforms.data_hub.application.manage_watchlist import ManageWatchlist
@@ -64,12 +66,19 @@ class MarketDataCollector:
         self._pending: set[str] = set()
         self._pending_guard = asyncio.Lock()
         self._worker: asyncio.Task[None] | None = None
+        self._dispatch=None
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+            from platforms.shared.runtime.database import resolve_database_url
+            self._dispatch=DispatchRepository(resolve_database_url())
 
     async def start(self) -> None:
+        if self._dispatch is not None:return
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._run(), name="market-data-collector")
 
     async def close(self) -> None:
+        if self._dispatch is not None:await self._dispatch.close()
         if self._worker is None:
             return
         self._worker.cancel()
@@ -139,6 +148,10 @@ class MarketDataCollector:
         )
 
     async def _enqueue(self, job: _CollectionJob) -> None:
+        if self._dispatch is not None:
+            kind={CollectionPriority.INTERACTIVE:'market-interactive',CollectionPriority.DETAIL:'market-detail',CollectionPriority.BACKGROUND:'market-background'}[job.priority]
+            await self._dispatch.enqueue(kind,job.key,job.key+':'+str(int(time.time()/2)),asdict(job))
+            return
         async with self._pending_guard:
             if job.key in self._pending:
                 return
@@ -179,3 +192,17 @@ class MarketDataCollector:
                 async with self._pending_guard:
                     self._pending.discard(job.key)
                 self._queue.task_done()
+
+    async def perform_payload(self,payload):
+        from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+        from platforms.data_hub.domain.market_query import Adjustment
+        kind=payload['kind']
+        if kind=='bars':
+            values=payload['bars_query']
+            query=BarQuery(**{**values,'timeframe':CanonicalTimeframe(values['timeframe']),
+                'adjustment':Adjustment(values['adjustment']),'cache_policy':CachePolicy.REFRESH})
+            await self._query_bars.execute(query,allow_refresh=True)
+        elif kind=='order-book':await self._query_order_book.collect(payload['provider_id'],payload['instrument_id'])
+        elif kind=='trade-tape':await self._query_trade_tape.collect(payload['provider_id'],payload['instrument_id'],payload['trade_tape_limit'])
+        elif kind=='watchlist-quotes':await self._watchlist.collect_quotes()
+        else:raise ValueError('Unsupported market dispatch kind')

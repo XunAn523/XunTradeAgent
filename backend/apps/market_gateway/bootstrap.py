@@ -187,14 +187,14 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
     query_order_book = OrderBookQueryService(catalog, providers, limiter, cache)
     query_trade_tape = TradeTapeQueryService(catalog, providers, limiter, cache)
     watchlist = ManageWatchlist(watchlist_repository, catalog, providers)
+    collector=MarketDataCollector(query_bars,query_order_book,query_trade_tape,watchlist)
+    query_bars.dispatch_collector=collector
     return MarketGatewayServices(
         query_bars=query_bars,
         query_order_book=query_order_book,
         query_trade_tape=query_trade_tape,
         watchlist=watchlist,
-        collector=MarketDataCollector(
-            query_bars, query_order_book, query_trade_tape, watchlist
-        ),
+        collector=collector,
         search_instruments=SearchCatalogInstruments(catalog, providers),
         providers=providers,
         catalog_backend=settings.catalog_backend,

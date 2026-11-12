@@ -36,6 +36,7 @@ class PostgresAgentRunRepository:
         self._artifacts = PostgresArtifactRepository(database_url) if artifact_store is not None else None
         self._pool: Any | None = None
         self._pool_guard = asyncio.Lock()
+        self._dispatch_fences={}
 
     async def find_by_idempotency(self, workspace_id: str, idempotency_key: str) -> AnalysisRun | None:
         pool = await self._get_pool()
@@ -207,7 +208,7 @@ class PostgresAgentRunRepository:
             raise AgentSnapshotHashMismatchError("Persisted snapshot bar hash does not match")
         return snapshot
 
-    async def create(self, run: AnalysisRun) -> None:
+    async def create(self, run: AnalysisRun, *, execution_context=None) -> None:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -317,10 +318,17 @@ class PostgresAgentRunRepository:
                     run.updated_at,
                 )
 
+                if execution_context is not None:
+                    from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+                    await DispatchRepository.enqueue_in(connection,'agent',run.run_id,run.run_id,{'context':execution_context})
+
     async def save(self, run: AnalysisRun) -> None:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
+                if run.run_id in self._dispatch_fences:
+                    from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+                    await DispatchRepository.fence(connection,*self._dispatch_fences[run.run_id])
                 await connection.execute(
                     """
                     update analysis_runs

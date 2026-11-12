@@ -184,6 +184,11 @@ class ModelProviderEngineFactory:
     def summaries(self) -> list[dict[str, object]]:
         return [self._definitions[key].summary() for key in sorted(self._definitions)]
 
+    def config_fingerprint(self,provider_id):
+        import hashlib,json
+        from dataclasses import asdict
+        return hashlib.sha256(json.dumps(asdict(self._definitions[provider_id]),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
     @staticmethod
     def _build_openai_compatible(
         definition: ModelProviderDefinition,
