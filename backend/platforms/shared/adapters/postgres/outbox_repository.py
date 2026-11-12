@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -70,6 +71,9 @@ class PostgresOutboxRepository:
             event.dedup_key,
             json.dumps(dict(event.payload)),
         )
+        if connection is not None and os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' and event.event_type=='trading.order.changed.v1':
+            from platforms.shared.adapters.analytics import AnalyticsStore
+            await AnalyticsStore.enqueue_ref(connection,'order',str(event.payload['order_id']),{'event':event.to_dict()})
 
     async def lease_batch(self, *, worker_id: str,limit: int = 100,lease_seconds: int = 30,max_retries: int=10) -> list[LeasedOutboxEvent]:
         self._limits(lease_seconds,max_retries)

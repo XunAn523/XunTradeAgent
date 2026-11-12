@@ -18,7 +18,7 @@ WORKERS={'outbox-publisher':'apps.outbox_publisher.main','paper-matching':'apps.
     'versioned-backtest':'apps.backtest_service.worker','factor-mining':'apps.factor_mining_service.worker',
     'consumer-replay':'apps.trading_service.replay_market_worker'}
 WORKERS.update({'market-collector':'apps.market_gateway.collector_worker','agent-analysis':'apps.agent_service.worker',
-    'dispatch-recovery':'apps.dispatch_recovery.main'})
+    'dispatch-recovery':'apps.dispatch_recovery.main','analytics-projection':'apps.analytics_service.worker'})
 
 
 class WorkerRuntimeConflict(RuntimeError):pass
@@ -35,7 +35,7 @@ def runtime_plan():
         raise WorkerRuntimeConflict('Independent persistent workers require DATABASE_URL')
     enabled={'outbox-publisher':runtime.events,'paper-matching':runtime.paper,'versioned-backtest':runtime.research_enabled,
         'factor-mining':runtime.mining,'consumer-replay':runtime.paper}
-    enabled.update({name:runtime.stack.unified for name in ('market-collector','agent-analysis','dispatch-recovery')})
+    enabled.update({name:runtime.stack.unified for name in ('market-collector','agent-analysis','dispatch-recovery','analytics-projection')})
     extras=[]
     if runtime.events:extras.append('events')
     if runtime.pg:extras.append('storage')

@@ -12,7 +12,8 @@ class IndicatorVectorCache:
         self.input_hash=hashlib.sha256(json.dumps(bars,sort_keys=True,default=str,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
     def key(self,indicator):
-        return 'xun:cache:v1:indicator:user-strategy-evaluator-v2:'+self.input_hash+':'+str(indicator[0])+':'+str(indicator[1])
+        from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+        return 'xun:cache:v1:'+LOCAL_TENANT_ID+':indicator:user-strategy-evaluator-v2:'+self.input_hash+':'+str(indicator[0])+':'+str(indicator[1])
 
     def get(self,indicator):
         import redis

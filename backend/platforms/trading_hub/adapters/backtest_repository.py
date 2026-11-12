@@ -21,6 +21,7 @@ class BacktestRepository:
         self.database_url, self.tenant_id = database_url, tenant_id
         self._pool = None
         self._guard = asyncio.Lock()
+        self._series_store=None
 
     async def pool(self):
         if self._pool is None:
@@ -31,6 +32,7 @@ class BacktestRepository:
         return self._pool
 
     async def close(self):
+        if self._series_store is not None:await self._series_store.close();self._series_store=None
         if self._pool is not None:
             await self._pool.close()
             self._pool = None
@@ -58,8 +60,10 @@ class BacktestRepository:
 
     async def get(self, run_id, *, include_report=True):
         pool = await self.pool()
+        unified=os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified'
+        projection_column='series_projection_id' if unified else 'null::uuid as series_projection_id'
         row = await pool.fetchrow("""select run_id,state,request_json,request_hash,attempt_count,cancel_requested,
-            error_reason,created_at,finished_at,result_hash,""" + ("result_json" if include_report else "null as result_json") + """
+            error_reason,created_at,finished_at,result_hash,""" + ("result_json" if include_report else "null as result_json") + ','+projection_column+ """
             from trading.versioned_backtest_runs where tenant_id=$1::uuid and run_id=$2::uuid""", self.tenant_id, run_id)
         if row is None:
             return None
@@ -67,6 +71,18 @@ class BacktestRepository:
         for field in ("request_json", "result_json"):
             if isinstance(value[field], str):
                 value[field] = json.loads(value[field])
+        projection=value.pop('series_projection_id')
+        if projection is not None and include_report and value['result_json'] is not None:
+            from platforms.shared.adapters.analytics import AnalyticsStore
+            if self._series_store is None:self._series_store=AnalyticsStore(self.database_url)
+            series=await self._series_store.read_series(str(projection))
+            counts=await pool.fetchval("select series_counts from core.analytics_projections where projection_id=$1::uuid and state='READY'",projection)
+            if counts is None:raise BacktestConflict('Backtest projection has not been verified')
+            counts=json.loads(counts) if isinstance(counts,str) else counts
+            for name in counts:
+                if name in ('equity_curve','trades','observations','rejected','decisions'):
+                    if len(series.get(name,[]))!=counts[name]:raise BacktestConflict('Backtest time-series count differs')
+                    value['result_json'][name]=series.get(name,[])
         if value["result_json"] is not None and canonical_hash(value["result_json"]) != value["result_hash"]:
             raise BacktestConflict("stored backtest report checksum mismatch")
         value["run_id"] = str(value["run_id"])
@@ -156,4 +172,7 @@ class BacktestRepository:
             await connection.execute("""update trading.versioned_backtest_attempts set state=$2,reason=$3,finished_at=clock_timestamp(),
                 maximum_rss_bytes=$4,elapsed_ms=$5 where lease_token=$1::uuid""",token,state,reason,
                 (usage or {}).get("maximum_rss_bytes"),(usage or {}).get("elapsed_ms"))
+            if state=='SUCCEEDED' and os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                from platforms.shared.adapters.analytics import AnalyticsStore
+                await AnalyticsStore.enqueue_ref(connection,'backtest',str(run_id),{'result_hash':canonical_hash(report)})
         return True

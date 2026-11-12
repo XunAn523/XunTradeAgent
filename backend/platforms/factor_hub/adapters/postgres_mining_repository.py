@@ -364,6 +364,9 @@ class PostgresMiningRepository:
             summary_json=summary_json||$3::jsonb where run_id=$1::uuid and attempt=$2 and status='STARTED'""",
             row["run_id"],row["attempt_count"],json.dumps({"reason":(error or {}).get("reason",state)}))
         await self.event(connection,str(row["run_id"]),row["attempt_count"],state,summary or error or {})
+        if state=='SUCCEEDED' and os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            from platforms.shared.adapters.analytics import AnalyticsStore
+            await AnalyticsStore.enqueue_ref(connection,'mining',str(row['run_id']),{'request_hash':row['request_hash']})
 
     async def holdout_access(self, run_id: str, token: str, *, selection_hash: str, instrument_id: str,
                              timeframe: str,start_at,end_at) -> dict:

@@ -43,9 +43,10 @@ async def kafka_delivery(database_url,kind,identifier,handler):
     worker=KafkaDispatchWorker(database_url,(kind,),handler)
     try:
         consumer.assign([TopicPartition(topic,part) for topic in (contract.topic,contract.retry_topic) for part in range(3)])
-        await consumer.seek_to_end()
+        await consumer.seek_to_beginning()
         await publisher.start()
-        assert await publisher.publish_once()>=1
+        await publisher.publish_once()
+        assert await (await worker.repository.pool()).fetchval("select exists(select 1 from core.outbox_events where payload->>'dispatch_id'=$1 and publish_status='PUBLISHED')",identifier)
         deadline=asyncio.get_running_loop().time()+15
         while asyncio.get_running_loop().time()<deadline:
             batches=await consumer.getmany(timeout_ms=500,max_records=100)

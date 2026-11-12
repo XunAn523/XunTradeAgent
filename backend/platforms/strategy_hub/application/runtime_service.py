@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -130,6 +131,9 @@ class UserStrategyRuntimeService:
                     tenant_id,scope,idempotency_key,request_hash,resource_type,resource_id,expires_at)
                     values ($1::uuid,'strategy.evaluate.v1',$2,$3,'user_strategy_evaluation',$4,now()+interval '7 days')
                     on conflict (tenant_id,scope,idempotency_key) do nothing""", LOCAL_TENANT_ID, idempotency_key, input_hash, str(row["run_id"]))
+                if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                    from platforms.shared.adapters.analytics import AnalyticsStore
+                    await AnalyticsStore.enqueue_ref(connection,'signal',str(row['run_id']),{'source':'user','input_hash':input_hash})
         return await self.get(str(row["run_id"]))
 
     async def get(self, run_id: str) -> dict | None:

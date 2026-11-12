@@ -349,6 +349,8 @@ class MarketQueryService:
                             exc_info=True,
                             extra={"provider_id": query.provider_id, "instrument_id": query.instrument_id},
                         )
+                        import os
+                        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':raise
                 elif self._fact_store is not None:
                     # Compatibility mode for isolated unit tests and deployments that
                     # have not enabled Kafka/Flink yet.  Durable deployments wire the

@@ -154,7 +154,10 @@ class ClickHouseMarketFactStore:
         return HistoryRead(bars=bars, high_watermark=watermarks, quality_summary=quality)
 
     async def close(self) -> None:
+        client=self._client
         self._client = None
+        if client is not None and callable(getattr(client,'close',None)):
+            await asyncio.to_thread(client.close)
 
     async def _get_client(self) -> Any:
         if self._client is not None:

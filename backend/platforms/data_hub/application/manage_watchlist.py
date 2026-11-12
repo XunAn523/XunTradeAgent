@@ -61,11 +61,11 @@ class ManageWatchlist:
             for entry, instrument, provider_symbol in resolved
         ]
 
-    async def collect_quotes(self) -> None:
+    async def collect_quotes(self) -> list[dict]:
         """Run one crawler-owned quote collection cycle and update the local cache."""
 
         entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
-        await self._load_quotes(await self._resolve_entries(entries))
+        return list((await self._load_quotes(await self._resolve_entries(entries))).values())
 
     async def add_item(self, instrument_id: str, provider_id: str) -> list[dict[str, object]]:
         instrument = await self._catalog.get(instrument_id)

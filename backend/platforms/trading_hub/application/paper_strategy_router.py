@@ -1,5 +1,6 @@
 """Prepare immutable history before locks, then atomically route a fixed revision."""
 import asyncio
+import os
 from datetime import datetime,timedelta
 from decimal import Decimal
 import json
@@ -151,6 +152,9 @@ class PaperStrategyRouter:
             'input_hash':row['input_hash'],'result_hash':row['result_hash'],'order_id':order_id},dedup_key=signal_id,tenant_id=LOCAL_TENANT_ID,
             causation_id=prepared.get('source_event_id'),correlation_id=prepared.get('correlation_id')),
             aggregate_type='paper_signal',aggregate_id=signal_id,connection=connection)
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            from platforms.shared.adapters.analytics import AnalyticsStore
+            await AnalyticsStore.enqueue_ref(connection,'signal',signal_id,{'source':'paper','result_hash':row['result_hash']})
         return self.public(row)
 
     async def _dispatch(self,connection,prepared,binding,bar,input_,signal_id):

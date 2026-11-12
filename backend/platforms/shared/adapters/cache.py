@@ -25,7 +25,8 @@ class RedisJsonCache:
 
     def key(self,identity):
         raw=json.dumps(identity,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False)
-        return 'xun:cache:v1:'+self.namespace+':'+hashlib.sha256(raw.encode()).hexdigest()
+        from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+        return 'xun:cache:v1:'+LOCAL_TENANT_ID+':'+self.namespace+':'+hashlib.sha256(raw.encode()).hexdigest()
 
     async def get(self,identity):
         from redis.exceptions import RedisError
