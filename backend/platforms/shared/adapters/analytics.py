@@ -120,7 +120,7 @@ class AnalyticsStore:
             return json.loads(raw)
         kind,identifier,reference=row['kind'],row['aggregate_id'],decoded(row['source_ref'])
         pool=await self.repository.pool()
-        if kind=='legacy':
+        if kind in {'legacy','agent-input'}:
             artifact=await self.artifacts.find(reference['artifact_id'])
             if artifact is None or artifact.sha256!=reference['sha256']:raise ValueError('Legacy archive identity differs')
             return json.loads(await self.files.open_verified(artifact))
@@ -189,6 +189,7 @@ class AnalyticsStore:
 
     @staticmethod
     def series(kind,body):
+        if kind=='agent-input':return {'bars':body['bars']}
         if kind=='legacy':
             # Historical zero-cost reports retain their own semantics and original archive.
             result={'report':[body]}

@@ -75,12 +75,22 @@ class KafkaDispatchWorker:
         self.consumer=AIOKafkaConsumer(*self.topics,bootstrap_servers=self.bootstrap,group_id=self.group,
             enable_auto_commit=False,auto_offset_reset='earliest',max_poll_interval_ms=3600000,
             max_poll_records=1,request_timeout_ms=15000)
-        await self.consumer.start()
         try:
+            await self.consumer.start()
             async with WorkerHeartbeat(self.repository.database_url,CONTRACTS[self.kinds[0]].component,scope_name=self.scope_name,capabilities=self.capabilities) as health:
                 health.mark('READY')
                 while True:
-                    batches=await self.consumer.getmany(timeout_ms=1000,max_records=1)
+                    if len(self.kinds)>1:
+                        # Check interactive/detail/background in catalogue order, without draining a low-priority backlog first.
+                        batches={}
+                        assigned=self.consumer.assignment()
+                        for kind in self.kinds:
+                            contract=CONTRACTS[kind]
+                            partitions=[part for part in assigned if part.topic in (contract.topic,contract.retry_topic)]
+                            if not partitions:continue
+                            batches=await self.consumer.getmany(*partitions,timeout_ms=25,max_records=1)
+                            if batches:break
+                    else:batches=await self.consumer.getmany(timeout_ms=1000,max_records=1)
                     for partition,records in batches.items():
                         for record in records:
                             await self.process(record)

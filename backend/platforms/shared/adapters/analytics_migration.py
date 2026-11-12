@@ -56,15 +56,16 @@ async def enqueue_history(store,*,page_size=100,cutoff=None):
     result['order-events']=total
     cursor=None;total=0
     while True:
-        rows=await pool.fetch("""select distinct a.artifact_id,a.sha256 from core.artifact_links l join core.artifacts a using(artifact_id)
+        rows=await pool.fetch("""select distinct a.artifact_id,a.sha256,l.aggregate_type from core.artifact_links l join core.artifacts a using(artifact_id)
             where l.tenant_id=$1::uuid and a.state='READY' and l.created_at<=$2
-            and l.aggregate_type in ('factor_revision','factor_run','backtest_run','strategy_signal')
-            and l.role in ('result','signal') and ($3::uuid is null or a.artifact_id>$3::uuid)
+            and l.aggregate_type in ('factor_revision','factor_run','backtest_run','strategy_signal','agent_snapshot')
+            and l.role in ('result','signal','input') and ($3::uuid is null or a.artifact_id>$3::uuid)
             order by a.artifact_id limit $4""",LOCAL_TENANT_ID,cutoff,cursor,page_size)
         if not rows:break
         async with pool.acquire() as connection,connection.transaction():
             for row in rows:
-                await store.enqueue_ref(connection,'legacy',str(row['artifact_id']),{'artifact_id':str(row['artifact_id']),'sha256':row['sha256']})
+                kind='agent-input' if row['aggregate_type']=='agent_snapshot' else 'legacy'
+                await store.enqueue_ref(connection,kind,str(row['artifact_id']),{'artifact_id':str(row['artifact_id']),'sha256':row['sha256']})
         cursor=str(rows[-1]['artifact_id']);total+=len(rows)
     result['legacy-archives']=total
     return result

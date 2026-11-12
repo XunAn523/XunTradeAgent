@@ -181,3 +181,27 @@ async def test_signals_orders_history_and_paginated_series(dispatch_environment,
         assert await connection.fetchval('select count(*) from trading.fills')==0
     finally:
         await connection.close();await service.close();await authoring.close();await snapshots.close();await store.close()
+
+
+async def test_agent_input_series_keeps_archive_and_avoids_new_pg_bar_copy(dispatch_environment,tmp_path,monkeypatch):
+    from apps.market_gateway.bootstrap import build_services
+    from apps.agent_service.bootstrap import build_agent_services
+    from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputRequest
+    from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+    from platforms.shared.adapters.analytics_migration import enqueue_history
+    monkeypatch.setenv('ARTIFACT_LOCAL_DIR',str(tmp_path/'objects'));monkeypatch.setenv('AGENT_AUDIT_DIR',str(tmp_path/'audit'))
+    market=build_services();agent=build_agent_services(market);store=AnalyticsStore(dispatch_environment)
+    try:
+        snapshot=await agent.inputs.resolve(AnalysisInputRequest('parquet_replay','EQUITY:CN.SSE:600519',CanonicalTimeframe.D1,60))
+        await agent.runs.register_snapshot(snapshot)
+        pool=await store.repository.pool()
+        assert await pool.fetchval('select count(*) from public.agent_snapshot_artifacts')==0
+        assert (await agent.runs.snapshot(snapshot.snapshot_id)).snapshot_hash==snapshot.snapshot_hash
+        projection=await pool.fetchval("select projection_id from core.analytics_projections where kind='agent-input'")
+        task=await pool.fetchval('select dispatch_id from core.dispatch_tasks where aggregate_id=$1',str(projection))
+        worker,_=await kafka_delivery(dispatch_environment,'projection',str(task),store.project)
+        await worker.repository.close()
+        assert (await store.read_series(str(projection)))['bars']==[bar.to_dict() for bar in snapshot.closed_bars]
+        await enqueue_history(store,page_size=1)
+        assert await pool.fetchval("select count(*) from core.analytics_projections where kind='agent-input'")==1
+    finally:await store.close();await agent.close();await market.close()

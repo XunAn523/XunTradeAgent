@@ -146,3 +146,34 @@ async def test_interrupted_remote_agent_is_failed_without_selecting_model(dispat
         assert result.state.value=='failed' and result.error['code']=='MODEL_RESULT_UNKNOWN'
         assert await pool.fetchval('select count(*) from trading.orders')==0
     finally:await repository.close();await agent.close();await market.close()
+
+
+async def test_interactive_collection_is_not_blocked_by_background_backlog(dispatch_environment):
+    from aiokafka import AIOKafkaConsumer
+    from aiokafka.structs import TopicPartition
+    from apps.outbox_publisher.main import KafkaOutboxPublisher,PublisherSettings
+    kinds=('market-interactive','market-detail','market-background');group='controlled-priority-'+uuid4().hex
+    consumer=AIOKafkaConsumer(bootstrap_servers=os.environ['KAFKA_BOOTSTRAP_SERVERS'],group_id=group,enable_auto_commit=False)
+    await consumer.start()
+    try:
+        consumer.assign([TopicPartition(topic,partition) for kind in kinds for topic in (CONTRACTS[kind].topic,CONTRACTS[kind].retry_topic) for partition in range(3)])
+        await consumer.seek_to_end();await consumer.commit()
+    finally:await consumer.stop()
+    repository=DispatchRepository(dispatch_environment);calls=[]
+    publisher=KafkaOutboxPublisher(PublisherSettings(dispatch_environment,os.environ['KAFKA_BOOTSTRAP_SERVERS']))
+    await publisher.start();running=None
+    async def handler(grant):calls.append(grant['kind']);return True
+    try:
+        for index in range(10):await repository.enqueue('market-background',str(index),'background-'+str(index),{'synthetic':True})
+        await repository.enqueue('market-interactive','interactive','interactive',{'synthetic':True})
+        assert await publisher.publish_once()==11
+        worker=KafkaDispatchWorker(dispatch_environment,kinds,handler,group=group)
+        running=asyncio.create_task(worker.run())
+        async def done():return len(calls)==11
+        await eventually(done)
+        assert calls.index('market-interactive')<=1
+    finally:
+        if running:
+            running.cancel()
+            with suppress(asyncio.CancelledError):await running
+        await repository.close();await publisher.close()

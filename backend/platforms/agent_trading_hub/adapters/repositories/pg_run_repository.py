@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -137,6 +138,12 @@ class PostgresAgentRunRepository:
                         """,
                         LOCAL_TENANT_ID, snapshot.snapshot_id, artifact.artifact_id,
                     )
+                    if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                        from platforms.shared.adapters.analytics import AnalyticsStore
+                        await AnalyticsStore.enqueue_ref(connection,'agent-input',artifact.artifact_id,{'artifact_id':artifact.artifact_id,'sha256':artifact.sha256})
+            if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':return
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            raise ValueError('Unified Agent snapshots require a verified immutable artifact')
         await pool.execute(
             """
             insert into agent_snapshot_artifacts (
