@@ -1,0 +1,84 @@
+name: xun-unified-research
+services:
+  kafka-volume-init:
+    image: apache/kafka:3.8.0
+    user: "0:0"
+    volumes: ["kafka_data:/tmp/kraft-combined-logs"]
+    entrypoint: ["/bin/sh", "-ec", "mkdir -p /tmp/kraft-combined-logs && chown -R 1000:1000 /tmp/kraft-combined-logs"]
+  kafka:
+    image: apache/kafka:3.8.0
+    restart: unless-stopped
+    hostname: kafka
+    depends_on:
+      kafka-volume-init: {condition: service_completed_successfully}
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: CONTROLLER://:29093,INTERNAL://:19092,HOST://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://127.0.0.1:${UNIFIED_KAFKA_PORT:-19197}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx512m
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      CLUSTER_ID: qhdQMb8GSfqoQJcH0AG17w
+    ports: ["127.0.0.1:${UNIFIED_KAFKA_PORT:-19197}:9092"]
+    volumes: ["kafka_data:/tmp/kraft-combined-logs"]
+    healthcheck:
+      test: [CMD-SHELL, "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+  flink-volume-init:
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
+    user: "0:0"
+    volumes: ["flink_checkpoints:/opt/flink/checkpoints", "flink_savepoints:/opt/flink/savepoints"]
+    entrypoint: ["/bin/sh", "-ec", "mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && chown -R 9999:9999 /opt/flink/checkpoints /opt/flink/savepoints"]
+  flink-jobmanager:
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
+    restart: unless-stopped
+    depends_on:
+      flink-volume-init: {condition: service_completed_successfully}
+    command: jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        jobmanager.memory.process.size: 512m
+        parallelism.default: 1
+        state.backend.type: hashmap
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        state.savepoints.dir: file:///opt/flink/savepoints
+        execution.checkpointing.interval: 30 s
+        execution.checkpointing.mode: EXACTLY_ONCE
+    ports: ["127.0.0.1:${UNIFIED_FLINK_PORT:-8086}:8081"]
+    volumes: ["flink_checkpoints:/opt/flink/checkpoints", "flink_savepoints:/opt/flink/savepoints"]
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS http://localhost:8081/overview >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  flink-taskmanager:
+    image: flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
+    restart: unless-stopped
+    depends_on:
+      flink-jobmanager: {condition: service_healthy}
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.memory.process.size: 1024m
+        taskmanager.numberOfTaskSlots: 2
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        state.savepoints.dir: file:///opt/flink/savepoints
+    volumes: ["flink_checkpoints:/opt/flink/checkpoints", "flink_savepoints:/opt/flink/savepoints"]
+volumes:
+  kafka_data:
+  flink_checkpoints:
+  flink_savepoints:

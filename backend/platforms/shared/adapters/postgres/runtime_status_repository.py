@@ -70,6 +70,12 @@ class RuntimeStatusRepository:
                 'workers':[{**dict(row),'last_seen_at':row['last_seen_at'].isoformat(),
                     'age_seconds':max(0,(now-row['last_seen_at']).total_seconds())} for row in workers]}
 
+    async def dispatch_snapshot(self):
+        rows=await (await self.pool()).fetch('''select kind,state,count(*) as tasks,
+            coalesce(extract(epoch from clock_timestamp()-min(created_at) filter(where state not in ('SUCCEEDED','DEAD'))),0)::float8 as oldest_seconds
+            from core.dispatch_tasks where tenant_id=$1::uuid group by kind,state order by kind,state''',LOCAL_TENANT_ID)
+        return [dict(row) for row in rows]
+
     async def close(self):
         if self._pool is not None:
             try:

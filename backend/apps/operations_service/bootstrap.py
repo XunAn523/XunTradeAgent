@@ -121,6 +121,9 @@ class RuntimeOperations:
                 'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
                 'dependencies':dependencies,'workers':workers,'queues':{key:statistics[key] if statistics else None for key in ('outbox','consumption','replays','strategies')},
                 'streams':next(row for row in dependencies if row['dependency']=='kafka').get('streams')}
+            if self.stack.unified and self.repository:
+                try:result['queues']['dispatch']=await self.repository.dispatch_snapshot()
+                except Exception:result['queues']['dispatch']=None;result['status']='not_ready'
             if self._status_cache is not None:await self._status_cache.set(identity,result,self.cache_seconds)
             else:self._cached,self._cached_at=result,time.monotonic()
             return deepcopy(result)
@@ -137,16 +140,24 @@ class RuntimeOperations:
                 array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands','strategy.paper_signal_runs','trading.paper_fill_observations']) name"""):
                 raise RuntimeSchemaMissing('Apply the current runtime migrations')
             await connection.fetchval('select 1')
+            if self.stack.unified and not await connection.fetchval("select to_regclass('core.dispatch_tasks') is not null and to_regclass('core.analytics_projections') is not null"):
+                raise RuntimeSchemaMissing('Apply unified runtime migrations')
         finally:
             await connection.close()
 
     async def _redis(self):
         from redis.asyncio import Redis
-        client=Redis.from_url(self.market.redis_url,socket_connect_timeout=1,socket_timeout=1,retry_on_timeout=False)
-        try:
-            await client.ping()
-        finally:
-            await client.aclose()
+        targets=[(self.market.redis_url,'allkeys-lfu')]
+        if self.stack.unified:targets.append((os.environ['REDIS_COORDINATION_URL'],'noeviction'))
+        for url,policy in targets:
+            client=Redis.from_url(url,socket_connect_timeout=1,socket_timeout=1,retry_on_timeout=False)
+            try:
+                await client.ping()
+                if self.stack.unified:
+                    memory=await client.info('memory')
+                    if not memory.get('maxmemory',0) or memory.get('maxmemory_policy')!=policy:
+                        raise RuntimeError('Redis role or memory policy differs from unified configuration')
+            finally:await client.aclose()
 
     async def _kafka(self):
         from apps.operations_service.kafka_observation import observe_kafka
@@ -156,8 +167,12 @@ class RuntimeOperations:
             groups.append(('flink-normalizer',os.getenv('FLINK_NORMALIZER_GROUP_ID','xuntrade-flink-normalize-bars-v2'),'market.raw.normalized.v1'))
         topics=('market.raw.rejected.v1',) if self.market.market_ingestion_backend=='postgres' else ()
         if self.stack.unified:
-            from platforms.shared.kernel.dispatch import dispatch_topics
+            from platforms.shared.kernel.dispatch import dispatch_topics,CONTRACTS
             topics=topics+dispatch_topics()
+            for kind,contract in CONTRACTS.items():
+                if kind=='replay' and not self.paper:continue
+                for topic in (contract.topic,contract.retry_topic):
+                    groups.append((contract.component,'xuntrade-unified-'+contract.component+'-v1',topic))
         return await observe_kafka(os.getenv('KAFKA_BOOTSTRAP_SERVERS','localhost:9094'),groups,required_topics=topics)
 
     async def _flink(self):
@@ -174,9 +189,10 @@ class RuntimeOperations:
             value=await asyncio.to_thread(client.command,'SELECT 1')
             if str(value).strip()!='1':
                 raise RuntimeError('Unexpected fact-store probe')
+            if self.stack.unified:
+                exists=await asyncio.to_thread(client.command,"EXISTS TABLE research_data.series_points_latest_v2")
+                if str(exists).strip()!='1':raise RuntimeSchemaMissing('Apply ClickHouse projection migrations')
         finally:
-            if client is not None:
-                await asyncio.to_thread(client.close)
             await store.close()
 
     async def _artifacts(self):

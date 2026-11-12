@@ -95,6 +95,17 @@ API 与 worker 同时设置 `MVP_RESEARCH_BACKEND=postgres`、`STRATEGY_STATE_BA
 
 ## 配置来源
 
+统一模式使用 `infra/compose/unified.env.example`，职责固定为 PG 事务与复杂元数据、CH 时序查询、Redis 缓存/协调、Kafka 分发。设置 `XUNTRADE_STACK_PROFILE=unified`，研究界面使用 `EXECUTION_MODE=disabled`，Paper 使用 `paper`；持久化 PG 不代表开启交易。统一模式启动前执行 `python -m scripts.check_stack`、全部 PG/CH 迁移及 `python -m scripts.setup_unified_topics --check`。独立处理与 Redis 配置可用：
+
+```powershell
+docker compose -p xun-unified-research -f infra/compose/unified-processing.yaml -f infra/compose/unified-cache.yaml config --quiet
+docker compose -p xun-unified-research -f infra/compose/unified-processing.yaml -f infra/compose/unified-cache.yaml up -d
+```
+
+统一研究模式启用七类独立 worker，Paper 为九类；API 与 Agent worker 使用相同冻结模型配置，其他 worker 清除模型凭据。可使用 `python -m scripts.worker_runtime --supervise` 监护退出子进程；关闭部署时先停止归属明确的监护父进程，再执行 `--stop`，防止被自动重启。该进程监护不替代主机开机服务。各数据库环境使用独立 Kafka/Redis，避免相同本地租户与消费组跨库争抢。
+
+历史投影按[本轮验收](stack-unification-acceptance-20261112.md)执行；迁移前必须验证 PG/CH/冻结归档的备份恢复。历史报告重新组合内容校验成功后才移除 PG 长序列；应用回退前先 `python -m scripts.analytics_history --restore-reports`，保留向前兼容迁移表和新组件数据。
+
 开发默认先读取白名单内的 `backend/.env`，它作为用户明确编辑的本机配置覆盖继承的旧进程字段；其余字段由进程环境、原 `backend/.env.local` 及 Windows 用户环境依次补缺。显式空值禁用旧值回退。部署/测试设置 `XUNTRADE_LOAD_LOCAL_CONFIG=0` 关闭全部本机文件及注册表读取；详见[本机模型配置](local-model-env.md)。
 
 设置 `XUNTRADE_LOAD_LOCAL_CONFIG=0` 后，不读取本地文件及注册表。测试公共配置在导入应用之前禁用回退，并切到内存后端、关闭行情事实写入和真实模型配置。专用集成测试通过 `XUNTRADE_TEST_DATABASE_URL` 显式注入数据库，不沿用用户 `DATABASE_URL`。

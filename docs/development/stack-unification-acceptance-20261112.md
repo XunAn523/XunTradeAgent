@@ -49,3 +49,11 @@ Kafka/PG 新链路与原因子、回测、恢复专项共 22 passed；包括只�
 `python -m scripts.analytics_history --plan` 只读盘点，`--enqueue --include-bars` 分页登记 Kafka 投影，不重新执行研究或订单；PG 扫描固定数据库服务端截止时间，K 线分页保留微秒边界。兼容旧零成本研究归档，保留其原口径和文件。旧订单缺少原 envelope 时间时明确记录 `OUTBOX_CREATED_AT`。`--restore-reports` 从校验归档恢复完整 JSON，供旧应用回滚。
 
 实际隔离 PG/Kafka/CH 专项 3 passed：四类市场输入及重复确认、真实正式挖掘/回测全流程和精确恢复、策略/订单/旧报告迁移幂等及分页；历史 K 线每页两根实测无漏页，CH 断连拒绝读取。此前 Kafka 与投影联合 9 passed；基础回归 513 passed，283 个范围外节点不计通过。所有测试为受控合成数据、确定性计算，付费模型调用 0。正式历史迁移及部署切换在第五步备份和故障验收后进行，尚未宣告完成。
+
+## 第五步 故障验收及部署准备
+
+新增实际服务故障专项和 worker 凭据隔离。13 passed：五个本轮归属明确的容器分别 pause/unpause，PG、CH、Kafka、缓存及协调 Redis 均可检测断连并恢复；24 条真实 broker 积压排空，消费者在 PG 效果提交后、消息确认前取消，重启和再投递共调用 25 次、业务效果严格 24 份，原 topic 和 retry topic lag 均为 0。中断远程 Agent 被记为 `MODEL_RESULT_UNKNOWN`，不选择/调用任何模型，订单为 0。
+
+正式模式状态增加 Kafka 任务组 lag 和 PG 分发状态；必要迁移缺失、Redis 无容量上限/淘汰职责错误、投影视图缺失均不能 READY。只有 Agent worker 继承配置的模型凭据，其他 worker 清除自定义凭据并使用确定性引擎；统一模式的模型配置/密钥变化会改变不可逆配置指纹。新增 `worker_runtime --supervise` 重启同版、同配置、归属明确的退出子进程；停止时先停止 supervisor，再停止 worker。基础回归 514 passed，290 个范围外节点不计通过。
+
+新增独立 `unified-processing.yaml`，与 `unified-cache.yaml` 配合：Kafka 19197、Flink 8086、缓存 6381、协调 6382，端口仅监听回环，使用独立持久卷和固定 Flink 镜像。原 PG/CH 数据库保留，旧合成 Paper 的 API/worker/feed 继续关闭，其数据库、offset 和时钟不得被本次迁移推进。Compose 展开通过；正式备份、恢复证明、历史回填和实际切换结果随后补记。

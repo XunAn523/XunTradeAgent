@@ -93,3 +93,19 @@ def test_cli_check_does_not_create_worker_registry():
     data=json.loads(result.stdout)
     assert data['mode']=='LOCAL_DEMO' and data['workers']==[]
     assert {path.name:path.stat().st_mtime_ns for path in registry.glob('*')}==before
+
+
+def test_model_credentials_only_reach_agent_worker_and_change_fingerprint(monkeypatch,tmp_path):
+    from scripts.worker_runtime import worker_environment
+    monkeypatch.setenv('XUNTRADE_STACK_PROFILE','unified')
+    monkeypatch.setenv('AGENT_LLM_PROVIDERS_JSON',json.dumps({'providers':[{'api_key_env':'CONTROLLED_NEW_MODEL_KEY'}]}))
+    monkeypatch.setenv('CONTROLLED_NEW_MODEL_KEY','controlled-value-a')
+    monkeypatch.setenv('AGENT_ANALYSIS_ENGINE','openai_compatible')
+    assert worker_environment('agent-analysis')['CONTROLLED_NEW_MODEL_KEY']=='controlled-value-a'
+    for component in ('factor-mining','versioned-backtest','market-collector','analytics-projection','outbox-publisher'):
+        environment=worker_environment(component)
+        assert 'CONTROLLED_NEW_MODEL_KEY' not in environment
+        assert environment['AGENT_ANALYSIS_ENGINE']=='deterministic'
+    first=settings_hash(tmp_path)
+    monkeypatch.setenv('CONTROLLED_NEW_MODEL_KEY','controlled-value-b')
+    assert settings_hash(tmp_path)!=first

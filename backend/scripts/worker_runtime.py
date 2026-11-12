@@ -57,7 +57,9 @@ def settings_hash(backend=None):
         'KAFKA_BOOTSTRAP_SERVERS','CLICKHOUSE_URL','CLICKHOUSE_USER','CLICKHOUSE_PASSWORD',
         'XUNTRADE_ALPHA_PYTHON','XUNTRADE_ALPHA_BUNDLE','XUNTRADE_STACK_PROFILE','EXECUTION_MODE',
         'TASK_DISPATCH_BACKEND','REDIS_URL','REDIS_COORDINATION_URL'}
-    values={key:value for key,value in os.environ.items() if key in names or key.startswith(('PAPER_','FACTOR_','F1_',
+    credential_names=(model_credential_names(os.environ)|{key for key in os.environ if key.startswith('AGENT_')}
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' else set())
+    values={key:value for key,value in os.environ.items() if key in names|credential_names or key.startswith(('MARKET_','CATALOG_','WATCHLIST_','PAPER_','FACTOR_','F1_',
         'OUTBOX_','BACKTEST_','CONSUMER_','MVP_RESEARCH_','STRATEGY_STATE_','TRADING_STATE_','FLINK_'))}
     digest=hashlib.sha256(json.dumps(values,sort_keys=True,separators=(',',':')).encode())
     root=Path(backend or Path(__file__).resolve().parents[1])
@@ -65,6 +67,26 @@ def settings_hash(backend=None):
         for path in sorted((root/directory).rglob(pattern)):
             digest.update(str(path.relative_to(root)).encode());digest.update(path.read_bytes())
     return digest.hexdigest()
+
+
+def model_credential_names(environment):
+    names={'AGENT_LLM_API_KEY','PA_DEEPSEEK_FLASH_API_KEY'}
+    raw=environment.get('AGENT_LLM_PROVIDERS_JSON','')
+    if raw:
+        definitions=json.loads(raw)
+        if isinstance(definitions,dict):definitions=definitions['providers']
+        for definition in definitions:
+            name=definition.get('api_key_env')
+            if name:names.add(name)
+    return names
+
+
+def worker_environment(component):
+    environment=dict(os.environ)
+    if component!='agent-analysis':
+        for name in model_credential_names(environment):environment.pop(name,None)
+        environment.update(AGENT_ANALYSIS_ENGINE='deterministic',AGENT_LLM_PROVIDERS_JSON='')
+    return environment
 
 
 class WorkerLauncher:
@@ -117,7 +139,7 @@ class WorkerLauncher:
             flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
             with (self.directory/(component+'.out.log')).open('ab') as output,(self.directory/(component+'.err.log')).open('ab') as errors:
                 child=subprocess.Popen([str(self.python),'-m',module],cwd=self.backend,stdin=subprocess.DEVNULL,
-                    stdout=output,stderr=errors,creationflags=flags,start_new_session=os.name!='nt')
+                    stdout=output,stderr=errors,creationflags=flags,start_new_session=os.name!='nt',env=worker_environment(component))
             try:
                 process=psutil.Process(child.pid)
                 record={'pid':process.pid,'created_at':process.create_time(),'module':module,'backend':str(self.backend),
@@ -155,6 +177,7 @@ def main():
     action=parser.add_mutually_exclusive_group()
     action.add_argument('--check',action='store_true')
     action.add_argument('--stop',action='store_true',help='Stop only verified workers recorded by this checkout')
+    action.add_argument('--supervise',action='store_true',help='Keep the fixed worker plan alive; stop this parent before --stop')
     args=parser.parse_args()
     try:
         backend=Path(__file__).resolve().parents[1]
@@ -167,7 +190,13 @@ def main():
             if not args.check:
                 launcher=WorkerLauncher(backend);fingerprint=settings_hash()
                 result={**plan,'processes':[launcher.start(row['component'],row['module'],fingerprint) for row in plan['workers']]}
-        print(json.dumps(result,ensure_ascii=True))
+        print(json.dumps(result,ensure_ascii=True),flush=True)
+        if args.supervise:
+            while True:
+                time.sleep(5)
+                for row in plan['workers']:
+                    status=launcher.start(row['component'],row['module'],fingerprint)
+                    if status['state']=='STARTED':print(json.dumps(status),flush=True)
     except Exception as error:
         # Config/probe libraries can include private values in exception text.
         print(json.dumps({'error':type(error).__name__,'message':str(error) if isinstance(error,WorkerRuntimeConflict) else 'Invalid runtime configuration'}))
