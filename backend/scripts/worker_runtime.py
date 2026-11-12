@@ -52,7 +52,8 @@ def verify_dependencies(plan):
 def settings_hash(backend=None):
     names={'DATABASE_URL','ARTIFACT_STORE','ARTIFACT_LOCAL_DIR','S3_ENDPOINT_URL','S3_BUCKET','S3_ACCESS_KEY','S3_SECRET_KEY',
         'KAFKA_BOOTSTRAP_SERVERS','CLICKHOUSE_URL','CLICKHOUSE_USER','CLICKHOUSE_PASSWORD',
-        'XUNTRADE_ALPHA_PYTHON','XUNTRADE_ALPHA_BUNDLE'}
+        'XUNTRADE_ALPHA_PYTHON','XUNTRADE_ALPHA_BUNDLE','XUNTRADE_STACK_PROFILE','EXECUTION_MODE',
+        'TASK_DISPATCH_BACKEND','REDIS_URL','REDIS_COORDINATION_URL'}
     values={key:value for key,value in os.environ.items() if key in names or key.startswith(('PAPER_','FACTOR_','F1_',
         'OUTBOX_','BACKTEST_','CONSUMER_','MVP_RESEARCH_','STRATEGY_STATE_','TRADING_STATE_','FLINK_'))}
     digest=hashlib.sha256(json.dumps(values,sort_keys=True,separators=(',',':')).encode())

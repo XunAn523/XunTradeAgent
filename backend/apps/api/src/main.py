@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,30 +37,24 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.runtime_operations=RuntimeOperations()
-        app.state.market_services = build_services()
-        await app.state.market_services.collector.start()
-        app.state.agent_services = build_agent_services(app.state.market_services)
-        app.state.trading_services = build_trading_services()
-        app.state.mvp_services = build_mvp_services(app.state.market_services)
-        app.state.snapshot_services = build_snapshot_services(app.state.market_services)
-        app.state.factor_mining_services = build_factor_mining_services(app.state.snapshot_services.snapshots)
-        app.state.strategy_authoring_services = build_strategy_authoring_services(app.state.snapshot_services.snapshots,
-            app.state.factor_mining_services.library)
-        app.state.backtest_repository = build_backtest_repository()
-        try:
+        async with AsyncExitStack() as resources:
+            def own(name, service):
+                setattr(app.state, name, service)
+                if service is not None:
+                    resources.push_async_callback(service.close)
+                return service
+
+            own('runtime_operations', RuntimeOperations())
+            market = own('market_services', build_services())
+            await market.collector.start()
+            own('agent_services', build_agent_services(market))
+            own('trading_services', build_trading_services())
+            own('mvp_services', build_mvp_services(market))
+            snapshots = own('snapshot_services', build_snapshot_services(market))
+            factors = own('factor_mining_services', build_factor_mining_services(snapshots.snapshots))
+            own('strategy_authoring_services', build_strategy_authoring_services(snapshots.snapshots, factors.library))
+            own('backtest_repository', build_backtest_repository())
             yield
-        finally:
-            await app.state.runtime_operations.close()
-            if app.state.backtest_repository is not None:
-                await app.state.backtest_repository.close()
-            await app.state.factor_mining_services.close()
-            await app.state.strategy_authoring_services.close()
-            await app.state.mvp_services.close()
-            await app.state.snapshot_services.close()
-            await app.state.trading_services.close()
-            await app.state.agent_services.close()
-            await app.state.market_services.close()
 
     app = FastAPI(title=settings.title, version=settings.version, lifespan=lifespan)
     app.add_middleware(

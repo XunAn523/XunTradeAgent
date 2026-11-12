@@ -8,6 +8,7 @@ from platforms.shared.runtime.database import local_config_enabled, resolve_data
 
 
 _LOCAL_ENV_KEYS = frozenset({
+    "XUNTRADE_STACK_PROFILE", "EXECUTION_MODE", "TASK_DISPATCH_BACKEND", "REDIS_COORDINATION_URL",
     "CATALOG_BACKEND",
     "WATCHLIST_BACKEND",
     "DATABASE_URL",

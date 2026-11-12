@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 os.environ.update({
+    "XUNTRADE_STACK_PROFILE": "legacy", "EXECUTION_MODE": "disabled",
     "XUNTRADE_LOAD_LOCAL_CONFIG": "0",
     "CATALOG_BACKEND": "seeded", "WATCHLIST_BACKEND": "memory",
     "MARKET_CACHE_BACKEND": "memory", "MARKET_FACT_STORE": "disabled",

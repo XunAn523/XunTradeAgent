@@ -11,6 +11,7 @@ from platforms.shared.adapters.postgres.runtime_status_repository import Runtime
 from platforms.shared.adapters.postgres.consumer_replay_repository import PostgresConsumerReplayRepository
 from platforms.shared.kernel.errors import DataHubError
 from platforms.shared.runtime.worker_heartbeat import COMPONENTS
+from platforms.shared.runtime.stack import StackSettings
 
 
 class RuntimeNotEnabled(DataHubError):
@@ -26,8 +27,10 @@ class RuntimeOperations:
     def __init__(self,market=None,research=None,*,probes=None,cache_seconds=2):
         self.market=market or MarketGatewaySettings.from_environment()
         self.research=research or MvpResearchSettings.from_environment()
+        self.stack=StackSettings.from_environment()
         self.consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1')
-        self.paper=os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres'
+        self.paper=(self.stack.execution_mode=='paper' if self.stack.unified
+                    else os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres')
         self.routing=self.flag('PAPER_STRATEGY_ROUTING_ENABLED')
         self.events=self.paper or self.routing or self.market.market_ingestion_backend=='postgres' or self.flag('EVENT_PUBLISHING_ENABLED')
         self.research_enabled=self.research.backend=='postgres'
