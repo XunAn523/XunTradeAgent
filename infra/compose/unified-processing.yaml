@@ -50,7 +50,7 @@ services:
     environment:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
-        jobmanager.memory.process.size: 512m
+        jobmanager.memory.process.size: 1024m
         parallelism.default: 1
         state.backend.type: hashmap
         state.checkpoints.dir: file:///opt/flink/checkpoints
