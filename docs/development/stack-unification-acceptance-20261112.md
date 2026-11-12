@@ -57,3 +57,5 @@ Kafka/PG 新链路与原因子、回测、恢复专项共 22 passed；包括只�
 正式模式状态增加 Kafka 任务组 lag 和 PG 分发状态；必要迁移缺失、Redis 无容量上限/淘汰职责错误、投影视图缺失均不能 READY。只有 Agent worker 继承配置的模型凭据，其他 worker 清除自定义凭据并使用确定性引擎；统一模式的模型配置/密钥变化会改变不可逆配置指纹。新增 `worker_runtime --supervise` 重启同版、同配置、归属明确的退出子进程；停止时先停止 supervisor，再停止 worker。基础回归 514 passed，290 个范围外节点不计通过。
 
 新增独立 `unified-processing.yaml`，与 `unified-cache.yaml` 配合：Kafka 19197、Flink 8086、缓存 6381、协调 6382，端口仅监听回环，使用独立持久卷和固定 Flink 镜像。原 PG/CH 数据库保留，旧合成 Paper 的 API/worker/feed 继续关闭，其数据库、offset 和时钟不得被本次迁移推进。Compose 展开通过；正式备份、恢复证明、历史回填和实际切换结果随后补记。
+
+部署前复查补齐研究模式订单命令门禁：`EXECUTION_MODE=disabled` 在调用 Broker 前拒绝提交和撤单，保留交易页面及历史查询。PG 持久化与执行开关在任务和 API 两个入口均分离；独立合成 Paper 验收直接使用受控测试适配器。该补充单独验收、提交及 push。

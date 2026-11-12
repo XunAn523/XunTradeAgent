@@ -37,6 +37,17 @@ def test_runtime_does_not_infer_paper_from_postgres(monkeypatch):
     assert all(runtime.required[name] for name in ('postgres','redis','clickhouse','kafka'))
 
 
+@pytest.mark.parametrize('operation',['submit','cancel'])
+async def test_disabled_execution_rejects_commands_before_broker_access(monkeypatch,operation):
+    for key,value in unified().items():monkeypatch.setenv(key,value)
+    from platforms.trading_hub.application.order_service import TradingOrderService
+    from platforms.shared.kernel.errors import TradingOrderValidationError
+    service=TradingOrderService(None)
+    with pytest.raises(TradingOrderValidationError,match='disabled'):
+        if operation=='submit':await service.submit(None)
+        else:await service.cancel('controlled','controlled')
+
+
 async def test_partial_startup_releases_resources(monkeypatch):
     import apps.api.src.main as main
     from types import SimpleNamespace

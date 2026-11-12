@@ -16,6 +16,7 @@ from platforms.trading_hub.domain.models import (
 from platforms.trading_hub.factories.broker_factory import BrokerAdapterFactory
 from platforms.data_hub.application.data_policy import authorize_source
 from platforms.data_hub.domain.data_use import DataUse
+from platforms.shared.runtime.stack import StackSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +56,7 @@ class TradingOrderService:
         return [order.to_dict() for order in await self._brokers.create(broker_id).list_orders()]
 
     async def cancel(self,broker_id,order_id):
+        self._require_execution()
         cancel=getattr(self._brokers.create(broker_id),'cancel',None)
         if cancel is None:
             raise TradingBrokerNotAvailableError('The selected adapter does not support persistent order cancellation')
@@ -72,6 +74,7 @@ class TradingOrderService:
         return order.to_dict() if order is not None else None
 
     async def submit(self, command: SubmitOrder) -> dict[str, object]:
+        self._require_execution()
         adapter = self._brokers.create(command.broker_id)
         capability = adapter.capability()
         if capability.status is not BrokerStatus.ENABLED:
@@ -81,6 +84,12 @@ class TradingOrderService:
                                command.intent.asset_class.value, DataUse.ORDER_INTENT)
         order = await adapter.submit(command.intent)
         return order.to_dict()
+
+    @staticmethod
+    def _require_execution():
+        settings=StackSettings.from_environment()
+        if settings.unified and settings.execution_mode!='paper':
+            raise TradingOrderValidationError('Order commands are disabled in this research deployment')
 
     @staticmethod
     def _validate(intent: OrderIntent, capability: BrokerCapability) -> None:
