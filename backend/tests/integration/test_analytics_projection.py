@@ -205,3 +205,21 @@ async def test_agent_input_series_keeps_archive_and_avoids_new_pg_bar_copy(dispa
         await enqueue_history(store,page_size=1)
         assert await pool.fetchval("select count(*) from core.analytics_projections where kind='agent-input'")==1
     finally:await store.close();await agent.close();await market.close()
+
+
+async def test_long_monthly_history_respects_default_clickhouse_partition_limit(dispatch_environment,tmp_path,monkeypatch):
+    from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputGateway
+    from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+    monkeypatch.setenv('ARTIFACT_LOCAL_DIR',str(tmp_path/'objects'))
+    bars=[bar.to_dict() for bar in AnalysisInputGateway._builtin_replay_bars('EQUITY:CN.SSE:600519',CanonicalTimeframe.MONTH1,240)]
+    assert len({bar['close_time'][:7] for bar in bars})>100
+    store=AnalyticsStore(dispatch_environment)
+    try:
+        identifier,_=await deliver(store,'bars','synthetic-20-year-monthly',{'bars':bars})
+        assert (await store.read_series(identifier))['bars']==bars
+        client=await store.facts._get_client()
+        from uuid import UUID,uuid5
+        events=[uuid5(UUID(identifier),'quality:'+str(index)) for index in range(len(bars))]
+        rows=await asyncio.to_thread(client.query,'select count() from market_data.market_quality_facts_logical_v1 where event_id in {events:Array(UUID)}',parameters={'events':events})
+        assert rows.result_rows[0][0]==240
+    finally:await store.close()

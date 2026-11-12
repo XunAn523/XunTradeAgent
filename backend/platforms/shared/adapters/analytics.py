@@ -289,7 +289,10 @@ class AnalyticsStore:
         context={**body,'_projection_run_id':aggregate_id} if kind=='backtest' else body
         if clock is not None:context={**context,'_projection_clock':clock}
         for table,columns,rows in compatibility_rows(identifier,kind,context,series):
-            if rows:await asyncio.to_thread(client.insert,table,rows,column_names=columns)
+            # A monthly/sparse series can cross hundreds of physical partitions.
+            # At most 100 rows also bounds distinct partitions under CH's default insert limit.
+            for offset in range(0,len(rows),100):
+                await asyncio.to_thread(client.insert,table,rows[offset:offset+100],column_names=columns)
 
     async def close(self):
         await self.repository.close();await self.artifacts.close();await self.facts.close()
