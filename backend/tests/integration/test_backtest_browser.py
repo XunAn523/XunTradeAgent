@@ -42,10 +42,9 @@ async def test_browser_replay_retry_polling_report_and_restart(fresh_database_ur
                         else:
                             await route.continue_()
                     await page.route("**/v1/versioned-backtests",unknown_ack)
-                    await page.goto(app.web_url+"/backtests?view=new")
-                    await page.get_by_label("按 ID 指定历史修订",exact=True).check()
+                    await page.goto(app.web_url+"/backtests")
                     await page.get_by_label("资源 ID",exact=True).fill(str(publication.factor_id))
-                    await page.get_by_label("选择数据快照",exact=True).select_option(f1_fixture.snapshot["snapshot_id"])
+                    await page.get_by_label("数据快照 ID",exact=True).fill(f1_fixture.snapshot["snapshot_id"])
                     await page.get_by_role("button",name="创建回测任务",exact=True).click()
                     await expect(page.get_by_role("status")).to_contain_text("无法连接 API")
                     await page.get_by_role("button",name="创建回测任务",exact=True).click()
@@ -69,9 +68,7 @@ async def test_browser_replay_retry_polling_report_and_restart(fresh_database_ur
                     await expect(page.get_by_test_id("replay-status")).to_contain_text("SUCCEEDED",timeout=45000)
                     await expect(page.get_by_test_id("replay-scope")).to_contain_text("原留出段复现")
                     await expect(page.get_by_text("原成本报告复现：逐项一致",exact=False)).to_be_visible()
-                    await page.get_by_role("button",name="交易",exact=True).click()
                     await expect(page.get_by_role("heading",name="逐笔成交账本",exact=False)).to_be_visible()
-                    await page.get_by_role("button",name="数据与规则",exact=True).click()
                     await expect(page.get_by_text("cash-equity-backtest-v2 / calendar-sampled-metrics-v1",exact=True)).to_be_visible()
                     assert peak <= 1
                     count = polls
@@ -87,7 +84,6 @@ async def test_browser_replay_retry_polling_report_and_restart(fresh_database_ur
                     assert canonical_hash(data['report'])==first['result_hash']
                     await app.restart_api()
                     await page.reload()
-                    await page.get_by_role("button",name="数据与规则",exact=True).click()
                     await expect(page.get_by_text(first["result_hash"],exact=True)).to_be_visible(timeout=15000)
                     await page.screenshot(path=str(directory/"versioned-report.png"),full_page=True)
                     # A genuinely flat replay must show unavailable Sharpe, never a fabricated zero.
@@ -113,13 +109,10 @@ async def test_browser_replay_retry_polling_report_and_restart(fresh_database_ur
                         await route.fulfill(response=response)
                     await page.unroute("**/v1/versioned-backtests/*?include_report=false",slow_progress)
                     await page.route('**/v1/versioned-backtests/'+created[0]+'?include_report=false',stale_response)
-                    await page.get_by_role('button',name='回测列表',exact=True).click()
                     await page.get_by_role('button',name='SUCCEEDED · r'+str(publication.revision)+' · '+created[0][-8:],exact=True).click()
                     await asyncio.wait_for(entered.wait(),timeout=10)
-                    await page.get_by_role('button',name='回测列表',exact=True).click()
                     await page.get_by_role('button',name='SUCCEEDED · r'+str(publication.revision)+' · '+second_id[-8:],exact=True).click()
                     release.set()
-                    await page.get_by_role("button",name="数据与规则",exact=True).click()
                     await expect(page.get_by_text(second["result_hash"],exact=True)).to_be_visible(timeout=15000)
                     await expect(page.get_by_test_id("replay-scope")).to_contain_text('探索回放')
                     assert second_id in page.url

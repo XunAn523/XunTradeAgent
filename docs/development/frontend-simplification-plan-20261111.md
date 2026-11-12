@@ -1,6 +1,6 @@
 # XunTradeAgent 前端精简与研究流程优化方案
 
-日期：2026-11-11。状态：U0–U7 已实施、逐批验收并 push，固定 `22ecc55` 已部署；见[逐批实际验收记录](frontend-simplification-acceptance.md)和[部署交付](frontend-deployment-20261111.md)。
+日期：2026-11-11。状态：**已撤回**。用户于 2026-11-12 否决本版前端效果，现已恢复精简前 `c688d68`，见[回退记录](frontend-rollback-20261112.md)。下文方案及 U0–U7 的[历史测试](frontend-simplification-acceptance.md)、[原部署](frontend-deployment-20261111.md)仅供追溯，不再作为后续默认执行方案。
 
 建议把现有 10 个同级页面组织为 **6 个主要工作入口与 1 个底部系统入口**，围绕“选标的 → 做研究 → 固定版本 → 回测 → Paper 观察”安排操作，同时保留独立的实盘交易页面。优先删除重复展示、重复填写和无任务价值的说明，再统一布局与样式。
 

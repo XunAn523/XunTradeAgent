@@ -1,6 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import './research-simplified.css';
+import {
+  Activity,
+  Bot,
+  CandlestickChart,
+  Check,
+  ChevronDown,
+  CircleDashed,
+  Database,
+  Gauge,
+  Play,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Workflow,
+} from 'lucide-react';
 import {
   type AgentCapability,
   type AgentModelProvider,
@@ -12,7 +26,6 @@ import {
   createAgentRun,
   createAnalysisSnapshot,
   getAgentCapabilities,
-  getAgentRun,
   getAnalysisSnapshotBars,
 } from '../services/agentApi';
 import {
@@ -58,6 +71,32 @@ const stageGroups: Array<{
 ];
 
 const timeframes: CanonicalTimeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
+
+function modelCapabilityBadges(provider: AgentModelProvider | null): Array<{ label: string; title: string; tone: string }> {
+  if (!provider?.capabilities) return [];
+  const { streaming, tool_loop, visible_output } = provider.capabilities;
+  return [
+    {
+      label: streaming === 'REQUIRED' ? 'SSE：必需' : streaming === 'SUPPORTED' ? 'SSE：支持' : '非流式',
+      title: streaming === 'REQUIRED'
+        ? '该模型网关只接受 SSE 流式请求；这不影响当前 API Token 的有效性。'
+        : streaming === 'SUPPORTED' ? '该模型网关支持 SSE 流式输出。' : '该本地规则引擎不发起模型流式请求。',
+      tone: streaming === 'REQUIRED' ? 'required' : streaming === 'NONE' ? 'muted' : 'supported',
+    },
+    {
+      label: tool_loop === 'AVAILABLE' ? '工具循环：可用' : '工具：后端编排',
+      title: tool_loop === 'AVAILABLE'
+        ? '请求未强制 tool_choice:none。当前 MVP 的 market.snapshot 等工具仍由后端受审计编排执行。'
+        : '当前规则引擎的工具调用由后端受审计编排执行。',
+      tone: tool_loop === 'AVAILABLE' ? 'available' : 'muted',
+    },
+    {
+      label: visible_output === 'STREAMED' ? '输出：流式' : '输出：完成后',
+      title: visible_output === 'STREAMED' ? '模型可见的结构化输出会实时写入研究过程。' : '规则引擎在计算结束后写入可审计结果。',
+      tone: visible_output === 'STREAMED' ? 'supported' : 'muted',
+    },
+  ];
+}
 
 function displayInstrument(instrumentId: string): string {
   const parts = instrumentId.split(':');
@@ -115,11 +154,8 @@ function toolDescription(capability: AgentCapability): string {
 }
 
 export default function ResearchRunPage() {
-  const [params, setParams] = useSearchParams();
-  const restoreId = params.get('run');
-  const restored = useRef<string | null>(null);
-  const [view, setView] = useState<'result' | 'evidence' | 'progress' | 'data'>('result');
   const [activeStage, setActiveStage] = useState<StageKey>('diagnosis');
+  const [openTool, setOpenTool] = useState<string | null>(null);
   const [sourceProfiles, setSourceProfiles] = useState<AgentSourceProfile[]>([]);
   const [replayCatalog,setReplayCatalog] = useState<AgentReplayCatalog | null>(null);
   const [capabilities, setCapabilities] = useState<AgentCapability[]>([]);
@@ -132,7 +168,7 @@ export default function ResearchRunPage() {
   const [instrumentSuggestions, setInstrumentSuggestions] = useState<CatalogInstrument[]>([]);
   const [instrumentSuggestionsOpen, setInstrumentSuggestionsOpen] = useState(false);
   const [loadingInstrumentSuggestions, setLoadingInstrumentSuggestions] = useState(false);
-  const [timeframe, setTimeframe] = useState<CanonicalTimeframe>(timeframes.includes(params.get('timeframe') as CanonicalTimeframe) ? params.get('timeframe') as CanonicalTimeframe : '1d');
+  const [timeframe, setTimeframe] = useState<CanonicalTimeframe>('1d');
   const [klineCount, setKlineCount] = useState('300');
   const [objective, setObjective] = useState('评估当前趋势、风险位与可观察的开仓条件。');
   const [dataSnapshotState, setDataSnapshotState] = useState<DataSnapshotState>('ready');
@@ -150,7 +186,6 @@ export default function ResearchRunPage() {
       setRun(latestRun);
       if (terminalRunStates.has(latestRun.state)) {
         setRunningStage(null);
-        setView(current => current === 'progress' ? 'result' : current);
         if (latestRun.decision) setActiveStage('decision');
         if (latestRun.error) {
           const detail = latestRun.error.detail ? `（${latestRun.error.detail}）` : '';
@@ -191,7 +226,7 @@ export default function ResearchRunPage() {
               ? response.active_model_provider_id
               : configuredModels[0]?.provider_id ?? ''
         ));
-        setSource((current) => current || response.sources.find(item => item.provider_id === params.get('provider_id'))?.provider_id || response.sources[0]?.provider_id || '');
+        setSource((current) => current || response.sources[0]?.provider_id || '');
       })
       .catch((error) => {
         if (!request.current()) return;
@@ -212,26 +247,11 @@ export default function ResearchRunPage() {
     return () => requests.cancel('providers');
   }, [requests]);
 
-  useEffect(() => {
-    if (!restoreId || restored.current === restoreId) return;
-    const request = requests.begin('restore-run');
-    cancelRun(); setRun(null); setSnapshot(null); setApiError(null);
-    void getAgentRun(restoreId, request.signal).then(({ run: value }) => {
-      if (!request.current()) return;
-      restored.current = value.run_id;
-      setRun(value); setSnapshot(value.snapshot); setSource(value.snapshot.provider_id);
-      setTimeframe(value.snapshot.timeframe); setInstrumentId(value.snapshot.instrument_id);
-      setInstrumentQuery(displayInstrument(value.snapshot.instrument_id));
-      setDataSnapshotState('validated');
-      void watchRun(value);
-    }).catch(error => { if (request.current()) setApiError(error instanceof Error ? error.message : '无法读取研究记录'); });
-    return () => requests.cancel('restore-run');
-  }, [restoreId, requests, cancelRun, watchRun]);
-
   const sourceProfile = sourceProfiles.find((profile) => profile.provider_id === source) ?? null;
   const selectedModelProvider = modelProviders.find((provider) => provider.provider_id === selectedModelProviderId) ?? null;
   const displayedModelProvider = modelProviders.find((provider) => provider.provider_id === run?.model_provider_id)
     ?? selectedModelProvider;
+  const displayedModelCapabilities = modelCapabilityBadges(displayedModelProvider);
   const instrumentSearchProvider = marketProviders.find((provider) => (
     provider.provider_id === source
     && provider.status === 'ENABLED'
@@ -281,7 +301,7 @@ export default function ResearchRunPage() {
   }, [instrumentQuery, instrumentSearchProvider, replaySelection, replayCatalog, requests]);
 
   useEffect(() => {
-    if (!snapshot || view !== 'data') {
+    if (!snapshot) {
       setSnapshotBars([]);
       setSnapshotBarsState('idle');
       return undefined;
@@ -300,7 +320,7 @@ export default function ResearchRunPage() {
         setSnapshotBarsState('failed');
       });
     return () => requests.cancel('snapshot-bars');
-  }, [snapshot, view, requests]);
+  }, [snapshot, requests]);
 
   const stageStatus = (stage: StageKey): ToolStatus => {
     if (stage === 'diagnosis' && run?.diagnosis) return 'completed';
@@ -318,6 +338,13 @@ export default function ResearchRunPage() {
     [capabilities, selectedGroup.tools],
   );
 
+  const toolStatus = (toolName: string): ToolStatus => {
+    if (toolName === 'market.snapshot' && snapshot) return 'completed';
+    if (toolName === 'price-action-decision' && stageStatus(activeStage) === 'completed') return 'completed';
+    if (isRunning && ((activeStage === 'diagnosis' && toolName === 'price-action-decision') || toolName === 'market.snapshot')) return 'running';
+    return 'pending';
+  };
+
   const resetInputState = () => {
     requests.cancel('snapshot'); requests.cancel('create-run'); requests.cancel('snapshot-bars');
     cancelRun();
@@ -325,8 +352,6 @@ export default function ResearchRunPage() {
     setDataSnapshotState('ready');
     setSnapshot(null);
     setRun(null);
-    restored.current = null;
-    setParams(current => { const next = new URLSearchParams(current); next.delete('run'); return next; }, { replace: true });
     setApiError(null);
   };
 
@@ -336,24 +361,6 @@ export default function ResearchRunPage() {
     setInstrumentQuery(`${formatInstrumentSymbol(instrument.symbol, instrument.venue_id)} · ${instrument.display_name}`);
     resetInputState();
   };
-
-  const contextKey = `${params.get('provider_id') ?? ''}:${params.get('instrument_id') ?? ''}`;
-  const resolvedContext = useRef('');
-  useEffect(() => {
-    const target = params.get('instrument_id');
-    if (restoreId || !target || source !== params.get('provider_id') || resolvedContext.current === contextKey) return;
-    const local = replaySelection ? replayCatalog?.instruments.find(item => item.instrument_id === target) : null;
-    if (local) { resolvedContext.current = contextKey; selectInstrument(local); return; }
-    if (!instrumentSearchProvider) return;
-    const request = requests.begin('context-instrument');
-    void searchMarketInstruments(source, target, undefined, request.signal).then(result => {
-      if (!request.current()) return;
-      const item = result.instruments.find(candidate => candidate.instrument_id === target);
-      if (item) { resolvedContext.current = contextKey; selectInstrument(item); }
-      else setApiError('当前来源未找到传入的标的，请重新选择。');
-    }).catch(error => { if (request.current()) setApiError(error instanceof Error ? error.message : '无法确认研究标的'); });
-    return () => requests.cancel('context-instrument');
-  }, [contextKey, restoreId, source, replaySelection, replayCatalog, instrumentSearchProvider, requests]);
 
   const validateSnapshot = async () => {
     if (!sourceProfile) {
@@ -418,10 +425,7 @@ export default function ResearchRunPage() {
         model_provider_id: selectedModelProviderId || undefined,
       }, request.signal);
       if (!request.current()) return;
-      restored.current = response.run.run_id;
-      setParams(current => { const next = new URLSearchParams(current); next.set('run', response.run.run_id); return next; });
       setRun(response.run);
-      setView('progress');
       setLiveTurnTab('progress');
       void watchRun(response.run);
     } catch (error) {
@@ -450,65 +454,268 @@ export default function ResearchRunPage() {
     return stage === selectedGroup.id || (selectedGroup.id === 'diagnosis' && event.type === 'plan_updated');
   }), [events, selectedGroup.id]);
 
-  return <section className="page page--scroll research-workspace simplified-research">
-    <header className="route-title"><h2>Agent 研究</h2>{run && <span data-testid="agent-run-state">{run.state.toUpperCase()} · {selectedGroup.phase}</span>}</header>
-    <section className="research-panel research-inputs" aria-label="研究配置">
-      <div className="research-form">
-        <label>研究标的<input value={instrumentQuery} aria-label="搜索并选择股票标的" placeholder={replaySelection ? '搜索 600519 或模拟标的名称' : '搜索股票代码或名称'}
-          disabled={dataSnapshotState === 'loading' || !instrumentSelectionEnabled || isRunning || hasUnresolvedRun}
-          onFocus={() => { clearTimeout(blurTimer.current); setInstrumentSuggestionsOpen(true); }}
-          onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => setInstrumentSuggestionsOpen(false), 120); }}
-          onChange={event => { setInstrumentQuery(event.target.value); setInstrumentId(''); setInstrumentSuggestionsOpen(true); resetInputState(); }}
-          onKeyDown={event => { if (event.key === 'Enter' && instrumentSuggestions[0]) { event.preventDefault(); selectInstrument(instrumentSuggestions[0]); } }} />
-          {instrumentSuggestionsOpen && instrumentQuery.trim() && <div className="research-suggestions" role="listbox" aria-label="股票模糊查询结果">{loadingInstrumentSuggestions ? <span>正在查询…</span> : instrumentSuggestions.map(item => <button key={item.instrument_id} type="button" role="option" onMouseDown={event => event.preventDefault()} onClick={() => selectInstrument(item)}>{formatInstrumentSymbol(item.symbol, item.venue_id)} · {item.display_name}</button>)}</div>}
-        </label>
-        <label>周期<select aria-label="研究周期" value={timeframe} disabled={isRunning || hasUnresolvedRun || dataSnapshotState === 'loading'} onChange={event => { setTimeframe(event.target.value as CanonicalTimeframe); resetInputState(); }}>{timeframes.map(item => <option key={item}>{item}</option>)}</select></label>
-      </div>
-      <label className="research-objective">研究目标<textarea value={objective} disabled={isRunning || hasUnresolvedRun} onChange={event => setObjective(event.target.value)} placeholder="输入本次研究目标；将随创建回合请求提交到后端" rows={2} /></label>
-      <details className="analysis-settings"><summary>分析设置 · {selectedModelProvider?.model ?? selectedModelProviderId} · {source}</summary>
-        <div className="research-form">
-          <label>数据来源<select aria-label="研究数据来源" value={source} disabled={isRunning || hasUnresolvedRun || dataSnapshotState === 'loading'} onChange={event => { setSource(event.target.value); setInstrumentId(''); setInstrumentQuery(''); resetInputState(); }}>{sourceProfiles.map(item => <option key={item.provider_id} value={item.provider_id}>{item.provider_id === replayCatalog?.provider_id ? '内置模拟数据' : item.provider_id}</option>)}</select></label>
-          <label>下一次分析模型<select aria-label="Agent 分析模型" value={selectedModelProviderId} disabled={isRunning || hasUnresolvedRun || !modelProviders.length} onChange={event => setSelectedModelProviderId(event.target.value)}>{modelProviders.map(item => <option key={item.provider_id} value={item.provider_id}>{item.model ? `${item.provider_id} · ${item.model}` : item.provider_id}</option>)}</select></label>
-          <label>K 线数量<input aria-label="获取K线数量" type="number" min="1" max="5000" value={klineCount} disabled={isRunning || hasUnresolvedRun || dataSnapshotState === 'loading'} onChange={event => { setKlineCount(event.target.value); resetInputState(); }} /></label>
+  return (
+    <section className="research-page">
+      <header className="route-title"><h2>Agent 研究</h2></header>
+      <div className="research-controlbar research-controlbar--page" aria-label="研究分析控制">
+        <div className="research-controlbar__content">
+          <label className="research-source-select">
+            <Database size={14} />
+            <select value={source} onChange={(event) => { setSource(event.target.value); setInstrumentId(''); setInstrumentQuery(''); setInstrumentSuggestionsOpen(false); resetInputState(); }} aria-label="研究数据来源" disabled={dataSnapshotState === 'loading'}>
+              {sourceProfiles.length === 0 && <option value="">读取后端数据源…</option>}
+              {sourceProfiles.map((profile) => <option key={profile.provider_id} value={profile.provider_id}>{profile.provider_id} · {profile.provider_id===replayCatalog?.provider_id ? '内置模拟数据' : profile.source_profile}</option>)}
+            </select>
+          </label>
+          <label className="research-model-select" title="模型列表来自后端已配置凭据的 Provider；切换仅影响下一次分析。">
+            <Sparkles size={14} />
+            <span>模型</span>
+            <select
+              value={selectedModelProviderId}
+              onChange={(event) => setSelectedModelProviderId(event.target.value)}
+              aria-label="Agent 分析模型"
+              disabled={isRunning || modelProviders.length === 0}
+            >
+              {modelProviders.length === 0 && <option value="">未发现已配置模型</option>}
+              {modelProviders.map((provider) => (
+                <option key={provider.provider_id} value={provider.provider_id}>
+                  {provider.model ? `${provider.provider_id} · ${provider.model}` : provider.provider_id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className={`research-model-status${displayedModelProvider?.provider_id === 'deterministic' ? ' is-local' : ''}`} title={displayedModelProvider?.base_url ?? '后端模型状态'}>
+            <i />
+            {run?.model_provider_id ? `本次：${run.model_provider_id}` : displayedModelProvider ? `当前：${displayedModelProvider.provider_id}` : '模型目录加载中'}
+          </span>
+          {displayedModelCapabilities.length > 0 && (
+            <div className="research-model-capabilities" aria-label="当前模型能力">
+              {displayedModelCapabilities.map((capability) => (
+                <span key={capability.label} className={`research-model-capability research-model-capability--${capability.tone}`} title={capability.title}>
+                  {capability.label}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="research-instrument-picker">
+            <label className="research-instrument-input" title="搜索并选择可由当前数据源检索的股票标的">
+              <Search size={14} />
+              <input
+                value={instrumentQuery}
+                onFocus={() => { clearTimeout(blurTimer.current); setInstrumentSuggestionsOpen(true); }}
+                onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => setInstrumentSuggestionsOpen(false), 120); }}
+                onChange={(event) => {
+                  setInstrumentQuery(event.target.value);
+                  setInstrumentId('');
+                  setInstrumentSuggestionsOpen(true);
+                  resetInputState();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || !instrumentSuggestions[0]) return;
+                  event.preventDefault();
+                  selectInstrument(instrumentSuggestions[0]);
+                }}
+                placeholder={replaySelection ? '搜索 600519 或模拟标的名称' : instrumentSearchProvider ? '搜索股票代码或名称' : '当前数据源不支持标的搜索'}
+                aria-label="搜索并选择股票标的"
+                aria-autocomplete="list"
+                aria-expanded={instrumentSuggestionsOpen && instrumentSelectionEnabled}
+                disabled={dataSnapshotState === 'loading' || !instrumentSelectionEnabled}
+              />
+            </label>
+            {instrumentSuggestionsOpen && instrumentSelectionEnabled && instrumentQuery.trim() && <div className="research-instrument-suggestions" role="listbox" aria-label="股票模糊查询结果">
+              {loadingInstrumentSuggestions ? <p>正在查询标的目录…</p> : instrumentSuggestions.length ? instrumentSuggestions.map((instrument) => <button key={instrument.instrument_id} type="button" role="option" onMouseDown={(event) => event.preventDefault()} onClick={() => selectInstrument(instrument)}>
+                <strong>{formatInstrumentSymbol(instrument.symbol, instrument.venue_id)}</strong><span>{instrument.display_name}</span><small>{instrument.venue_id} · {instrument.quote_currency}</small>
+              </button>) : <p>当前来源未找到匹配的股票标的。</p>}
+            </div>}
+          </div>
+          <button type="button" className={`research-data-button${dataSnapshotState === 'validated' ? ' is-validated' : ''}`} onClick={validateSnapshot} disabled={dataSnapshotState === 'loading' || !sourceProfile} title="获取并验证当前数据快照">
+            {dataSnapshotState === 'validated' ? <Check size={14} /> : <RefreshCw size={14} className={dataSnapshotState === 'loading' ? 'is-spinning' : ''} />}
+            {dataSnapshotState === 'loading' ? '验证中' : dataSnapshotState === 'validated' ? '已验证' : '获取/验证'}
+          </button>
+          <div className="research-timeframes" aria-label="K线周期">
+            {timeframes.map((item) => <button key={item} type="button" className={item === timeframe ? 'is-active' : ''} onClick={() => { setTimeframe(item); resetInputState(); }} disabled={dataSnapshotState === 'loading'}>{item}</button>)}
+          </div>
+          <label className={`research-bar-count-input${hasValidKlineCount ? '' : ' is-invalid'}`} title="输入需要获取的K线根数（1–5000）">
+            <span>K线</span>
+            <input type="number" min="1" max="5000" step="1" inputMode="numeric" value={klineCount} onChange={(event) => { setKlineCount(event.target.value); resetInputState(); }} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
+            <span>根</span>
+          </label>
+          <button type="button" className="primary-button research-run-button" onClick={runAnalysis} disabled={!canStart} title={!snapshot ? '请先获取并验证数据' : !objective.trim() ? '请填写研究目标' : undefined}>
+            {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
+            {isRunning ? '分析中' : '开始分析'}
+          </button>
+          {hasUnresolvedRun && <button type="button" className="research-data-button" onClick={() => { if (run) { setApiError(null); void watchRun(run); } }}>重试读取进度</button>}
+          <span className={`research-run-gate${canStart ? ' is-ready' : ''}`}>{runReadiness}</span>
         </div>
-        <p>模型与来源的修改用于下一次分析。获取数据不会自动调用模型。</p>
-      </details>
-      <div className="research-actions">
-        <button className={snapshot ? 'secondary-button' : 'primary-button'} type="button" disabled={isRunning || hasUnresolvedRun || dataSnapshotState === 'loading' || !sourceProfile || !instrumentId} onClick={validateSnapshot}>{dataSnapshotState === 'loading' ? '验证中' : snapshot ? '已验证' : '获取/验证'}</button>
-        <button className={snapshot ? 'primary-button' : 'secondary-button'} type="button" disabled={!canStart} onClick={runAnalysis}>{isRunning ? '分析中' : '开始分析'}</button>
-        {hasUnresolvedRun && <button type="button" onClick={() => { if (run) { setApiError(null); void watchRun(run); } }}>重试读取进度</button>}
-        <span>{runReadiness}</span>
+      </div>
+
+      {replaySelection && <p className="research-replay-banner" data-testid="research-replay-banner" role="status">模拟数据 · 内置 600519 回放，仅用于研究功能验证。</p>}
+      <div className="research-layout research-layout--workbench">
+        <main className="research-analysis-pane">
+          <header className="research-analysis-pane__header">
+            <div><span className="eyebrow">ANALYSIS FLOW</span><strong>研究过程</strong></div>
+            <div className="research-context-meter" title="后端快照状态">
+              <span>快照</span>
+              <i><b style={{ width: snapshot ? '100%' : '0%' }} /></i>
+              <strong>{snapshot ? `${snapshot.closed_bar_count} 根已闭合` : '未获取'}</strong>
+            </div>
+          </header>
+
+          <nav className="research-stage-rail" aria-label="分析阶段">
+            {stageGroups.map((group, index) => {
+              const status = stageStatus(group.id);
+              const isActive = activeStage === group.id;
+              return (
+                <button key={group.id} type="button" className={`research-stage-tab research-stage-tab--${status}${isActive ? ' is-active' : ''}`} onClick={() => setActiveStage(group.id)}>
+                  <span className="research-stage-tab__number">{status === 'completed' ? <Check size={14} /> : status === 'running' ? <CircleDashed size={14} /> : index + 1}</span>
+                  <span><small>{group.phase}</small><strong>{group.title}</strong><em>{status === 'completed' ? '后端已归档' : status === 'running' ? '后端执行中' : '等待后端输入'}</em></span>
+                  {index < stageGroups.length - 1 && <i className="research-stage-tab__line" />}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="research-stream">
+            <section className={`research-stage-card${stageStatus(selectedGroup.id) === 'running' || activeReasoningNodes.length > 0 ? ' is-reasoning-focus' : ''}`}>
+              <header>
+                <div className="research-stage-card__icon"><Activity size={17} /></div>
+                <div><span>{selectedGroup.phase} · {selectedGroup.title}</span><h3>{selectedGroup.subtitle}</h3></div>
+                <span className={`research-stage-card__status research-stage-card__status--${stageStatus(selectedGroup.id)}`}>{stageStatus(selectedGroup.id) === 'completed' ? <><Check size={13} /> 已完成</> : stageStatus(selectedGroup.id) === 'running' ? <><CircleDashed size={13} /> 分析中</> : '等待执行'}</span>
+              </header>
+
+              {selectedGroup.id === 'diagnosis' ? (
+                <div className="research-diagnosis-grid">
+                  <article><span>趋势结构</span><strong>{run?.diagnosis?.trend.label ?? '—'}</strong><p>{run?.diagnosis?.market_structure ?? '完成快照验证并启动研究后显示。'}</p></article>
+                  <article><span>波动状态</span><strong>{run?.diagnosis?.volatility.label ?? '—'}</strong><p>{run?.diagnosis ? `ATR 14：${run.diagnosis.volatility.atr_14}` : '仅以已闭合 K 线计算。'}</p></article>
+                  <article><span>数据快照</span><strong>{snapshot ? `${snapshot.source_profile} · ${snapshot.replayability}` : '—'}</strong><p>{snapshot ? `${snapshot.provider_id} · ${snapshot.cache_state} · ${snapshot.quality_status}` : '尚未从后端获取。'}</p></article>
+                </div>
+              ) : (
+                <div className="research-decision-brief">
+                  <div><span>策略立场</span><strong>{run?.decision?.stance ?? '—'}</strong><p>{run ? '来自后端 Stage 2 决策记录。' : '尚未生成决策。'}</p></div>
+                  <div><span>保护语义</span><strong>{run?.signal?.protection_mode ?? '—'}</strong><p>{run?.signal ? `止损字段：${run.signal.stop_loss_price ?? '未设置'}；止盈可选。` : '尚未生成信号。'}</p></div>
+                </div>
+              )}
+
+              <section className="research-reasoning-card" aria-label="可审计分析过程">
+                <header>
+                  <span><Workflow size={14} /> 可审计分析过程</span>
+                  <small>仅使用已闭合 K 线；展示模型显式输出与后端校验后的依据</small>
+                </header>
+                {activeReasoningNodes.length > 0 ? (
+                  <div className="research-reasoning-list">
+                    {activeReasoningNodes.map((node, index) => (
+                      <article key={`${node.node_id}-${index}`}>
+                        <span>{node.node_id}{node.bar_range ? ` · ${node.bar_range}` : ''}</span>
+                        <strong>{node.question}</strong>
+                        <p><b>结论</b>{node.answer}</p>
+                        <p><b>依据</b>{node.reason}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="research-reasoning-card__empty">
+                    {stageStatus(selectedGroup.id) === 'running' ? '正在等待本阶段模型/规则引擎返回可校验的分析依据…' : '完成本阶段后，将显示逐项证据、引用 K 线范围与决策理由。'}
+                  </p>
+                )}
+                {activeStageOutput && (
+                  <details className="research-structured-output">
+                    <summary>查看本阶段完整结构化输出</summary>
+                    <pre>{JSON.stringify(activeStageOutput, null, 2)}</pre>
+                  </details>
+                )}
+              </section>
+
+              <div className="research-tool-list">
+                {visibleCapabilities.length === 0 && <p className="research-empty-state">正在读取后端能力目录，或当前阶段没有已注册工具。</p>}
+                {visibleCapabilities.map((capability, index) => {
+                  const status = toolStatus(capability.name);
+                  const isOpen = openTool === capability.name;
+                  return (
+                    <article className={`research-tool-row research-tool-row--${status}`} key={capability.name}>
+                      <button type="button" onClick={() => setOpenTool(isOpen ? null : capability.name)}>
+                        <span className="research-tool-row__state">{status === 'completed' ? <Check size={13} /> : status === 'running' ? <CircleDashed size={13} /> : index + 1}</span>
+                        <span className="research-tool-row__copy"><small>{capability.kind === 'skill' ? 'Skill' : 'MCP'}</small><strong>{capability.name}</strong></span>
+                        <span className="research-tool-row__label">{capability.status === 'reserved' ? '预留' : '已注册'}</span>
+                        <ChevronDown size={15} className={isOpen ? 'is-rotated' : ''} />
+                      </button>
+                      {isOpen && <p>{toolDescription(capability)}</p>}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            <div className="research-secondary-grid">
+              <section className="research-kline-card research-kline-card--snapshot" aria-label="Agent 输入快照 K 线">
+                <header>
+                  <span><CandlestickChart size={15} /> 输入快照 K 线</span>
+                  <small>{snapshot ? `${displayTarget} · ${snapshot.timeframe} · ${snapshot.closed_bar_count} 根已闭合` : '等待后端快照'}</small>
+                </header>
+                {!snapshot && <p className="research-empty-state">获取并验证数据后，显示本次 Agent 使用的真实规范 K 线。</p>}
+                {snapshot && snapshotBarsState === 'loading' && <p className="research-empty-state">正在读取 Agent 输入快照中的 K 线…</p>}
+                {snapshot && snapshotBarsState === 'failed' && <p className="research-empty-state">无法读取该 Agent 快照的 K 线；请重新获取并验证数据。</p>}
+                {snapshot && snapshotBarsState === 'ready' && snapshotBars.length > 0 && <InteractiveCandlestickChart
+                  compact
+                  bars={snapshotBars}
+                  name={displayTarget}
+                  symbol={snapshot.instrument_id}
+                  timeframe={snapshot.timeframe}
+                  quoteCurrency={snapshotBars.at(-1)?.price_currency ?? 'CNY'}
+                />}
+              </section>
+
+            <section className="research-live-turn-card" aria-label="Agent 实时分析回合">
+              <header className="research-live-turn-card__header">
+                <span><Bot size={15} /> Agent 实时分析回合</span>
+                <small>{isRunning ? 'LIVE' : run ? run.state.toUpperCase() : 'WAITING'} · {selectedGroup.phase}</small>
+              </header>
+              <nav className="research-live-turn-tabs" aria-label="分析回合视图">
+                <button type="button" className={liveTurnTab === 'progress' ? 'is-active' : ''} onClick={() => setLiveTurnTab('progress')}>运行过程</button>
+                <button type="button" className={liveTurnTab === 'output' ? 'is-active' : ''} onClick={() => setLiveTurnTab('output')}>模型输出</button>
+                <button type="button" className={liveTurnTab === 'evidence' ? 'is-active' : ''} onClick={() => setLiveTurnTab('evidence')}>可审计依据</button>
+              </nav>
+              <div className="research-live-turn-card__body">
+                {streamWarning && <p role="status">{streamWarning}</p>}
+                {truncated && <p role="status">当前显示最近的事件窗口；完整审计记录保留在后端。</p>}
+                {liveTurnTab === 'progress' && <ol className="research-live-log" aria-live="polite">
+                  {activeStageEvents.length === 0 && <li className="research-live-log__empty">创建回合后，这里会按后端真实事件显示快照、工具、模型阶段与校验状态。</li>}
+                  {activeStageEvents.slice(-18).map((event) => <li key={event.event_id} data-event-id={event.event_id} className={`research-live-log__item research-live-log__item--${event.type}`}>
+                    <time>{new Date(event.timestamp).toLocaleTimeString('zh-CN', { hour12: false })}</time>
+                    <div><span>{streamLabel(event)}</span><p>{eventText(event)}</p></div>
+                  </li>)}
+                  {isRunning && <li className="research-live-log__item research-live-log__item--waiting"><time>LIVE</time><div><span>后端事件流</span><p>正在接收模型与工具的实时状态…</p></div></li>}
+                </ol>}
+                {liveTurnTab === 'output' && <div className="research-live-output">
+                  <header><span>{selectedGroup.phase} · {selectedGroup.title}</span><small>{activeStageOutput ? 'VALIDATED' : activeModelOutput ? (isRunning ? 'STREAMING' : 'PARTIAL') : 'WAITING'}</small></header>
+                  {activeModelOutput
+                    ? <pre aria-live="polite">{activeModelOutput}</pre>
+                    : <p>模型将以 SSE 连续返回本阶段的可见结构化输出；完成后会由后端做语义校验。</p>}
+                </div>}
+                {liveTurnTab === 'evidence' && <div className="research-live-evidence">
+                  <header><span>已验证依据</span><small>不展示模型隐藏推理</small></header>
+                  {activeReasoningNodes.length === 0
+                    ? <p>阶段完成后，将显示经后端校验的结论、K 线引用范围和依据。</p>
+                    : <ol>{activeReasoningNodes.map((node, index) => <li key={`${node.node_id}-${index}`}><span>{node.node_id}{node.bar_range ? ` · ${node.bar_range}` : ''}</span><strong>{node.question}</strong><p>{node.answer}</p><small>{node.reason}</small></li>)}</ol>}
+                </div>}
+              </div>
+            </section>
+            </div>
+          </div>
+
+          <section className="research-composer" aria-label="研究目标">
+            <textarea value={objective} onChange={(event) => setObjective(event.target.value)} placeholder="输入本次研究目标；将随创建回合请求提交到后端" rows={1} />
+            <div><span>目标会写入后端研究回合；每次新分析会产生独立的审计记录。</span></div>
+          </section>
+        </main>
+
+        <aside className="decision-pane decision-pane--workbench">
+          <header className="decision-pane__header"><div><span className="eyebrow">DECISION REVIEW</span><strong>决策审阅</strong></div><span className="status-chip status-chip--success"><Check size={13} /> {run?.signal?.status === 'observation_only' ? '观察性' : run ? '可审阅' : '待分析'}</span></header>
+          <section className="decision-score-card"><div><span>市场诊断置信度</span><strong>{run?.diagnosis?.confidence ?? '—'}<small>/100</small></strong></div><div><span>交易决策置信度</span><strong>{run?.decision?.confidence ?? '—'}<small>/100</small></strong></div></section>
+          <section className="decision-diagnosis-card"><header><Gauge size={15} /><span>市场诊断摘要</span></header><dl><div><dt>方向</dt><dd className={run?.diagnosis?.trend.direction === 'BEARISH' ? 'is-loss' : 'is-profit'}>{run?.diagnosis?.trend.label ?? '—'}</dd></div><div><dt>支撑</dt><dd>{run?.diagnosis?.key_levels.support ?? '—'}</dd></div><div><dt>波动</dt><dd>{run?.diagnosis?.volatility.label ?? '—'}</dd></div></dl></section>
+          <section className="decision-trace-card"><header><Workflow size={15} /><span>准入路径</span></header>{run?.decision?.decision_trace?.length ? run.decision.decision_trace.slice(-4).map((node, index, nodes) => <div className="decision-trace-node" key={`${node.node_id}-${index}`}><span>{node.node_id}</span><strong>{node.question} · {node.answer}</strong>{index < nodes.length - 1 && <i />}</div>) : <p className="research-empty-state">尚未生成后端决策树。</p>}</section>
+          <section className="standard-signal-card"><header><span><Sparkles size={14} /> 标准 TradeSignal</span><small>{run?.signal?.status ?? '未生成'}</small></header><div className="standard-signal-card__direction"><span>倾向</span><strong>{run?.signal?.trade_action ?? '—'}</strong></div><dl><div><dt>标的</dt><dd>{run?.signal?.instrument_id ?? '—'}</dd></div><div><dt>入场参考</dt><dd>{run?.signal?.entry_price ?? '—'}</dd></div><div><dt>止损价格</dt><dd className="is-loss">{run?.signal ? run.signal.stop_loss_price ?? '未设置（NO_STOP）' : '—'}</dd></div><div><dt>止盈价格</dt><dd>{run?.signal?.take_profits?.[0] ?? '—'} <small>可选</small></dd></div></dl></section>
+          <div className="audit-card"><ShieldAlert size={17} /><div><strong>{run?.signal ? `风险预算 ${run.signal.risk_budget.currency} ${run.signal.risk_budget.amount}` : '未创建信号'}</strong><p>{apiError ?? (run?.signal?.status === 'observation_only' ? '该实时来源仅支持观察性分析，订单路径已禁用。' : run ? '研究信号尚未进入交易中台。' : '等待后端快照与研究回合。')}</p></div></div>
+        </aside>
       </div>
     </section>
-    {(replaySelection || run?.snapshot.fixture_version) && <p className="research-replay-banner" data-testid="research-replay-banner" role="status">模拟数据 · 内置 600519 回放，仅用于研究功能验证。</p>}
-    {apiError && <p className="research-error" role="alert">{apiError}</p>}
-    {!run && <p className="research-start-hint">{snapshot ? `已冻结 ${snapshot.closed_bar_count} 根闭合 K 线，可开始分析。` : '选择标的并准备数据，开始一次研究。'}</p>}
-    {run && <>
-      <p className="run-context">本次使用：{run.model_provider_id} · {run.snapshot.provider_id} · {run.snapshot.instrument_id} · {run.snapshot.timeframe} · {run.snapshot.closed_bar_count > 0 ? `${run.snapshot.closed_bar_count} 根` : '已冻结输入'}</p>
-      <nav className="research-actions" aria-label="研究结果视图">{([['result', '结论'], ['evidence', '依据'], ['progress', '过程'], ['data', '数据']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</nav>
-      {view === 'result' && <section className="research-panel" aria-label="研究结论">
-        <h3>{run.decision?.stance ?? (isRunning ? '分析进行中' : '研究尚无完整结论')}</h3>
-        <p>{run.diagnosis?.market_structure}</p>
-        {run.diagnosis && <dl className="research-facts"><div><dt>趋势</dt><dd>{run.diagnosis.trend.label}</dd></div><div><dt>波动</dt><dd>{run.diagnosis.volatility.label}</dd></div><div><dt>支撑 / 阻力</dt><dd>{run.diagnosis.key_levels.support} / {run.diagnosis.key_levels.resistance}</dd></div></dl>}
-        {run.signal && <><h4>风险与观察条件 · {run.signal.status}</h4><dl className="research-facts"><div><dt>倾向</dt><dd>{run.signal.trade_action}</dd></div><div><dt>参考价</dt><dd>{run.signal.entry_price ?? '—'}</dd></div><div><dt>止损</dt><dd>{run.signal.stop_loss_price ?? '未设置（NO_STOP）'}</dd></div><div><dt>止盈</dt><dd>{run.signal.take_profits[0] ?? '—'}</dd></div><div><dt>风险预算</dt><dd>{run.signal.risk_budget.currency} {run.signal.risk_budget.amount}</dd></div></dl><p>{run.signal.status === 'observation_only' ? '仅供观察，当前来源不能进入订单路径。' : '研究信号尚未进入交易中台。'}</p></>}
-        <button type="button" onClick={() => setView('evidence')}>查看分析依据</button>
-      </section>}
-      {(view === 'evidence' || view === 'progress') && <section className="research-panel">
-        <nav className="research-actions" aria-label="分析阶段">{stageGroups.map(group => <button key={group.id} type="button" aria-pressed={activeStage === group.id} onClick={() => setActiveStage(group.id)}>{group.phase} · {group.title} · {stageStatus(group.id) === 'completed' ? '完成' : stageStatus(group.id) === 'running' ? '运行中' : '等待'}</button>)}</nav>
-        {view === 'evidence' ? <section aria-label="可审计依据">{activeReasoningNodes.length ? <ol>{activeReasoningNodes.map(node => <li key={node.node_id}><strong>{node.question}</strong><p>{node.answer}</p><p>{node.reason}</p><small>{node.node_id} {node.bar_range}</small></li>)}</ol> : <p>阶段完成后显示经校验的分析依据。</p>}</section> : <>
-          {streamWarning && <p role="status">{streamWarning}</p>}{truncated && <p>当前展示最近事件，完整记录保留在后端。</p>}
-          <ol className="research-live-log">{activeStageEvents.map(event => <li key={event.event_id} data-event-id={event.event_id}><time>{new Date(event.timestamp).toLocaleTimeString('zh-CN')}</time><span>{streamLabel(event)}</span><p>{eventText(event)}</p></li>)}</ol>
-        </>}
-        <details><summary>技术详情</summary><button type="button" onClick={() => setLiveTurnTab('output')}>模型输出</button>{liveTurnTab === 'output' && <><p>{activeStageOutput ? 'VALIDATED' : isRunning ? 'STREAMING' : 'PARTIAL'}</p><pre>{activeModelOutput}</pre></>}
-          <p>模型自报置信度：{activeStage === 'diagnosis' ? run.diagnosis?.confidence : run.decision?.confidence} / 100，非收益概率。</p>
-          <p>模型能力：{JSON.stringify(displayedModelProvider?.capabilities ?? {})}</p>
-          {visibleCapabilities.map(capability => <p key={capability.name}>{capability.name} · {toolDescription(capability)}</p>)}
-        </details>
-      </section>}
-      {view === 'data' && <section className="research-panel"><h3>本次冻结输入</h3>
-        {snapshotBarsState === 'ready' && snapshotBars.length ? <InteractiveCandlestickChart compact bars={snapshotBars} name={displayTarget} symbol={run.snapshot.instrument_id} timeframe={run.snapshot.timeframe} quoteCurrency={snapshotBars[0]?.price_currency ?? 'CNY'} /> : <p>{snapshotBarsState === 'failed' ? '快照图表读取失败，请重读本次运行。' : '正在读取冻结数据…'}</p>}
-        <details><summary>数据证明</summary><pre>{JSON.stringify(run.snapshot, null, 2)}</pre></details>
-      </section>}
-    </>}
-  </section>;
+  );
 }

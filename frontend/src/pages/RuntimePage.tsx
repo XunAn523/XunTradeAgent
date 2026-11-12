@@ -16,7 +16,6 @@ const neverEnds = () => false;
 
 export default function RuntimePage() {
   const [params, setParams] = useSearchParams();
-  const [recoveryOpen, setRecoveryOpen] = useState(Boolean(params.get('replay')));
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Delivery | null>(null);
   const [reason, setReason] = useState('');
@@ -24,7 +23,7 @@ export default function RuntimePage() {
   const [notice, setNotice] = useState('选择隔离记录并说明已完成的修复，再提交恢复请求。');
   const command = useRef<AbortController | null>(null);
   const runtime = useTaskPolling('runtime', getRuntime, neverEnds);
-  const deliveries = useTaskPolling(recoveryOpen && runtime.value?.mode && runtime.value.mode !== 'LOCAL_DEMO' ? String(offset) : null, getDeliveries, neverEnds);
+  const deliveries = useTaskPolling(runtime.value?.mode && runtime.value.mode !== 'LOCAL_DEMO' ? String(offset) : null, getDeliveries, neverEnds);
   const replay = useTaskPolling(params.get('replay'), getConsumerReplay, replayEnded);
   const flink = runtime.value?.dependencies.find((item) => item.dependency === 'flink')?.job;
   useEffect(() => () => command.current?.abort(), []);
@@ -52,19 +51,6 @@ export default function RuntimePage() {
     <section className="research-panel"><h3>运行状态</h3>
       <p data-testid="runtime-status">{runtime.value ? `${runtime.value.status === 'ready' ? '已就绪' : '尚未就绪'} · ${runtime.value.mode}` : '正在读取状态…'}</p>
       <p>更新时间：{runtime.value?.checked_at ?? '—'}</p>
-      <section aria-label="系统异常" className="runtime-issues">
-        {runtime.value?.dependencies.filter(item => item.required && item.state !== 'UP').map(item => <p key={item.dependency}>{item.dependency} · {item.state} · {item.error_class ?? '请查看依赖详情'}</p>)}
-        {runtime.value?.workers.filter(item => item.required && item.state !== 'READY').map(item => <p key={item.component}>{workerNames[item.component] ?? item.component} · {item.state} · {item.error_class ?? '请查看服务详情'}</p>)}
-        {Object.entries(runtime.value?.queues ?? {}).map(([name, queue]) => {
-          const worker = { outbox: 'outbox-publisher', consumption: 'paper-matching', replays: 'consumer-replay', strategies: 'paper-matching' }[name];
-          if (!runtime.value?.workers.some(item => item.component === worker && item.required)) return null;
-          if (queue === null) return <p key={name}>{queueNames[name]} · 观测未知</p>;
-          const issues = ['dead', 'expired_leases', 'unresolved_quarantine', 'failed', 'quarantined'].filter(key => typeof queue[key] === 'number' && Number(queue[key]) > 0);
-          return issues.length ? <p key={name}>{queueNames[name]} · {issues.map(key => `${labels[key]} ${queue[key]}`).join('；')}</p> : null;
-        })}
-        {runtime.value?.status === 'ready' && <p>当前模式的必要服务已就绪。</p>}
-      </section>
-      <details><summary>服务与依赖详情</summary>
       <div className="research-table"><table><thead><tr><th>依赖</th><th>状态</th><th>响应（毫秒）</th><th>原因</th></tr></thead><tbody>
         {runtime.value?.dependencies.map((item) => <tr key={item.dependency}><td>{item.dependency}</td><td>{item.required ? item.state : '当前模式不需要'}</td><td>{item.latency_ms ?? '—'}</td><td>{item.error_class ?? '—'}</td></tr>)}
       </tbody></table></div>
@@ -72,18 +58,16 @@ export default function RuntimePage() {
       <div className="research-table"><table><thead><tr><th>服务</th><th>状态</th><th>最近心跳距今（秒）</th><th>原因</th></tr></thead><tbody>
         {runtime.value?.workers.map((item) => <tr key={item.component}><td>{workerNames[item.component] ?? item.component}</td><td>{item.required ? item.state : `${item.state}（可选）`}</td><td>{item.age_seconds == null ? '—' : item.age_seconds.toFixed(1)}</td><td>{item.error_class ?? '—'}</td></tr>)}
       </tbody></table></div>
-      </details>
     </section>
-    {Object.entries(runtime.value?.queues ?? {}).map(([name, queue]) => <details className="research-panel" key={name}><summary>{queueNames[name]}</summary>
+    {Object.entries(runtime.value?.queues ?? {}).map(([name, queue]) => <section className="research-panel" key={name}><h3>{queueNames[name]}</h3>
       {queue === null ? <p>状态未知，等待数据库恢复后读取。</p> : <dl className="research-facts">{Object.entries(queue).map(([key, value]) => <div key={key}><dt>{labels[key] ?? key}</dt><dd>{value ?? '—'}</dd></div>)}</dl>}
-    </details>)}
-    <details className="research-panel"><summary>Kafka 消费进度</summary>
+    </section>)}
+    <section className="research-panel"><h3>Kafka 消费进度</h3>
       {runtime.value?.streams == null ? <p>尚无流观测；依赖不可用时不能当作零滞后。</p> : runtime.value.streams.length === 0 ? <p>当前模式不需要行情消费进度。</p> : runtime.value.streams.map((stream) => <section key={stream.component}><h4>{stream.component} · {stream.topic}</h4><p>{stream.state} · 待处理记录：{stream.lag_records ?? '未知'}</p>
         <div className="research-table"><table><thead><tr><th>分区</th><th>状态</th><th>保留起点</th><th>末尾</th><th>已提交位置</th><th>滞后</th></tr></thead><tbody>{stream.partitions.map((partition) => <tr key={partition.partition}><td>{partition.partition}</td><td>{partition.state}</td><td>{partition.beginning_offset}</td><td>{partition.end_offset}</td><td>{partition.committed_offset ?? '未知'}</td><td>{partition.lag_records ?? '未知'}</td></tr>)}</tbody></table></div>
       </section>)}
-    </details>
-    <details className="research-panel" open={recoveryOpen} onToggle={event => setRecoveryOpen(event.currentTarget.open)}><summary>行情隔离记录</summary>
-      {recoveryOpen && <>
+    </section>
+    <section className="research-panel"><h3>行情隔离记录</h3>
       {runtime.value?.mode === 'LOCAL_DEMO' ? <p>本地演示模式未启用持久化恢复。</p> : <>
         {deliveries.error && <p role="alert" className="research-error">{deliveries.error}</p>}
         <div className="research-table"><table><thead><tr><th>隔离时间</th><th>原因</th><th>分区 / 位置</th><th>最近恢复</th><th>操作</th></tr></thead><tbody>
@@ -101,7 +85,6 @@ export default function RuntimePage() {
       {replay.value && <p data-testid="consumer-replay-status">恢复状态：{replay.value.state} · 尝试 {replay.value.attempt_count}/{replay.value.max_attempts} · {replay.value.error_class ?? '—'}</p>}
       {replay.error && <p role="alert" className="research-error">{replay.error}</p>}
       <p role="status">{notice}</p>
-      </>}
-    </details>
+    </section>
   </section>;
 }

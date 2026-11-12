@@ -64,12 +64,6 @@ def test_replay_snapshot_runs_two_stage_agent_and_replays_sse(monkeypatch) -> No
         assert run_response.status_code == 200
         payload = run_response.json()
         assert payload["created"] is True
-        catalogue = client.get('/v1/workspaces/local-default/runs?limit=1').json()
-        assert catalogue['total'] == 1 and len(catalogue['items']) == 1
-        assert catalogue['items'][0]['run_id'] == payload['run']['run_id']
-        assert 'diagnosis' not in catalogue['items'][0] and 'snapshot' not in catalogue['items'][0]
-        assert client.get('/v1/workspaces/other/runs').json()['total'] == 0
-        assert client.get('/v1/workspaces/local-default/runs?limit=101').status_code == 422
         initial_run = payload["run"]
         assert initial_run["state"] == "created"
         run = wait_for_terminal_run(client, initial_run["run_id"])

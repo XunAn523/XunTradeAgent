@@ -37,7 +37,6 @@ async def test_runtime_browser_recovery_retry_and_restart(consumption,fresh_data
                     await page.route('**/v1/runtime/consumer-deliveries/*/replays',lost_ack)
                     await page.goto(app.web_url+'/runtime')
                     await expect(page.get_by_test_id('runtime-status')).to_contain_text('尚未就绪')
-                    await page.get_by_text('行情隔离记录',exact=True).click()
                     await page.get_by_role('button',name='查看记录',exact=True).click()
                     await expect(page.get_by_text(original['delivery_id'],exact=False)).to_be_visible()
                     await page.get_by_label('修复说明',exact=True).fill('controlled browser recovery')
@@ -77,7 +76,6 @@ async def test_runtime_browser_shows_only_current_confirmed_flink_checkpoint(fre
             try:
                 page=await browser.new_page(viewport={'width':1440,'height':1100})
                 await page.goto(app.web_url+'/runtime')
-                await page.get_by_text('服务与依赖详情',exact=True).click()
                 checkpoint=page.get_by_test_id('runtime-flink-checkpoint')
                 await expect(checkpoint).to_contain_text('已完成 2 次检查点',timeout=15000)
                 await expect(page.get_by_test_id('runtime-status')).to_contain_text('尚未就绪')
@@ -88,6 +86,6 @@ async def test_runtime_browser_shows_only_current_confirmed_flink_checkpoint(fre
                 flink_rest.jobs[0]['state']='FAILED'
                 await page.get_by_role('button',name='刷新状态',exact=True).click()
                 await expect(checkpoint).to_have_count(0,timeout=15000)
-                await expect(page.get_by_label('系统异常').get_by_text('FlinkJobUnavailable',exact=False)).to_be_visible()
+                await expect(page.get_by_text('FlinkJobUnavailable',exact=True)).to_be_visible()
                 await expect(page.get_by_test_id('runtime-status')).to_contain_text('尚未就绪')
             finally:await browser.close()

@@ -194,10 +194,6 @@ export function getAgentRun(runId: string, signal?: AbortSignal): Promise<{ run:
   return request(`/v1/runs/${encodeURIComponent(runId)}`, { signal });
 }
 
-export type AgentRunSummary = { run_id: string; state: string; created_at: string; updated_at: string;
-  model_provider_id: string; instrument_id: string; provider_id: string; timeframe: string };
-export const listAgentRuns = (signal?: AbortSignal) => request<{ items: AgentRunSummary[]; total: number }>('/v1/workspaces/local-default/runs?limit=20', { signal });
-
 export function getAgentCapabilities(signal?: AbortSignal): Promise<{
   sources: AgentSourceProfile[];
   replay_catalog?: AgentReplayCatalog;

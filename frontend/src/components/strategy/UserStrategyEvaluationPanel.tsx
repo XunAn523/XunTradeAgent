@@ -1,4 +1,3 @@
-import DatasetSnapshotPicker from '../research/DatasetSnapshotPicker';
 import { useEffect, useRef, useState } from 'react';
 import { evaluateUserStrategy, getUserStrategyEvaluation, type UserStrategy, type UserStrategyEvaluation } from '../../services/userStrategyApi';
 
@@ -54,7 +53,7 @@ export default function UserStrategyEvaluationPanel({ strategy }: { strategy: Us
           {!strategy.revisions.length && <option value={0}>先发布一个版本</option>}
           {strategy.revisions.filter((item) => item.state === 'PUBLISHED').map((item) => <option key={item.revision} value={item.revision}>revision {item.revision}</option>)}
         </select></label>
-        <DatasetSnapshotPicker label="评估快照" value={snapshotId} onChange={setSnapshotId} disabled={running} />
+        <label>快照 ID<input aria-label="评估快照 ID" required value={snapshotId} onChange={(event) => setSnapshotId(event.target.value)} /></label>
         <label>决策时间<input aria-label="评估决策时间" value={asOf} onChange={(event) => setAsOf(event.target.value)} placeholder="留空使用快照最后一根闭合 K 线" /></label>
         <label>持仓数量<input aria-label="评估持仓数量" required type="number" step="any" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
         <label>可用现金<input aria-label="评估可用现金" required type="number" min={0} step="any" value={cash} onChange={(event) => setCash(event.target.value)} /></label>

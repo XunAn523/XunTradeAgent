@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -86,12 +86,6 @@ async def snapshot_bars(
         "closed_bar_count": len(snapshot.closed_bars),
         "has_forming_context": snapshot.forming_bar is not None,
     }
-
-
-@router.get("/workspaces/{workspace_id}/runs")
-async def list_workspace_runs(workspace_id: str, limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0), services: AgentServices = Depends(get_agent_services)) -> dict[str, object]:
-    return await services.runs.list_workspace_runs(workspace_id, limit=limit, offset=offset)
 
 
 @router.post("/workspaces/{workspace_id}/runs")

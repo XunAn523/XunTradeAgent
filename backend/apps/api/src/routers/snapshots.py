@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from apps.api.src.dependencies import get_snapshot_services
@@ -51,16 +51,6 @@ async def create_snapshot(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.get("")
-async def list_snapshots(
-    query: str = Query(default="", max_length=160),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    services: SnapshotServices = Depends(get_snapshot_services),
-) -> dict[str, object]:
-    return await services.snapshots.list_snapshots(query=query, limit=limit, offset=offset)
 
 
 @router.get("/{snapshot_id}")

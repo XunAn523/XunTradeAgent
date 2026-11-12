@@ -416,24 +416,6 @@ class DatasetSnapshotService:
             raise ValueError("Idempotency-Key was already used for a different snapshot request")
         return str(row["resource_id"])
 
-    async def list_snapshots(self, *, query: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        """Metadata catalogue only; selection never grants downstream data use."""
-        if not 1 <= limit <= 100 or offset < 0 or len(query) > 160:
-            raise ValueError("invalid snapshot catalogue page")
-        pool = await self._get_pool()
-        predicate = """tenant_id=$1::uuid and state='READY' and
-            ($2='' or snapshot_id::text ilike '%'||$2||'%' or exists (
-                select 1 from market.dataset_snapshot_members m
-                where m.snapshot_id=market.dataset_snapshots.snapshot_id
-                  and m.instrument_id ilike '%'||$2||'%'))"""
-        async with pool.acquire() as connection:
-            async with connection.transaction(isolation='repeatable_read', readonly=True):
-                total = await connection.fetchval("select count(*) from market.dataset_snapshots where " + predicate, LOCAL_TENANT_ID, query)
-                rows = await connection.fetch("select snapshot_id from market.dataset_snapshots where " + predicate +
-                    " order by created_at desc,snapshot_id desc limit $3 offset $4", LOCAL_TENANT_ID, query, limit, offset)
-                items = [await self._descriptor(str(row['snapshot_id']), connection=connection) for row in rows]
-        return {"kind": "MARKET_DATASET", "items": items, "total": total, "offset": offset, "limit": limit}
-
     async def _descriptor(self, snapshot_id: str, *, connection=None) -> dict[str, Any]:
         executor = connection or await self._get_pool()
         row = await executor.fetchrow(

@@ -458,11 +458,6 @@ class RunAnalysis:
             f"置信度：{decision.get('confidence', '—')}/100。"
         )
 
-    async def list_workspace_runs(self, workspace_id: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        if not 1 <= limit <= 100 or offset < 0:
-            raise ValueError('invalid Agent run catalogue page')
-        return await self._repository.list_workspace_runs(workspace_id, limit=limit, offset=offset)
-
     async def get(self, run_id: str) -> AnalysisRun:
         run = await self._repository.get(run_id)
         if run is None:

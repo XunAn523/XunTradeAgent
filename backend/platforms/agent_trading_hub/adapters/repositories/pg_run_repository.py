@@ -54,18 +54,6 @@ class PostgresAgentRunRepository:
         record = await pool.fetchrow("select * from analysis_runs where run_id = $1", run_id)
         return self._run_from_record(record) if record is not None else None
 
-    async def list_workspace_runs(self, workspace_id: str, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        pool = await self._get_pool()
-        async with pool.acquire() as connection:
-            async with connection.transaction(isolation='repeatable_read', readonly=True):
-                total = await connection.fetchval('select count(*) from analysis_runs where workspace_id=$1', workspace_id)
-                rows = await connection.fetch("""select run_id,state,created_at,updated_at,model_provider_id,
-                    snapshot->>'instrument_id' as instrument_id,snapshot->>'provider_id' as provider_id,
-                    snapshot->>'timeframe' as timeframe from analysis_runs where workspace_id=$1
-                    order by updated_at desc,run_id desc limit $2 offset $3""", workspace_id, limit, offset)
-        items = [{**dict(row), 'created_at': row['created_at'].isoformat(), 'updated_at': row['updated_at'].isoformat()} for row in rows]
-        return {'items': items, 'total': total, 'limit': limit, 'offset': offset}
-
     async def find_latest_completed(
         self,
         workspace_id: str,
