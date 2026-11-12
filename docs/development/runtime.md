@@ -97,6 +97,8 @@ API 与 worker 同时设置 `MVP_RESEARCH_BACKEND=postgres`、`STRATEGY_STATE_BA
 
 统一模式使用 `infra/compose/unified.env.example`，职责固定为 PG 事务与复杂元数据、CH 时序查询、Redis 缓存/协调、Kafka 分发。设置 `XUNTRADE_STACK_PROFILE=unified`，研究界面使用 `EXECUTION_MODE=disabled`，Paper 使用 `paper`；持久化 PG 不代表开启交易。统一模式启动前执行 `python -m scripts.check_stack`、全部 PG/CH 迁移及 `python -m scripts.setup_unified_topics --check`。独立处理与 Redis 配置可用：
 
+2026-11-12 本机已完成统一研究部署，当前来源 `484e0ef`，入口、逐步验收、历史迁移、重启及回退见[部署交接](unified-stack-deployment-20261112.md)。旧独立 Paper 继续暂停；以下原五 worker 命令描述 legacy 路径，当前统一研究部署使用七类 worker。
+
 ```powershell
 docker compose -p xun-unified-research -f infra/compose/unified-processing.yaml -f infra/compose/unified-cache.yaml config --quiet
 docker compose -p xun-unified-research -f infra/compose/unified-processing.yaml -f infra/compose/unified-cache.yaml up -d
