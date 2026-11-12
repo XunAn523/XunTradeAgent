@@ -23,8 +23,8 @@ class BacktestWorker:
         self.worker_id = worker_id or "backtest-"+uuid4().hex
         self.compute_seconds,self.prepare_seconds = compute_seconds,prepare_seconds
 
-    async def run_once(self):
-        grant = await self.repository.lease(self.worker_id)
+    async def run_once(self,run_id=None):
+        grant = await self.repository.lease(self.worker_id,run_id=run_id) if run_id is not None else await self.repository.lease(self.worker_id)
         if grant is None:
             return False
         run_id,token = str(grant["run_id"]),str(grant["lease_token"])

@@ -127,6 +127,8 @@ class MarketGatewaySettings:
     @classmethod
     def from_environment(cls) -> "MarketGatewaySettings":
         _load_local_environment()
+        from platforms.shared.runtime.stack import StackSettings
+        StackSettings.from_environment()
         catalog_backend = os.getenv("CATALOG_BACKEND", "seeded").casefold()
         watchlist_backend = os.getenv(
             "WATCHLIST_BACKEND",

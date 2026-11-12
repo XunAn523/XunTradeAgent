@@ -9,6 +9,7 @@ async def main():
     settings=MarketGatewaySettings.from_environment()
     if not StackSettings.from_environment().unified:raise ValueError('Kafka collector requires unified mode')
     services=build_services(settings)
+    services.query_bars._collection_owner=True
     async def handle(grant):
         await services.collector.perform_payload(grant['payload'])
         return True

@@ -1,6 +1,7 @@
 """Audited recovery generations over unchanged transport and business identity."""
 import hashlib
 import json
+import os
 from uuid import UUID
 
 from platforms.shared.adapters.postgres.consumer_repository import PostgresConsumerRepository,TERMINAL
@@ -54,17 +55,22 @@ class PostgresConsumerReplayRepository(PostgresConsumerRepository):
                     from core.consumer_deliveries where delivery_id=$1::uuid""",delivery_id,child_id,generation,replay_id)
                 await self.audit(connection,row,'consumer.replay.requested',{'original_reason':original['reason'],
                     'failure_reason':original['failure_reason'],'raw_sha':original['raw_sha'],'reason':reason})
+                if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                    from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+                    await DispatchRepository.enqueue_in(connection,'replay',replay_id,replay_id,{'consumer_name':self.consumer_name})
                 return self.request_public(row)
 
-    async def claim(self,worker_id,*,lease_seconds=60):
+    async def claim(self,worker_id,*,lease_seconds=60,replay_id=None):
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' and replay_id is None:
+            raise ValueError('Unified replay execution requires a Kafka target')
         if not worker_id or len(worker_id)>120 or type(lease_seconds) is not int or not 1<=lease_seconds<=300:
             raise ValueError('Invalid consumer replay lease')
         async with (await self.pool()).acquire() as connection:
             async with connection.transaction():
                 row=await connection.fetchrow("""select * from core.consumer_replay_requests where tenant_id=$1::uuid
-                    and consumer_name=$2 and available_at<=clock_timestamp() and (state='QUEUED' or
+                    and consumer_name=$2 and ($3::uuid is null or replay_id=$3::uuid) and available_at<=clock_timestamp() and (state='QUEUED' or
                         (state='RUNNING' and lease_until<=clock_timestamp())) order by created_at,replay_id
-                    for update skip locked limit 1""",self.tenant_id,self.consumer_name)
+                    for update skip locked limit 1""",self.tenant_id,self.consumer_name,replay_id)
                 if row is None:
                     return None
                 child=await connection.fetchrow('select * from core.consumer_deliveries where delivery_id=$1::uuid for update',row['replay_delivery_id'])

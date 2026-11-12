@@ -51,10 +51,10 @@ class MiningWorker:
             if any(datetime.fromisoformat(b['close_time'])>=first for b in rows):
                 raise PhaseStopped('FAILED','COMPONENT_STUDY_MUST_PRECEDE_COMBINATION_INPUT')
 
-    async def run_once(self):
+    async def run_once(self,run_id=None):
         if not self.enabled:
             return False
-        grant=await self.repository.lease(self.worker_id)
+        grant=await self.repository.lease(self.worker_id,run_id=run_id) if run_id is not None else await self.repository.lease(self.worker_id)
         if grant is None:
             return False
         run_id,token=str(grant["run_id"]),str(grant["lease_token"])

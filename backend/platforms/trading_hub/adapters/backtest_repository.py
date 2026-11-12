@@ -1,6 +1,7 @@
 """Durable queue, bounded attempts and ownership-fenced immutable reports."""
 import asyncio
 import json
+import os
 from uuid import uuid4
 
 from platforms.factor_hub.domain.mining_contracts import canonical_hash
@@ -50,6 +51,9 @@ class BacktestRepository:
                     (run_id,tenant_id,idempotency_key,request_hash,request_json,state)
                     values ($1::uuid,$2::uuid,$3,$4,$5::jsonb,'QUEUED')""", run_id, self.tenant_id, key,
                     request.identity(), request.model_dump_json())
+                if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                    from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+                    await DispatchRepository.enqueue_in(connection,'backtest',run_id,run_id,{'request_hash':request.identity()})
         return await self.get(run_id)
 
     async def get(self, run_id, *, include_report=True):
@@ -95,7 +99,9 @@ class BacktestRepository:
             where r.tenant_id=$1::uuid and r.run_id=$2::uuid order by a.attempt""",self.tenant_id,run_id)
         return [{key:value.isoformat() if hasattr(value,"isoformat") else value for key,value in dict(row).items()} for row in rows]
 
-    async def lease(self, worker_id):
+    async def lease(self, worker_id,*,run_id=None):
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' and run_id is None:
+            raise ValueError('Unified backtest execution requires a Kafka target')
         pool = await self.pool()
         async with pool.acquire() as connection, connection.transaction():
             await connection.execute("select pg_advisory_xact_lock(hashtextextended($1,0))", "backtest-concurrency:"+self.tenant_id)
@@ -116,8 +122,8 @@ class BacktestRepository:
             row = await connection.fetchrow("""update trading.versioned_backtest_runs set state='RUNNING',attempt_count=attempt_count+1,
                 lease_token=$2::uuid,lease_owner=$3,lease_until=clock_timestamp()+interval '10 seconds',error_reason=null
                 where run_id=(select run_id from trading.versioned_backtest_runs where tenant_id=$1::uuid and state='QUEUED'
-                    and not cancel_requested and attempt_count<3 order by created_at,run_id limit 1 for update skip locked)
-                returning run_id,request_hash,request_json,attempt_count,lease_token""",self.tenant_id,token,worker_id)
+                    and ($4::uuid is null or run_id=$4::uuid) and not cancel_requested and attempt_count<3 order by created_at,run_id limit 1 for update skip locked)
+                returning run_id,request_hash,request_json,attempt_count,lease_token""",self.tenant_id,token,worker_id,run_id)
             if row is not None:
                 await connection.execute("""insert into trading.versioned_backtest_attempts(run_id,attempt,lease_token,worker_id,state)
                     values ($1,$2,$3::uuid,$4,'RUNNING')""",row["run_id"],row["attempt_count"],token,worker_id)

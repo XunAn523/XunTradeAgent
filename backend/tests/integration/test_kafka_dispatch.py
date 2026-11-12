@@ -162,3 +162,74 @@ async def test_collector_submits_kafka_without_an_api_background_queue(dispatch_
             assert sent.instrument_id==request.instrument_id and sent.limit==60
         finally:await worker.repository.close()
     finally:await collector.close()
+
+
+async def test_mining_and_backtest_consume_only_the_notified_task(dispatch_environment,f1_fixture,tmp_path):
+    from tests.integration.test_mining_worker import worker,config
+    from platforms.factor_hub.application.factor_library import FactorLibrary
+    from platforms.factor_hub.domain.mining_contracts import PublishRevision
+    from platforms.trading_hub.adapters.backtest_repository import BacktestRepository
+    from platforms.trading_hub.domain.backtest_contracts import BacktestRequest
+    from tests.integration.test_versioned_backtest_worker import worker as backtest_worker
+    miner,repository,artifacts=worker(dispatch_environment,f1_fixture,tmp_path)
+    dispatch=DispatchRepository(dispatch_environment)
+    backtests=BacktestRepository(dispatch_environment)
+    try:
+        a=await repository.create(config(f1_fixture.snapshot,research_series_id='first-pending'),'first-pending')
+        b=await repository.create(config(f1_fixture.snapshot,research_series_id='second-notified'),'second-notified')
+        with pytest.raises(ValueError,match='Kafka target'):await repository.lease('forbidden-scan')
+        identifier=await (await dispatch.pool()).fetchval("select dispatch_id from core.dispatch_tasks where kind='mining' and aggregate_id=$1",b['run_id'])
+        async def mining_handler(grant):
+            await miner.run_once(grant['aggregate_id'])
+            return (await repository.get(grant['aggregate_id']))['state']=='SUCCEEDED'
+        consumer,_=await kafka_delivery(dispatch_environment,'mining',str(identifier),mining_handler)
+        await consumer.repository.close()
+        assert (await repository.get(a['run_id']))['state']=='PENDING'
+        completed=await repository.get(b['run_id'])
+        assert completed['state']=='SUCCEEDED',completed
+        ref=next(row for row in completed['summary']['registered'] if row['passed'])
+        library=FactorLibrary(repository,artifacts,f1_fixture.snapshots)
+        publication=PublishRevision(**{key:ref[key] for key in ('factor_id','revision','validation_report_id')})
+        await library.publish(publication,'kafka-frozen-factor')
+        request=BacktestRequest(mode='FACTOR',resource_id=publication.factor_id,revision=publication.revision,
+            snapshot_id=f1_fixture.snapshot['snapshot_id'],scope='FACTOR_HOLDOUT_REPLAY')
+        old=await backtests.create(request,'older-not-dispatched')
+        target=await backtests.create(request,'selected-by-kafka')
+        with pytest.raises(ValueError,match='Kafka target'):await backtests.lease('forbidden-scan')
+        identifier=await (await dispatch.pool()).fetchval("select dispatch_id from core.dispatch_tasks where kind='backtest' and aggregate_id=$1",target['run_id'])
+        executor=backtest_worker(backtests,f1_fixture,tmp_path)
+        async def backtest_handler(grant):
+            await executor.run_once(grant['aggregate_id'])
+            return (await backtests.get(grant['aggregate_id']))['state']=='SUCCEEDED'
+        consumer,_=await kafka_delivery(dispatch_environment,'backtest',str(identifier),backtest_handler)
+        await consumer.repository.close()
+        assert (await backtests.get(old['run_id']))['state']=='QUEUED'
+        report=await backtests.get(target['run_id'])
+        assert report['state']=='SUCCEEDED',report
+        assert report['report']['reproduction']['matched']
+        assert (await dispatch.get(str(identifier)))['state']=='SUCCEEDED'
+    finally:await backtests.close();await repository.close();await artifacts.close();await dispatch.close()
+
+
+async def test_recovery_request_uses_kafka_and_keeps_original_quarantine(dispatch_environment,consumption):
+    from tests.integration.test_consumer_replay import quarantined,queue_for,worker_for
+    state=consumption
+    original=await quarantined(state)
+    queue=queue_for(state,dispatch_environment)
+    dispatch=DispatchRepository(dispatch_environment)
+    try:
+        request=await queue.submit(original['delivery_id'],reason='controlled Kafka recovery',request_key='kafka-recovery-identity')
+        with pytest.raises(ValueError,match='Kafka target'):await queue.claim('forbidden-scan')
+        identifier=await (await dispatch.pool()).fetchval("select dispatch_id from core.dispatch_tasks where kind='replay' and aggregate_id=$1",request['replay_id'])
+        executor=worker_for(queue,state)
+        async def handler(grant):
+            result=await executor.run_once(grant['aggregate_id'])
+            return result['state']=='SUCCEEDED'
+        consumer,record=await kafka_delivery(dispatch_environment,'replay',str(identifier),handler)
+        try:
+            await consumer.process(record)
+            assert (await queue.get_request(request['replay_id']))['state']=='SUCCEEDED'
+            assert (await state.repository.get(original['delivery_id']))['state']=='QUARANTINED'
+            assert await state.connection.fetchval('select count(*) from core.test_consumer_effects')==1
+        finally:await consumer.repository.close()
+    finally:await queue.close();await dispatch.close()

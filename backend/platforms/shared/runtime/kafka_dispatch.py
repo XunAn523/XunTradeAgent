@@ -11,7 +11,7 @@ from platforms.shared.kernel.ids import new_uuid7
 
 
 class KafkaDispatchWorker:
-    def __init__(self,database_url,kinds,handler,*,bootstrap=None,group=None):
+    def __init__(self,database_url,kinds,handler,*,bootstrap=None,group=None,scope_name='',capabilities=None):
         self.repository=DispatchRepository(database_url)
         self.kinds=tuple(kinds)
         self.topics={topic:kind for kind in kinds for topic in (CONTRACTS[kind].topic,CONTRACTS[kind].retry_topic)}
@@ -20,6 +20,7 @@ class KafkaDispatchWorker:
         self.group=group or 'xuntrade-unified-'+CONTRACTS[self.kinds[0]].component+'-v1'
         self.worker_id=CONTRACTS[self.kinds[0]].component+'-'+new_uuid7()
         self.consumer=None
+        self.scope_name,self.capabilities=scope_name,capabilities
 
     async def process(self,record):
         kind=self.topics[record.topic]
@@ -76,7 +77,7 @@ class KafkaDispatchWorker:
             max_poll_records=1,request_timeout_ms=15000)
         await self.consumer.start()
         try:
-            async with WorkerHeartbeat(self.repository.database_url,CONTRACTS[self.kinds[0]].component) as health:
+            async with WorkerHeartbeat(self.repository.database_url,CONTRACTS[self.kinds[0]].component,scope_name=self.scope_name,capabilities=self.capabilities) as health:
                 health.mark('READY')
                 while True:
                     batches=await self.consumer.getmany(timeout_ms=1000,max_records=1)

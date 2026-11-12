@@ -30,6 +30,16 @@ async def main(once=False):
     async with AsyncExitStack() as cleanup:
         if routing:cleanup.push_async_callback(routing.close)
         cleanup.push_async_callback(repository.close);cleanup.push_async_callback(reader.close);cleanup.push_async_callback(matcher.close)
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
+            async def handle(grant):
+                if grant['payload']['consumer_name']!=repository.consumer_name:raise ValueError('Replay consumer scope mismatch')
+                await worker.run_once(grant['aggregate_id'])
+                row=await repository.get_request(grant['aggregate_id'])
+                return row['state'] not in {'QUEUED','RUNNING'}
+            await KafkaDispatchWorker(database_url,('replay',),handle,scope_name=repository.consumer_name,
+                capabilities={'paper_strategy_routing':routing is not None}).run(once=once)
+            return
         health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'consumer-replay',scope_name=repository.consumer_name,
             capabilities={'paper_strategy_routing':routing is not None}))
         health.mark('READY')

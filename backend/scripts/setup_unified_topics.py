@@ -1,5 +1,6 @@
 """Create explicit versioned dispatch topics; auto creation remains disabled."""
 import argparse,asyncio,os
+from pathlib import Path
 from platforms.shared.kernel.dispatch import dispatch_topics
 
 
@@ -10,7 +11,9 @@ async def main(check=False):
     await admin.start()
     try:
         topics=set(await admin.list_topics())
-        missing=set(dispatch_topics())-topics
+        contracts=Path(__file__).resolve().parents[1]/'proto/events'
+        legacy={path.name.removesuffix('.schema.json') for path in contracts.glob('*.schema.json') if path.name!='event-envelope.v1.schema.json'}
+        missing=(set(dispatch_topics())|legacy)-topics
         if check:
             if missing:raise RuntimeError('Missing unified dispatch topics: '+','.join(sorted(missing)))
         else:

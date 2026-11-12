@@ -14,8 +14,8 @@ class ConsumerReplayWorker:
         self.worker_id=worker_id or 'consumer-replay-'+new_uuid7()
         self.attempt_timeout_seconds,self.retry_seconds=attempt_timeout_seconds,retry_seconds
 
-    async def run_once(self):
-        owned=await self.repository.claim(self.worker_id)
+    async def run_once(self,replay_id=None):
+        owned=await self.repository.claim(self.worker_id,replay_id=replay_id) if replay_id is not None else await self.repository.claim(self.worker_id)
         if owned is None:
             return None
         if owned.get('handled_without_execution'):

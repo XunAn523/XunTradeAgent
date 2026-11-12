@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import json
+import os
 import re
 from datetime import datetime
 
@@ -93,6 +94,9 @@ class PostgresMiningRepository:
                     values ($1::uuid,$2::uuid,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb) returning *""",
                     new_uuid7(),LOCAL_TENANT_ID,key,request.request_hash(),json.dumps(request.canonical()),json.dumps(manifest),json.dumps(registries))
                 await self.event(connection,str(row["run_id"]),None,"CREATED",{"request_hash":request.request_hash(),"reference_count":len(manifest)})
+                if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                    from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+                    await DispatchRepository.enqueue_in(connection,'mining',str(row['run_id']),str(row['run_id']),{'request_hash':request.request_hash()})
                 return self.public(row)
 
     async def get(self, run_id: str) -> dict | None:
@@ -139,7 +143,9 @@ class PostgresMiningRepository:
                     await self.event(connection,run_id,row["attempt_count"],"CANCEL_REQUESTED",{})
         return await self.get(run_id)
 
-    async def lease(self, worker_id: str, *, lease_seconds=5, concurrency=1) -> dict | None:
+    async def lease(self, worker_id: str, *, lease_seconds=5, concurrency=1,run_id=None) -> dict | None:
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' and run_id is None:
+            raise ValueError('Unified mining execution requires a Kafka target')
         if not worker_id or len(worker_id)>120 or not 1<=lease_seconds<=60 or not 1<=concurrency<=16:
             raise ValueError("invalid worker identity, lease duration or concurrency")
         pool = await self.pool()
@@ -165,10 +171,10 @@ class PostgresMiningRepository:
                 if active>=concurrency:
                     return None
                 row=await connection.fetchrow("""select * from factor.mining_runs
-                    where tenant_id=$1::uuid and not cancel_requested and next_attempt_at<=now()
+                    where tenant_id=$1::uuid and ($2::uuid is null or run_id=$2::uuid) and not cancel_requested and next_attempt_at<=now()
                       and state in ('PENDING','WAITING_FOR_DATA','RUNNING','VALIDATING')
                       and (lease_until is null or lease_until<=now())
-                    order by created_at,run_id for update skip locked limit 1""",LOCAL_TENANT_ID)
+                    order by created_at,run_id for update skip locked limit 1""",LOCAL_TENANT_ID,run_id)
                 if row is None:
                     return None
                 request=MiningRequest.model_validate(decoded(row["request_json"]))

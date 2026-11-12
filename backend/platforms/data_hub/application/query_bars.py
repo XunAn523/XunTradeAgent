@@ -76,6 +76,26 @@ class MarketQueryService:
         self._ingestion_writer = ingestion_writer
 
     async def execute(self, query: BarQuery, *, allow_refresh: bool = False) -> BarQueryResult:
+        import os
+        if (os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified'
+                and not getattr(self,'_collection_owner',False) and query.cache_policy is not CachePolicy.CACHE_ONLY):
+            from dataclasses import replace
+            collector=getattr(self,'dispatch_collector',None)
+            if collector is None:raise RuntimeError('Unified collection requires Kafka dispatch')
+            cached_result=None
+            try:cached_result=await self.execute(replace(query,cache_policy=CachePolicy.CACHE_ONLY))
+            except CacheMissError:pass
+            started=datetime.now(timezone.utc)
+            await collector.request_bars(query)
+            if cached_result is not None and not allow_refresh:return cached_result
+            deadline=asyncio.get_running_loop().time()+12
+            while asyncio.get_running_loop().time()<deadline:
+                try:
+                    result=await self.execute(replace(query,cache_policy=CachePolicy.CACHE_ONLY))
+                    if not allow_refresh or result.fetched_at>=started:return result
+                except CacheMissError:pass
+                await asyncio.sleep(.15)
+            raise CacheMissError('Kafka collection is still pending; retry the snapshot request')
         if query.cache_policy is CachePolicy.REFRESH and not allow_refresh:
             raise RefreshNotAllowedError("Forced refresh is not available to the market UI")
         provider = self._providers.create(query.provider_id)

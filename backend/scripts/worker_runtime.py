@@ -17,6 +17,8 @@ from platforms.shared.adapters.object_store.publication_lock import publication_
 WORKERS={'outbox-publisher':'apps.outbox_publisher.main','paper-matching':'apps.trading_service.paper_matching_worker',
     'versioned-backtest':'apps.backtest_service.worker','factor-mining':'apps.factor_mining_service.worker',
     'consumer-replay':'apps.trading_service.replay_market_worker'}
+WORKERS.update({'market-collector':'apps.market_gateway.collector_worker','agent-analysis':'apps.agent_service.worker',
+    'dispatch-recovery':'apps.dispatch_recovery.main'})
 
 
 class WorkerRuntimeConflict(RuntimeError):pass
@@ -33,6 +35,7 @@ def runtime_plan():
         raise WorkerRuntimeConflict('Independent persistent workers require DATABASE_URL')
     enabled={'outbox-publisher':runtime.events,'paper-matching':runtime.paper,'versioned-backtest':runtime.research_enabled,
         'factor-mining':runtime.mining,'consumer-replay':runtime.paper}
+    enabled.update({name:runtime.stack.unified for name in ('market-collector','agent-analysis','dispatch-recovery')})
     extras=[]
     if runtime.events:extras.append('events')
     if runtime.pg:extras.append('storage')

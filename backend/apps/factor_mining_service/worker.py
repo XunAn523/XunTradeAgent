@@ -20,6 +20,8 @@ def preparation_environment(settings):
         "CLICKHOUSE_URL","CLICKHOUSE_USER","CLICKHOUSE_PASSWORD","MARKET_INGESTION_BACKEND",
         "PROVIDER_RATE_PER_SECOND","PROVIDER_BURST","PROVIDER_MAX_INFLIGHT","PROVIDER_FAILURE_THRESHOLD","PROVIDER_CIRCUIT_BREAK_SECONDS"}
     environment=compute_environment()
+    allowed.update({'XUNTRADE_STACK_PROFILE','EXECUTION_MODE','TASK_DISPATCH_BACKEND','REDIS_COORDINATION_URL',
+        'AGENT_RUN_BACKEND','STRATEGY_STATE_BACKEND','TRADING_STATE_BACKEND','EVENT_PUBLISHING_ENABLED','KAFKA_BOOTSTRAP_SERVERS'})
     environment.update({key:value for key,value in os.environ.items() if key in allowed})
     environment.update(DATABASE_URL=settings.database_url,MVP_RESEARCH_BACKEND="postgres",ARTIFACT_STORE=settings.artifact_store,
         ARTIFACT_LOCAL_DIR=str(settings.artifact_local_dir.resolve()),S3_ENDPOINT_URL=settings.s3_endpoint_url or "",
@@ -43,6 +45,17 @@ async def run(once=False):
     worker=MiningWorker(repository=repository,artifacts=artifacts,snapshots=snapshots,
         preparation_environment=preparation_environment(settings),directory=Path(__file__).resolve().parents[2]/"var/factor_mining",enabled=True)
     try:
+        if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+            from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
+            async def handle(grant):
+                run_id=grant['aggregate_id']
+                row=await repository.get(run_id)
+                if row is None:raise ValueError('Mining dispatch target is missing')
+                if row['state'] not in {'SUCCEEDED','FAILED','CANCELLED','BUDGET_EXHAUSTED'}:await worker.run_once(run_id)
+                row=await repository.get(run_id)
+                return row['state'] in {'SUCCEEDED','FAILED','CANCELLED','BUDGET_EXHAUSTED'}
+            await KafkaDispatchWorker(settings.database_url,('mining',),handle).run(once=once)
+            return
         async with WorkerHeartbeat(settings.database_url,'factor-mining') as health:
             health.mark('READY')
             while True:
