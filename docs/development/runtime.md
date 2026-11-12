@@ -2,6 +2,8 @@
 
 本机常驻研究界面当前为 <http://127.0.0.1:5173/research>，按用户 2026-11-12 要求已恢复精简前固定源码 `c688d681084c` 的原界面，默认 `research_new/deepseek-flash`；AlphaMaster 验证子集、F3、内置模拟回放和交易终端保留。实际回退、数据保留与重启验收见[恢复旧版记录](frontend-rollback-20261112.md)。U0–U7 精简方案已撤回。独立合成 Paper 数据/版本保留，其 API/界面/供数与 worker 仍关闭，持续试运行仍待后续证据。以下安装命令用于准备开发或明确的新隔离环境，不用于覆盖常驻部署。
 
+2026-11-12 新增[四组件统一架构审计及迁移标准](../architecture/backend-stack-convergence-20261112.md)。现有配置不等同于全量 Kafka/PG/ClickHouse/Redis 目标；该文档的 K1–K8 尚未实施，不能直接切几个环境变量当成迁移已完成。
+
 后端统一由 uv 0.13.7 和 `backend/uv.lock` 管理，项目 Python 基线为 3.11。前端使用 Node 24.14.1、pnpm 10.33.0 和现有锁文件，版本同时记录在根目录 `.tool-versions`。Windows 启动脚本只调用项目 `.venv`。
 
 锁文件使用官方 `https://pypi.org/simple` 及 `files.pythonhosted.org` 分发地址，保留包版本和 SHA-256。原镜像在 CI 下载单个 wheel 时返回 403，已核对全部分发元数据后切换来源；不要以忽略锁或关闭哈希/TLS 检查解决下载问题。
