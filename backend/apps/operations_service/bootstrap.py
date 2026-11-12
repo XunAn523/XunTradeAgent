@@ -80,7 +80,7 @@ class RuntimeOperations:
 
     async def status(self):
         async with self._lock:
-            identity={'database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
+            identity={'contract':'runtime-status-compatible-v2','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
                       'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled}
             if self._status_cache is not None:
                 cached=await self._status_cache.get(identity)
@@ -122,8 +122,11 @@ class RuntimeOperations:
                 'dependencies':dependencies,'workers':workers,'queues':{key:statistics[key] if statistics else None for key in ('outbox','consumption','replays','strategies')},
                 'streams':next(row for row in dependencies if row['dependency']=='kafka').get('streams')}
             if self.stack.unified and self.repository:
-                try:result['queues']['dispatch']=await self.repository.dispatch_snapshot()
-                except Exception:result['queues']['dispatch']=None;result['status']='not_ready'
+                # v1 clients render every queues value as a flat scalar dictionary.
+                result['task_streams']=[row for row in result['streams'] or [] if row['component'] not in {'flink-normalizer','paper-matching'}] if result['streams'] is not None else None
+                result['streams']=[row for row in result['streams'] or [] if row['component'] in {'flink-normalizer','paper-matching'}] if result['streams'] is not None else None
+                try:result['dispatch']=await self.repository.dispatch_snapshot()
+                except Exception:result['dispatch']=None;result['status']='not_ready'
             if self._status_cache is not None:await self._status_cache.set(identity,result,self.cache_seconds)
             else:self._cached,self._cached_at=result,time.monotonic()
             return deepcopy(result)

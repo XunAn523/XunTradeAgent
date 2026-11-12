@@ -43,5 +43,14 @@ def runtime_metrics(snapshot):
                     known.add_metric([stream['component']],int(stream['state']=='KNOWN'))
                     if stream['lag_records'] is not None:lag.add_metric([stream['component']],stream['lag_records'])
                 yield known;yield lag
+            task_streams=snapshot.get('task_streams')
+            if task_streams is not None:
+                known=GaugeMetricFamily('xuntrade_runtime_task_kafka_lag_known','Task partition positions are known',labels=['component','topic'])
+                lag=GaugeMetricFamily('xuntrade_runtime_task_kafka_lag_records','Task lag; unknown positions are omitted',labels=['component','topic'])
+                for stream in task_streams:
+                    identity=[stream['component'],stream['topic']]
+                    known.add_metric(identity,int(stream['state']=='KNOWN'))
+                    if stream['lag_records'] is not None:lag.add_metric(identity,stream['lag_records'])
+                yield known;yield lag
     registry=CollectorRegistry();registry.register(SnapshotCollector())
     return generate_latest(registry)
