@@ -177,3 +177,29 @@ async def test_interactive_collection_is_not_blocked_by_background_backlog(dispa
             running.cancel()
             with suppress(asyncio.CancelledError):await running
         await repository.close();await publisher.close()
+
+
+async def test_preserved_schema_less_events_publish_to_real_broker(dispatch_environment):
+    from aiokafka import AIOKafkaConsumer
+    from aiokafka.structs import TopicPartition
+    from apps.outbox_publisher.main import KafkaOutboxPublisher,PublisherSettings
+    from platforms.shared.adapters.postgres.outbox_repository import PostgresOutboxRepository,LOCAL_TENANT_ID
+    from platforms.shared.kernel.events import EventEnvelope
+    topics=('backtest.run.completed.v1','strategy.revision.published.v1','strategy.signal.generated.v1','strategy.signal.created.v1')
+    consumer=AIOKafkaConsumer(bootstrap_servers=os.environ['KAFKA_BOOTSTRAP_SERVERS'],enable_auto_commit=False)
+    await consumer.start();repository=PostgresOutboxRepository(dispatch_environment)
+    publisher=KafkaOutboxPublisher(PublisherSettings(dispatch_environment,os.environ['KAFKA_BOOTSTRAP_SERVERS']))
+    try:
+        consumer.assign([TopicPartition(topic,partition) for topic in topics for partition in range(3)])
+        await consumer.seek_to_end();await publisher.start()
+        ids=set()
+        for topic in topics:
+            event=EventEnvelope.create(topic,{'controlled_synthetic':True},dedup_key=str(uuid4()),tenant_id=LOCAL_TENANT_ID)
+            ids.add(event.event_id);await repository.append(event,aggregate_type='historical-test',aggregate_id=event.event_id)
+        assert await publisher.publish_once()==4
+        received=set()
+        async with asyncio.timeout(10):
+            while received!=ids:
+                for records in (await consumer.getmany(timeout_ms=500)).values():
+                    received.update(json.loads(record.value)['event_id'] for record in records)
+    finally:await consumer.stop();await repository.close();await publisher.close()

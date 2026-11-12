@@ -167,8 +167,8 @@ class RuntimeOperations:
             groups.append(('flink-normalizer',os.getenv('FLINK_NORMALIZER_GROUP_ID','xuntrade-flink-normalize-bars-v2'),'market.raw.normalized.v1'))
         topics=('market.raw.rejected.v1',) if self.market.market_ingestion_backend=='postgres' else ()
         if self.stack.unified:
-            from platforms.shared.kernel.dispatch import dispatch_topics,CONTRACTS
-            topics=topics+dispatch_topics()
+            from platforms.shared.kernel.dispatch import dispatch_topics,CONTRACTS,PRESERVED_EVENT_TOPICS
+            topics=tuple(set(topics+dispatch_topics()+PRESERVED_EVENT_TOPICS))
             for kind,contract in CONTRACTS.items():
                 if kind=='replay' and not self.paper:continue
                 for topic in (contract.topic,contract.retry_topic):

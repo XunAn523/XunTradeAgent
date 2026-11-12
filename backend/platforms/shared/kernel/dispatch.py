@@ -1,6 +1,11 @@
 """Versioned business dispatch catalogue, shared by producers, consumers and deployment."""
 from dataclasses import dataclass
 
+PRESERVED_EVENT_TOPICS=tuple('''market.raw.normalized.v1 market.bar.closed.v1 market.snapshot.created.v1 market.snapshot.retired.v1
+factor.run.requested.v1 factor.run.completed.v1 factor.mining.completed.v1 factor.revision.published.v1 factor.revision.revoked.v1
+market.raw.rejected.v1 strategy.revision.published.v1 strategy.signal.generated.v1 strategy.signal.created.v1 strategy.paper.signal.v1
+backtest.run.requested.v1 backtest.run.completed.v1 trading.order.changed.v1'''.split())
+
 
 @dataclass(frozen=True, slots=True)
 class DispatchContract:
