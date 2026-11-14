@@ -1,16 +1,23 @@
 param(
     [Parameter(Mandatory=$true)][string]$Configuration,
-    [Parameter(Mandatory=$true)][string]$Python
+    [Parameter(Mandatory=$true)][string]$Python,
+    [ValidateSet('XunTradeAgent Host Guardian','XunTradeAgent Paper Guardian')][string]$Name='XunTradeAgent Host Guardian'
 )
 $ErrorActionPreference='Stop'
 $backend=Split-Path -Parent $PSScriptRoot
 $configurationPath=(Resolve-Path -LiteralPath $Configuration).Path
 $pythonPath=(Resolve-Path -LiteralPath $Python).Path
+$scriptsDirectory=Split-Path -Parent $pythonPath
+$venvDirectory=Split-Path -Parent $scriptsDirectory
+if ((Split-Path -Leaf $scriptsDirectory) -eq 'Scripts' -and (Split-Path -Leaf $venvDirectory) -eq '.venv') {
+    $backend=Split-Path -Parent $venvDirectory
+}
+if (-not (Test-Path -LiteralPath (Join-Path $backend 'scripts/host_guardian.py'))) { throw 'The Python interpreter must belong to the recorded runtime' }
 $settings=Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
 $controlRoot=[IO.Path]::GetFullPath($settings.control_root).TrimEnd('\')+'\'
 if (-not $configurationPath.StartsWith($controlRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Configuration must be registered under the control root' }
 $startup=[Environment]::GetFolderPath('Startup')
-$linkPath=Join-Path $startup 'XunTradeAgent Host Guardian.lnk'
+$linkPath=Join-Path $startup ($Name+'.lnk')
 $receiptPath=Join-Path $settings.state_directory 'startup-receipt.json'
 New-Item -ItemType Directory -Path $settings.state_directory -Force | Out-Null
 if (Test-Path -LiteralPath $linkPath) {
