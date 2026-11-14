@@ -1,0 +1,112 @@
+name: xun-paper-unified
+
+# Dedicated local synthetic trial. Keep the password and cluster ID outside Git.
+# Named volumes survive stop/restart; do not use down --volumes on a running trial.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: paper_trial
+      POSTGRES_PASSWORD: ${PAPER_TRIAL_PASSWORD:?Set a private trial password}
+      POSTGRES_DB: ${PAPER_TRIAL_DATABASE:?Set xuntradeagent_paper_synthetic_<12 hex>}
+    ports: ['127.0.0.1:55438:5432']
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U paper_trial -d $$POSTGRES_DB']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: paper_trial
+      CLICKHOUSE_PASSWORD: ${PAPER_TRIAL_PASSWORD:?Set a private trial password}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+    ports: ['127.0.0.1:18128:8123']
+    volumes: [clickhouse_data:/var/lib/clickhouse]
+  kafka-init:
+    image: apache/kafka:3.8.0
+    user: '0:0'
+    volumes: [kafka_data:/tmp/kraft-combined-logs]
+    entrypoint: ['/bin/sh', '-ec', 'mkdir -p /tmp/kraft-combined-logs && chown -R 1000:1000 /tmp/kraft-combined-logs']
+  kafka:
+    image: apache/kafka:3.8.0
+    restart: unless-stopped
+    hostname: kafka
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      CLUSTER_ID: ${PAPER_TRIAL_KAFKA_CLUSTER:?Set a private unique cluster ID}
+      KAFKA_NODE_ID: '1'
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: CONTROLLER://:29093,INTERNAL://:19092,HOST://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://127.0.0.1:19198
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: '0'
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx512m
+    ports: ['127.0.0.1:19198:9092']
+    volumes: [kafka_data:/tmp/kraft-combined-logs]
+  flink-init:
+    image: &flink flink:1.20.0-scala_2.12-java17@sha256:b46dcc4c70cde81859ef0daa2210a4c2f7bb3f96eb0fee5c9a1229f95176551e
+    user: '0:0'
+    volumes: [flink_checkpoints:/opt/flink/checkpoints, flink_savepoints:/opt/flink/savepoints]
+    entrypoint: ['/bin/sh', '-ec', 'mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && chown -R 9999:9999 /opt/flink/checkpoints /opt/flink/savepoints']
+  flink-jobmanager:
+    image: *flink
+    restart: unless-stopped
+    depends_on:
+      flink-init: {condition: service_completed_successfully}
+    command: jobmanager
+    ports: ['127.0.0.1:8087:8081']
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        parallelism.default: 1
+        state.backend.type: hashmap
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        state.savepoints.dir: file:///opt/flink/savepoints
+        execution.checkpointing.interval: 30 s
+        execution.checkpointing.mode: EXACTLY_ONCE
+    volumes: [flink_checkpoints:/opt/flink/checkpoints, flink_savepoints:/opt/flink/savepoints]
+  flink-taskmanager:
+    image: *flink
+    restart: unless-stopped
+    depends_on: [flink-jobmanager]
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        state.savepoints.dir: file:///opt/flink/savepoints
+    volumes: [flink_checkpoints:/opt/flink/checkpoints, flink_savepoints:/opt/flink/savepoints]
+
+  redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, allkeys-lfu]
+    ports: ['127.0.0.1:6383:6379']
+  redis-coordination:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --maxmemory, 64mb, --maxmemory-policy, noeviction, --appendonly, 'yes']
+    ports: ['127.0.0.1:6384:6379']
+    volumes: [redis_coordination_data:/data]
+
+volumes:
+  redis_coordination_data:
+  postgres_data:
+  clickhouse_data:
+  kafka_data:
+  flink_checkpoints:
+  flink_savepoints:

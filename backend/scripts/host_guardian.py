@@ -93,7 +93,8 @@ class Guardian:
 
     def ensure_release(self):
         metadata,profile,operator=self.release()
-        names=('api','frontend','supervisor')
+        names=tuple(self.config.get('release_processes',('api','frontend','supervisor')))
+        if not names or set(names)-{'api','frontend','supervisor','feed'}:raise ValueError('Unknown release process')
         if all(name in metadata and process_owned(metadata[name]) for name in names):return 'RUNNING'
         # A mismatched live current-boot PID is never killed or adopted.
         for name in names:
@@ -154,6 +155,12 @@ class Guardian:
         if backup and not reasons:
             try:self.backup()
             except Exception:reasons.append('BACKUP_RESTORE_FAILED')
+        if self.config.get('observe_synthetic_paper'):
+            try:
+                from scripts.paper_trial_monitor import capture
+                _,profile,_=self.release()
+                if capture(profile['DATABASE_URL'],self.state)['state']=='RECONCILIATION_FAILED':reasons.append('PAPER_RECONCILIATION_FAILED')
+            except Exception:reasons.append('PAPER_OBSERVATION_UNAVAILABLE')
         return self.event('DEGRADED' if reasons else 'READY',reasons)
 
     def run(self,*,once=False,backup=True):
