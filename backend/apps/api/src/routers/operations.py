@@ -24,6 +24,11 @@ async def runtime_status(operations=Depends(get_runtime_operations)):
     return await operations.status()
 
 
+@router.get('/collection-health')
+async def collection_health(operations=Depends(get_runtime_operations)):
+    return await operations.collection_health()
+
+
 @router.get('/consumer-deliveries')
 async def consumer_deliveries(limit:int=Query(20,ge=1,le=100),offset:int=Query(0,ge=0,le=1000000),operations=Depends(get_runtime_operations)):
     return {'deliveries':await operations.recovery().list_deliveries(limit=limit,offset=offset)}

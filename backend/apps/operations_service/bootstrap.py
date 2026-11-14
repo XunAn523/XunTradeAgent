@@ -49,6 +49,7 @@ class RuntimeOperations:
         self.cache_seconds=cache_seconds
         self._lock=asyncio.Lock();self._cached=None;self._cached_at=0
         self._status_cache=RedisJsonCache.configured('runtime-status')
+        self._collection_cache=RedisJsonCache.configured('collection-observation-v1')
 
     @staticmethod
     def flag(name):
@@ -148,6 +149,16 @@ class RuntimeOperations:
         finally:
             await connection.close()
 
+    async def collection_health(self):
+        if not self.stack.unified or self.repository is None:raise RuntimeNotEnabled('Unified collection observations are not enabled')
+        identity={'database':self.research.database_url,'facts':self.market.clickhouse_url,'facts_user':self.market.clickhouse_user,'contract':'collection-health-v1'}
+        cached=await self._collection_cache.get(identity)
+        if cached is not None:return cached
+        from apps.operations_service.collection_observation import collection_health
+        value=await collection_health(self.repository,self.market)
+        await self._collection_cache.set(identity,value,5)
+        return value
+
     async def _redis(self):
         from redis.asyncio import Redis
         targets=[(self.market.redis_url,'allkeys-lfu')]
@@ -221,5 +232,6 @@ class RuntimeOperations:
 
     async def close(self):
         if self._status_cache is not None:await self._status_cache.close()
+        if self._collection_cache is not None:await self._collection_cache.close()
         if self.repository: await self.repository.close()
         if self.replays: await self.replays.close()

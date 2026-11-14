@@ -26,7 +26,7 @@ class RuntimeStatusRepository:
                 count(*) filter(where publish_status='FAILED') as retrying,count(*) filter(where publish_status='DEAD') as dead,
                 count(*) filter(where publish_status='LEASED') as leased,
                 count(*) filter(where publish_status='LEASED' and (lease_until is null or lease_until<=clock_timestamp())) as expired_leases,
-                extract(epoch from clock_timestamp()-min(created_at))::float8 as oldest_pending_seconds
+                extract(epoch from clock_timestamp()-min(created_at) filter(where publish_status in ('PENDING','FAILED','LEASED')))::float8 as oldest_pending_seconds
                 from core.outbox_events where tenant_id=$1::uuid and publish_status<>'PUBLISHED'""",LOCAL_TENANT_ID)
             last_published=await connection.fetchval("select published_at from core.outbox_events where tenant_id=$1::uuid and publish_status='PUBLISHED' order by published_at desc limit 1",LOCAL_TENANT_ID)
             consumption=await connection.fetchrow("""select count(*) filter(where d.state='RECEIVED') as received,
