@@ -1,0 +1,32 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Configuration,
+    [Parameter(Mandatory=$true)][string]$Python
+)
+$ErrorActionPreference='Stop'
+$backend=Split-Path -Parent $PSScriptRoot
+$configurationPath=(Resolve-Path -LiteralPath $Configuration).Path
+$pythonPath=(Resolve-Path -LiteralPath $Python).Path
+$settings=Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
+$controlRoot=[IO.Path]::GetFullPath($settings.control_root).TrimEnd('\')+'\'
+if (-not $configurationPath.StartsWith($controlRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Configuration must be registered under the control root' }
+$startup=[Environment]::GetFolderPath('Startup')
+$linkPath=Join-Path $startup 'XunTradeAgent Host Guardian.lnk'
+$receiptPath=Join-Path $settings.state_directory 'startup-receipt.json'
+New-Item -ItemType Directory -Path $settings.state_directory -Force | Out-Null
+if (Test-Path -LiteralPath $linkPath) {
+    if (-not (Test-Path -LiteralPath $receiptPath)) { throw 'An unowned startup entry already exists' }
+    $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+    if ((Get-FileHash -LiteralPath $linkPath -Algorithm SHA256).Hash -ne $receipt.sha256) { throw 'Startup entry ownership changed' }
+}
+$shell=New-Object -ComObject WScript.Shell
+$shortcut=$shell.CreateShortcut($linkPath)
+$pythonWindowless=Join-Path (Split-Path -Parent $pythonPath) 'pythonw.exe'
+if (Test-Path -LiteralPath $pythonWindowless) { $shortcut.TargetPath=$pythonWindowless } else { $shortcut.TargetPath=$pythonPath }
+$shortcut.Arguments='-m scripts.host_guardian --config "'+$configurationPath+'"'
+$shortcut.WorkingDirectory=$backend
+$shortcut.WindowStyle=7
+$shortcut.Description='Recorded XunTradeAgent research release: startup, local alerts and verified backup'
+$shortcut.Save()
+@{path=$linkPath;sha256=(Get-FileHash -LiteralPath $linkPath -Algorithm SHA256).Hash;trigger='CURRENT_USER_LOGON';host_reboot_tested=$false} |
+    ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding UTF8
+Write-Output 'Installed current-user logon guardian; actual host reboot acceptance remains pending'

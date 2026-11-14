@@ -25,7 +25,10 @@ def command(*args,timeout=60):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true')
-    parser.add_argument('--case',choices=CASES,help='One diagnostic case; its receipt never claims full acceptance');args=parser.parse_args()
+    selected=parser.add_mutually_exclusive_group()
+    selected.add_argument('--case',choices=CASES,help='One diagnostic case; its receipt never claims full acceptance')
+    selected.add_argument('--host-recovery',action='store_true',help='Actual owned JobManager restart and guardian checkpoint restore only')
+    args=parser.parse_args()
     for port in PORTS.values():
         with socket.socket() as sock:
             sock.settimeout(.2)
@@ -90,12 +93,14 @@ def main():
         for module in ('scripts.migrate_clickhouse',):
             with (directory/'migration.log').open('ab') as log:
                 subprocess.run([sys.executable,'-m',module],cwd=BACKEND,env=env,stdout=log,stderr=log,check=True,timeout=60)
-        print('Owned local laboratory READY; running original upgrade and 17 financial scenarios',flush=True)
+        scope='host checkpoint recovery' if args.host_recovery else 'one financial diagnostic' if args.case else 'original upgrade and 17 financial scenarios'
+        print('Owned local laboratory READY; running '+scope,flush=True)
         # Keep Windows artifact + UUID paths below legacy MAX_PATH; preserve this
         # newly created evidence directory instead of cleaning an arbitrary path.
         temporary=Path(tempfile.mkdtemp(prefix='xlp-')).resolve()
         (directory/'pytest-directory.json').write_text(json.dumps({'owned_temp':str(temporary)}),encoding='utf-8')
         target='tests/integration/test_flink_pipeline.py'
+        if args.host_recovery:target='tests/integration/test_flink_host_recovery.py'
         if args.case:target+='::test_real_outbox_flink_facts_fixed_factor_and_independent_paper_workers['+args.case+'-EQUITY:CN.SSE:600518]'
         with (directory/'pytest.log').open('wb') as log:
             test_process=subprocess.Popen([sys.executable,'-m','pytest','-q','-x',target,
@@ -106,7 +111,7 @@ def main():
             test_identity=psutil.Process(test_process.pid).create_time()
             result=test_process.wait(timeout=2100)
         xml=ET.parse(directory/'junit.xml');cases=xml.findall('.//testcase')
-        if result or len(cases)!=(1 if args.case else 18) or any(list(c) for c in cases if c.find('failure') is not None or c.find('error') is not None or c.find('skipped') is not None):
+        if result or len(cases)!=(1 if args.case or args.host_recovery else 18) or any(list(c) for c in cases if c.find('failure') is not None or c.find('error') is not None or c.find('skipped') is not None):
             raise RuntimeError('Pipeline acceptance failed; inspect the private log, no skipped case counts as passed')
         passed=True
     finally:
@@ -143,10 +148,10 @@ def main():
                 command('docker','network','rm',network)
             except Exception as error:cleanup.append(type(error).__name__)
         (directory/'receipt.json').write_text(json.dumps({'state':'PASSED' if passed and not cleanup else 'FAILED',
-            'scope':'SINGLE_DIAGNOSTIC_CASE' if args.case else 'FULL_UPGRADE_AND_17_FINANCIAL_CASES','selected_case':args.case,
+            'scope':'HOST_CHECKPOINT_RECOVERY' if args.host_recovery else 'SINGLE_DIAGNOSTIC_CASE' if args.case else 'FULL_UPGRADE_AND_17_FINANCIAL_CASES','selected_case':args.case,
             'cleanup_errors':cleanup,'git_sha':command('git','rev-parse','HEAD'),'github_actions':False,'laboratory':token},indent=2),encoding='utf-8')
         print('Local evidence:',directory,flush=True)
         if cleanup:raise RuntimeError('Owned laboratory cleanup requires review')
-    print(('Diagnostic case' if args.case else '18 pipeline cases')+' passed; owned laboratory removed',flush=True)
+    print(('Host checkpoint recovery' if args.host_recovery else 'Diagnostic case' if args.case else '18 pipeline cases')+' passed; owned laboratory removed',flush=True)
 
 if __name__=='__main__':main()

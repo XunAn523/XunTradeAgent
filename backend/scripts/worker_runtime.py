@@ -123,11 +123,23 @@ class WorkerLauncher:
         except (ValueError,OSError):pass
         raise WorkerRuntimeConflict('Worker ownership metadata is invalid; retain and inspect it before restarting')
 
+    def retire_preboot_record(self,path,record):
+        # A previous boot's PID can belong to an unrelated process now. Retain
+        # the receipt, but never inspect or terminate that new process as ours.
+        if (record and record.get('backend')==str(self.backend)
+                and isinstance(record.get('created_at'),(int,float))
+                and 0<record['created_at']<psutil.boot_time()):
+            archive=self.directory/'previous-boots';archive.mkdir(exist_ok=True)
+            destination=archive/(path.stem+'-'+hashlib.sha256(path.read_bytes()).hexdigest()+'.json')
+            if not destination.exists():destination.write_bytes(path.read_bytes())
+            path.unlink();return None
+        return record
+
     def start(self,component,module,fingerprint):
         self.directory.mkdir(parents=True,exist_ok=True)
         path=self.record_path(component)
         with publication_lock(path):
-            record=self.read_record(path)
+            record=self.retire_preboot_record(path,self.read_record(path))
             process=self.owned(record,module) if record else None
             if process:
                 if record.get('settings_hash')!=fingerprint:raise WorkerRuntimeConflict('Worker configuration changed; stop the verified owned worker before restarting')
@@ -161,7 +173,9 @@ class WorkerLauncher:
         path=self.record_path(component)
         if not path.is_file():return {'component':component,'state':'NOT_OWNED'}
         with publication_lock(path):
-            record=self.read_record(path);process=self.owned(record,module)
+            record=self.retire_preboot_record(path,self.read_record(path))
+            if record is None:return {'component':component,'state':'STOPPED'}
+            process=self.owned(record,module)
             if process is None:
                 if psutil.pid_exists(record.get('pid',-1)):raise WorkerRuntimeConflict('PID ownership changed; no process was stopped')
                 return {'component':component,'state':'STOPPED'}
