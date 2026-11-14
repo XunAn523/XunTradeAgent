@@ -1,0 +1,128 @@
+{
+  "contract_version": "factor-mining.v1",
+  "mode": "TIMESERIES_SINGLE",
+  "engine_id": "alpha_master_rl_qualified_v1",
+  "alpha": {
+    "steps": 4,
+    "batch_size": 8,
+    "formula_length": 6
+  },
+  "seed": 20261114,
+  "templates": [
+    {
+      "kind": "MOMENTUM",
+      "parameters": {
+        "window": [
+          2,
+          3,
+          5,
+          10,
+          20
+        ]
+      }
+    },
+    {
+      "kind": "EMA_SPREAD",
+      "parameters": {
+        "fast": [
+          3,
+          6
+        ],
+        "slow": [
+          10,
+          20
+        ]
+      }
+    },
+    {
+      "kind": "MEAN_REVERSION",
+      "parameters": {
+        "window": [
+          5,
+          10,
+          20
+        ]
+      }
+    },
+    {
+      "kind": "VOLATILITY",
+      "parameters": {
+        "window": [
+          5,
+          10,
+          20
+        ]
+      }
+    },
+    {
+      "kind": "PRICE_VOLUME",
+      "parameters": {
+        "window": [
+          5,
+          10,
+          20
+        ]
+      }
+    }
+  ],
+  "split": {
+    "version": "f1-input-v1",
+    "warmup": 30,
+    "horizon": 1,
+    "gap": 0,
+    "train_fraction": 0.625,
+    "validation_fraction": 0.25,
+    "minimum_train": 120,
+    "minimum_validation": 40,
+    "minimum_holdout": 40,
+    "minimum_coverage": 0.9
+  },
+  "validation": {
+    "version": "f1-validation-v1",
+    "evaluation_scope": "FORMAL_RESEARCH",
+    "minimum_abs_validation_ic": 0.02,
+    "minimum_holdout_ic": 0.0,
+    "minimum_net_return": 0.0,
+    "maximum_turnover": 100.0,
+    "minimum_cost_trades": 1,
+    "minimum_positive_validation_folds": 2,
+    "duplicate_abs_correlation": 0.98,
+    "minimum_duplicate_pairs": 20,
+    "mapping": "train-zscore-tanh-v1",
+    "maximum_exposure": 1.0,
+    "allow_short": false
+  },
+  "budget": {
+    "max_attempts": 32,
+    "max_nodes": 32,
+    "max_seconds": 120.0,
+    "max_memory_mb": 1536,
+    "concurrency": 1,
+    "worker_retry_limit": 3,
+    "data_wait_seconds": 300,
+    "watchdog_grace_seconds": 0.25
+  },
+  "execution": {
+    "version": "cash-equity-execution-v1",
+    "market": "CN_MAIN_BOARD_DAILY",
+    "cash_precision": "0.01",
+    "price_tick": "0.01",
+    "quantity_step": "100",
+    "maximum_order_quantity": "1000000",
+    "maximum_volume_participation": "0.05",
+    "contract_multiplier": "1",
+    "settlement_sessions": 1,
+    "commission_rate": "0.0003",
+    "minimum_commission": "5",
+    "sell_tax_rate": "0.0005",
+    "slippage_bps": "5",
+    "initial_cash": "1000000",
+    "price_limit_rate": "0.10",
+    "annual_trading_sessions": 252,
+    "session_minutes": 240,
+    "fill_policy": "next-session-open-v1",
+    "protection_policy": "stop-first-no-same-bar-entry-exit-v1",
+    "fee_policy": "cumulative-order-minimum-v1",
+    "order_policy": "day-orders-sized-to-participation-v1"
+  }
+}

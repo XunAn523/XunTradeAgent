@@ -51,7 +51,28 @@ class PostgresMiningRepository:
             await self._pool.close()
             self._pool = None
 
-    async def create(self, request: MiningRequest, key: str) -> dict:
+    async def reference_manifest_in(self,connection,instrument,wanted=None):
+        references=await connection.fetch("""
+            select distinct on (fr.factor_id) fr.factor_id,fr.revision,fr.execution_definition,fd.formula_hash
+            from factor.factor_revisions fr join factor.factor_definitions fd using (factor_id)
+            join factor.factor_publications pub on pub.factor_id=fr.factor_id and pub.factor_revision=fr.revision
+            join factor.factor_validation_reports report on report.validation_id=pub.validation_id
+            join market.dataset_snapshot_members member on member.snapshot_id=fr.dataset_snapshot_id
+            where fd.tenant_id=$1::uuid and pub.state='PUBLISHED' and pub.channel='RESEARCH'
+              and fr.state='PUBLISHED' and fr.validation_origin='F1_INDEPENDENT'
+              and report.passed and report.report_scope='FORMAL_RESEARCH' and member.instrument_id=$2
+              and member.timeframe='1d' and fr.execution_definition is not null
+              and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
+              and ($3::text[] is null or fd.factor_id::text||':'||fr.revision::text=any($3::text[]))
+            order by fr.factor_id,fr.revision desc
+        """,LOCAL_TENANT_ID,instrument,wanted)
+        if wanted and len(references)!=len(wanted):
+            raise MiningConflict('Combination requires every exact, published, formally validated same-instrument factor revision')
+        if len(references)>5000:raise MiningConflict('reference library exceeds the supported frozen baseline size')
+        return [{'factor_id':str(row['factor_id']),'revision':row['revision'],
+            'definition':decoded(row['execution_definition']),'formula_hash':row['formula_hash']} for row in references]
+
+    async def create(self, request: MiningRequest, key: str, *, expected_references=None) -> dict:
         if request.engine_id=='alpha_master_rl_qualified_v1':
             from platforms.factor_hub.adapters.qualified_alpha_runtime import configured_runtime
             try:configured_runtime()
@@ -69,26 +90,9 @@ class PostgresMiningRepository:
                     "select instrument_id from market.dataset_snapshot_members where snapshot_id=$1::uuid order by instrument_id limit 1",str(request.snapshot_id))
                 registries=registry_manifest(request.engine_id)
                 wanted=[str(r.factor_id)+':'+str(r.revision) for r in request.combination.factors] if request.combination else None
-                references = await connection.fetch("""
-                    select distinct on (fr.factor_id) fr.factor_id,fr.revision,fr.execution_definition,fd.formula_hash
-                    from factor.factor_revisions fr join factor.factor_definitions fd using (factor_id)
-                    join factor.factor_publications pub on pub.factor_id=fr.factor_id and pub.factor_revision=fr.revision
-                    join factor.factor_validation_reports report on report.validation_id=pub.validation_id
-                    join market.dataset_snapshot_members member on member.snapshot_id=fr.dataset_snapshot_id
-                    where fd.tenant_id=$1::uuid and pub.state='PUBLISHED' and pub.channel='RESEARCH'
-                      and fr.state='PUBLISHED' and fr.validation_origin='F1_INDEPENDENT'
-                      and report.passed and report.report_scope='FORMAL_RESEARCH' and member.instrument_id=$2
-                      and member.timeframe='1d' and fr.execution_definition is not null
-                      and fd.engine_id in ('template_search_v1','alpha_master_rl_qualified_v1')
-                      and ($3::text[] is null or fd.factor_id::text||':'||fr.revision::text=any($3::text[]))
-                    order by fr.factor_id,fr.revision desc
-                """,LOCAL_TENANT_ID,instrument,wanted)
-                if wanted and len(references)!=len(wanted):
-                    raise MiningConflict('Combination requires every exact, published, formally validated same-instrument factor revision')
-                if len(references)>5000:
-                    raise MiningConflict("reference library exceeds the supported frozen baseline size")
-                manifest = [{"factor_id":str(row["factor_id"]),"revision":row["revision"],
-                    "definition":decoded(row["execution_definition"]),"formula_hash":row["formula_hash"]} for row in references]
+                manifest=await self.reference_manifest_in(connection,instrument,wanted)
+                if expected_references is not None and manifest!=expected_references:
+                    raise MiningConflict('Preregistered reference library changed before durable run creation')
                 row = await connection.fetchrow("""insert into factor.mining_runs (
                     run_id,tenant_id,idempotency_key,request_hash,request_json,reference_manifest,registry_manifest)
                     values ($1::uuid,$2::uuid,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb) returning *""",
