@@ -8,9 +8,11 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 已接通并验证策略保存、独立环境、数据用途/快照、自定义 DSL、F1 模板挖掘、独立评价、指定修订发布和版本回测。受控 CN 普通主板日频 Paper 已通过真实五 worker、Kafka/Flink/ClickHouse/PG 无故障及十七种完整故障场景，包含共享记账、固定策略绑定、差额委托和恢复；逐项结果见[联合验收](docs/development/optimization/acceptance/joint-acceptance.md)。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
 
-2026-11-09 按用户要求停用 GitHub CI，后续采用[本地验收后逐步 push](docs/development/local-acceptance-policy.md)。原工作流仅作为历史定义归档，测试和验收证据继续保留；[当前剩余工作](docs/development/next-stage-plan.md)包括新版本部署、Paper 多日观察、AlphaMaster 正式资格及 F3 组合。
+2026-11-09 按用户要求停用 GitHub CI，后续采用[本地验收后逐步 push](docs/development/local-acceptance-policy.md)。2026-11-14 的[五步可靠性与研究迭代](docs/development/reliability-research-plan-20261114.md)已交付采集治理、运行观测、主机保障、独立合成 Paper 部署及研究预登记；实际跨日、未来留出和数据前提继续据实等待。
 
-安装、四十项迁移、研究/Paper 模式、必要 worker 与就绪检查见[运行手册](docs/development/runtime.md)。全部十路由按需加载，页面请求具备取消、失效保护和串行轮询；性能与最终回归证据见 [S08](docs/development/optimization/acceptance/08-module-and-frontend-refactoring.md)。默认 F1 与自动 Paper 开关仍关闭；AlphaMaster、F2/F3 的正式发布入口尚未启用，已有独立的 [Alpha 真实研究试验](docs/development/alpha-discovery-experiment.md)与 [F2 合成面板验证](docs/development/f2-panel-contract.md)。LIVE 未启用。
+安装、研究/Paper 模式、必要 worker 与就绪检查见[运行手册](docs/development/runtime.md)，本机研究当前 45 项迁移、七类 worker READY。统一栈由 Kafka 分发业务、PG 保存事务和复杂状态、ClickHouse 保存时序事实、Redis 承担缓存及独立协调；原前端源码保留。研究入口 <http://127.0.0.1:5173/research>；新增[独立合成 Paper](docs/development/paper-unified-trial-20261114.md)入口 <http://127.0.0.1:5175/paper>，九类 worker READY、模拟横幅明确，旧 Paper 数据保留。
+
+全部十路由按需加载，页面请求具备取消、失效保护和串行轮询；性能与最终回归证据见 [S08](docs/development/optimization/acceptance/08-module-and-frontend-refactoring.md)。默认研究/自动 Paper 开关仍关闭，实际部署使用明确 profile；[合格 Alpha 子集](docs/development/qualified-alphamaster.md)与 [F3 固定组合](docs/development/f3-factor-combination.md)已有受控资格和复算验证，[前瞻设计](docs/development/prospective-research-20261114.md)保护下一轮独立留出。[F2](docs/development/f2-panel-contract.md)目前只认面板合同与合成验证，真实 PIT 尚无。LIVE 未启用。
 
 主要目录：
 
@@ -28,7 +30,7 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 `/factors` 提供完整配置预检、五类有限模板搜索、训练/选择验证/最终留出、去重、因子库、明确修订发布、原公式重算和策略引用。任务由独立 worker 领取，具备持久化预算、取消、租约、硬退出恢复和 SHA 产物证明；指定修订可由 DSL 与版本回测复用。入口与操作见 [F1 合同](docs/development/factor-mining-contract.md)，逐项证据见 [F1 矩阵](docs/development/optimization/acceptance/05-f1-matrix.md)。
 
-默认研究开关关闭；启用 PostgreSQL、完整迁移、合格快照和独立 worker 后使用。旧三个固定公式只保留 LEGACY 计算/历史，不能经旧接口正式发布。AlphaMaster 新搜索为 NOT_ENABLED，F2/F3 仍为扩展；研究发布不会自动创建 Paper 订单。
+默认研究开关关闭；启用 PostgreSQL、完整迁移、合格快照和独立 worker 后使用。旧三个固定公式只保留 LEGACY 计算/历史，不能经旧接口正式发布。AlphaMaster 仅开放已合格子集，原完整上游不自动开放；F3 要求更早的固定正式组件，F2 真实 PIT 继续等待。研究发布不会自动创建 Paper 订单。
 
 - [功能设计](docs/architecture/factor-mining.md)：范围、数据、搜索、评价、存储、接口和工作台。
 - [实施方案](docs/development/optimization/05-factor-runtime-consistency.md)：FM01 至 FM10 十项任务及依赖。
