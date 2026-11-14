@@ -42,6 +42,10 @@ class KafkaDispatchWorker:
             return
         if grant is None:return
         token=str(grant['lease_token'])
+        if kind.startswith('market-') and grant.get('collection_expired'):
+            await self.repository.finish(identifier,token,completed=False,error='CollectionRetryBudgetExpired',
+                detail={'error_class':'CollectionRetryBudgetExpired','reason':'RETRY_BUDGET_EXPIRED','stage':'collection','retryable':False,'deferred':False})
+            return
         execution=asyncio.create_task(self.handler(grant))
         async def renew():
             while True:
@@ -62,7 +66,9 @@ class KafkaDispatchWorker:
             with suppress(asyncio.CancelledError):await execution
             raise
         except Exception as error:
-            await self.repository.finish(identifier,token,completed=False,error=type(error).__name__[:120])
+            from platforms.shared.kernel.collection_failures import diagnostic
+            detail=diagnostic(error) if kind.startswith('market-') else None
+            await self.repository.finish(identifier,token,completed=False,error=type(error).__name__[:120],detail=detail)
         finally:
             heartbeat.cancel()
             with suppress(asyncio.CancelledError):await heartbeat

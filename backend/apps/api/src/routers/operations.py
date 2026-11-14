@@ -42,3 +42,32 @@ async def replay_status(replay_id:UUID,operations=Depends(get_runtime_operations
     if result is None:
         raise RuntimeRecordNotFound('Recovery request was not found in this consumer scope')
     return {'replay':result}
+
+
+def collection_tasks(operations):
+    from platforms.shared.adapters.postgres.collection_tasks import CollectionTasks
+    from apps.operations_service.bootstrap import RuntimeNotEnabled
+    if not operations.stack.unified:raise RuntimeNotEnabled('Unified collection operations are not enabled')
+    return CollectionTasks(operations.research.database_url)
+
+
+@router.get('/collection-tasks')
+async def list_collection_tasks(state:str|None=None,limit:int=Query(20,ge=1,le=100),offset:int=Query(0,ge=0,le=1000000),operations=Depends(get_runtime_operations)):
+    repository=collection_tasks(operations)
+    try:return await repository.list(state=state,limit=limit,offset=offset)
+    finally:await repository.close()
+
+
+@router.get('/collection-tasks/{dispatch_id}/attempts')
+async def collection_attempts(dispatch_id:UUID,limit:int=Query(20,ge=1,le=100),offset:int=Query(0,ge=0,le=1000000),operations=Depends(get_runtime_operations)):
+    repository=collection_tasks(operations)
+    try:return await repository.attempts(str(dispatch_id),limit=limit,offset=offset)
+    finally:await repository.close()
+
+
+@router.post('/collection-tasks/{dispatch_id}/redrives',status_code=202)
+async def redrive_collection(dispatch_id:UUID,body:ReplayRequest,
+    idempotency_key:str=Header(alias='Idempotency-Key',min_length=8,max_length=120),operations=Depends(get_runtime_operations)):
+    repository=collection_tasks(operations)
+    try:return {'redrive':await repository.redrive(str(dispatch_id),key=idempotency_key,reason=body.reason)}
+    finally:await repository.close()

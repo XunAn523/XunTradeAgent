@@ -72,7 +72,8 @@ class DispatchRepository:
                 token=new_uuid7()
                 grant=await connection.fetchrow('''update core.dispatch_tasks set state='RUNNING',lease_token=$2::uuid,lease_owner=$3,
                     lease_until=clock_timestamp()+make_interval(secs=>$4),next_delivery_at=clock_timestamp()+make_interval(secs=>$4),
-                    delivery_count=delivery_count+1 where dispatch_id=$1::uuid returning *''',identifier,token,worker,seconds)
+                    delivery_count=delivery_count+1 where dispatch_id=$1::uuid returning *,
+                    (clock_timestamp()-created_at>=interval '1 hour') as collection_expired''',identifier,token,worker,seconds)
                 return {**dict(grant),'payload':decoded(grant['payload'])}
 
     async def renew(self,identifier,token,*,seconds=30):
@@ -86,18 +87,27 @@ class DispatchRepository:
             and state='RUNNING' and lease_until>clock_timestamp() for update''',identifier,token)
         if row is None:raise RuntimeError('Dispatch execution ownership expired')
 
-    async def finish(self,identifier,token,*,completed,error=None):
+    async def finish(self,identifier,token,*,completed,error=None,detail=None):
         async with (await self.pool()).acquire() as connection:
             async with connection.transaction():
                 await self.fence(connection,identifier,token)
                 row=await connection.fetchrow('select * from core.dispatch_tasks where dispatch_id=$1::uuid',identifier)
-                failures=row['failure_count']+int(error is not None)
-                dead=failures>=8 or row['delivery_count']>=3600
+                from platforms.shared.kernel.collection_failures import retry_delay
+                collection=row['kind'].startswith('market-')
+                deferred=bool(collection and detail and detail.get('deferred'))
+                failures=row['failure_count']+int(error is not None and not deferred)
+                expired=collection and await connection.fetchval("select clock_timestamp()-$1>=interval '1 hour'",row['created_at'])
+                dead=failures>=8 or row['delivery_count']>=3600 or expired or bool(collection and detail and not detail.get('retryable',True))
                 state='SUCCEEDED' if completed else 'DEAD' if dead else 'WAITING'
+                delay=retry_delay(identifier,failures,detail or {}) if collection and error else 2
                 await connection.execute('''update core.dispatch_tasks set state=$2,failure_count=$3,last_error=$4,
-                    lease_until=null,lease_token=null,lease_owner=null,next_delivery_at=clock_timestamp()+interval '2 seconds',eligible_at=clock_timestamp()+interval '2 seconds',
-                    completed_at=case when $2 in ('SUCCEEDED','DEAD') then clock_timestamp() else null end where dispatch_id=$1::uuid''',identifier,state,failures,error)
-                if dead:await self.publish_in(connection,identifier,row['kind'],row['aggregate_id'],row['generation'],dead=True)
+                    last_error_detail=$5::jsonb,lease_until=null,lease_token=null,lease_owner=null,
+                    next_delivery_at=clock_timestamp()+make_interval(secs=>$6),eligible_at=clock_timestamp()+make_interval(secs=>$6),
+                    completed_at=case when $2 in ('SUCCEEDED','DEAD') then clock_timestamp() else null end where dispatch_id=$1::uuid''',identifier,state,failures,error,json.dumps(detail) if detail else None,delay)
+                await connection.execute('''insert into core.dispatch_attempts(dispatch_id,delivery_count,generation,outcome,diagnostic,eligible_at)
+                    select dispatch_id,delivery_count,generation,$2,$3::jsonb,eligible_at from core.dispatch_tasks where dispatch_id=$1::uuid''',identifier,
+                    'SUCCEEDED' if completed else 'DEAD' if dead else 'RETRY' if error else 'WAITING',json.dumps(detail) if detail else None)
+                if state=='DEAD':await self.publish_in(connection,identifier,row['kind'],row['aggregate_id'],row['generation'],dead=True)
                 return state
 
     async def recover_due(self,*,limit=100):

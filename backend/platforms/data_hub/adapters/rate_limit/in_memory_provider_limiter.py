@@ -40,14 +40,14 @@ class InMemoryProviderLimiter:
             now = time.monotonic()
             state = self._states.setdefault(provider_id, _ProviderState(updated_at=now, tokens=self._burst))
             if state.open_until > now:
-                raise ProviderUnavailableError("Provider circuit breaker is open")
+                raise ProviderUnavailableError("Provider circuit breaker is open",details={'stage':'provider_budget','reason':'CIRCUIT_OPEN','retry_after_seconds':state.open_until-now})
             if state.inflight >= self._max_inflight:
-                raise UpstreamRateLimitedError("Local Provider concurrency budget is exhausted")
+                raise UpstreamRateLimitedError("Local Provider concurrency budget is exhausted",details={'stage':'provider_budget','reason':'LOCAL_CONCURRENCY','retry_after_seconds':1})
             elapsed = now - state.updated_at
             state.tokens = min(self._burst, state.tokens + elapsed * self._rate)
             state.updated_at = now
             if state.tokens < 1:
-                raise UpstreamRateLimitedError("Local Provider request budget is exhausted")
+                raise UpstreamRateLimitedError("Local Provider request budget is exhausted",details={'stage':'provider_budget','reason':'LOCAL_RATE_LIMIT','retry_after_seconds':max(1,1/self._rate)})
             state.tokens -= 1
             state.inflight += 1
 

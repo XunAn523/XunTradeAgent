@@ -18,6 +18,7 @@ from platforms.data_hub.adapters.providers.eastmoney_public.endpoints import (
     eastmoney_headers,
 )
 from platforms.shared.kernel.errors import ProviderUnavailableError, UpstreamRateLimitedError, UpstreamSchemaInvalidError
+from platforms.shared.kernel.collection_failures import retry_after,network_reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +50,7 @@ class EastMoneyHttpClient:
             try:
                 return await asyncio.to_thread(self._fetch_sync, params)
             except _TransientNetworkError as exc:
-                raise ProviderUnavailableError("EastMoney network request failed after one retry") from exc
+                raise ProviderUnavailableError("EastMoney network request failed after one retry",details=exc.details) from exc
 
     async def fetch_stock_detail(self, params: dict[str, str]) -> EastMoneyHttpResponse:
         """Fetch a bounded stock-detail payload, such as an A-share order book."""
@@ -62,7 +63,7 @@ class EastMoneyHttpClient:
                 return self._fetch_from_endpoint(endpoint, params)
             except _TransientNetworkError as exc:
                 last_error = exc
-        raise _TransientNetworkError("EastMoney K-line endpoint pool is unavailable") from last_error
+        raise _TransientNetworkError("EastMoney K-line endpoint pool is unavailable",details=last_error.details if last_error else {}) from last_error
 
     def _fetch_from_endpoint(
         self, endpoint: EastMoneyEndpoint, params: dict[str, str]
@@ -82,21 +83,27 @@ class EastMoneyHttpClient:
             with urlopen(request, timeout=5) as response:  # noqa: S310 - endpoint is fixed above
                 body = response.read(self._max_response_bytes + 1)
                 if len(body) > self._max_response_bytes:
-                    raise UpstreamSchemaInvalidError("EastMoney response exceeds the configured size limit")
+                    raise UpstreamSchemaInvalidError("EastMoney response exceeds the configured size limit",details={'stage':'decode','reason':'RESPONSE_TOO_LARGE'})
                 if not body:
-                    raise _TransientNetworkError("EastMoney endpoint returned an empty response")
+                    raise _TransientNetworkError("EastMoney endpoint returned an empty response",details={'stage':'upstream_http','reason':'EMPTY_RESPONSE'})
                 raw = body.decode("utf-8")
         except HTTPError as exc:
+            detail={'stage':'upstream_http','reason':'HTTP_STATUS','http_status':exc.code}
+            delay=retry_after(exc.headers.get('Retry-After') if exc.headers else None)
+            if delay is not None:detail['retry_after_seconds']=delay
             if exc.code in {429, 503}:
-                raise UpstreamRateLimitedError("EastMoney rejected the request") from exc
-            raise ProviderUnavailableError(f"EastMoney returned HTTP {exc.code}") from exc
+                raise UpstreamRateLimitedError("EastMoney rejected the request",details=detail) from exc
+            raise ProviderUnavailableError(f"EastMoney returned HTTP {exc.code}",details=detail) from exc
         except UnicodeDecodeError as exc:
-            raise UpstreamSchemaInvalidError("EastMoney response is not UTF-8 JSON") from exc
+            raise UpstreamSchemaInvalidError("EastMoney response is not UTF-8 JSON",details={'stage':'decode','reason':'INVALID_UTF8'}) from exc
         except (URLError, TimeoutError, OSError) as exc:
-            raise _TransientNetworkError("EastMoney network request failed") from exc
+            reason=network_reason(exc)
+            if reason=='TLS_CERTIFICATE':
+                raise ProviderUnavailableError('EastMoney TLS certificate verification failed',details={'stage':'upstream_http','reason':reason}) from exc
+            raise _TransientNetworkError("EastMoney network request failed",details={'stage':'upstream_http','reason':reason}) from exc
         latency_ms = round((time.perf_counter() - started) * 1000)
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise UpstreamSchemaInvalidError("EastMoney response is not JSON") from exc
+            raise UpstreamSchemaInvalidError("EastMoney response is not JSON",details={'stage':'decode','reason':'INVALID_JSON'}) from exc
         return EastMoneyHttpResponse(payload=payload, raw_response=raw, latency_ms=latency_ms)

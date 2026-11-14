@@ -15,7 +15,7 @@ local max_inflight = tonumber(ARGV[4])
 local ttl_ms = tonumber(ARGV[5])
 local open_until = tonumber(redis.call('HGET', key, 'open_until') or '0')
 if open_until > now_ms then
-  return -1
+  return {-1, open_until - now_ms}
 end
 local updated_at = tonumber(redis.call('HGET', key, 'updated_at') or now_ms)
 local tokens = tonumber(redis.call('HGET', key, 'tokens') or burst)
@@ -89,12 +89,14 @@ class RedisProviderLimiter:
             self._max_inflight,
             self._state_ttl_ms,
         )
-        if int(result) == -1:
-            raise ProviderUnavailableError("Provider circuit breaker is open")
-        if int(result) == 0:
-            raise UpstreamRateLimitedError("Local Provider request budget is exhausted")
-        if int(result) == -2:
-            raise UpstreamRateLimitedError("Local Provider concurrency budget is exhausted")
+        code=int(result[0]) if isinstance(result,(list,tuple)) else int(result)
+        if code == -1:
+            delay=float(result[1])/1000 if isinstance(result,(list,tuple)) else self._circuit_break_ms/1000
+            raise ProviderUnavailableError("Provider circuit breaker is open",details={'stage':'provider_budget','reason':'CIRCUIT_OPEN','retry_after_seconds':delay})
+        if code == 0:
+            raise UpstreamRateLimitedError("Local Provider request budget is exhausted",details={'stage':'provider_budget','reason':'LOCAL_RATE_LIMIT','retry_after_seconds':max(1,1/self._rate_per_second)})
+        if code == -2:
+            raise UpstreamRateLimitedError("Local Provider concurrency budget is exhausted",details={'stage':'provider_budget','reason':'LOCAL_CONCURRENCY','retry_after_seconds':1})
 
     async def record_success(self, provider_id: str) -> None:
         await self._client.eval(_SUCCESS_SCRIPT, 1, self._key(provider_id), self._state_ttl_ms)
