@@ -1,7 +1,7 @@
 """Bounded, credential-free collection diagnostics and retry policy."""
 from datetime import datetime,timezone
 from email.utils import parsedate_to_datetime
-import hashlib,math
+import hashlib,math,re
 import socket,ssl
 from http.client import RemoteDisconnected
 from urllib.error import HTTPError,URLError
@@ -47,6 +47,13 @@ def diagnostic(error):
     for _ in range(10):
         if current is None or id(current) in seen:break
         seen.add(id(current))
+        storage_reasons={'ForeignKeyViolationError':'STORAGE_REFERENCE_MISSING','CheckViolationError':'STORAGE_CONTRACT_INVALID',
+            'NotNullViolationError':'STORAGE_CONTRACT_INVALID','InsufficientPrivilegeError':'STORAGE_PERMISSION',
+            'UndefinedTableError':'STORAGE_SCHEMA_MISSING','UndefinedColumnError':'STORAGE_SCHEMA_MISSING'}
+        if type(current).__name__ in storage_reasons:
+            result.update(reason=storage_reasons[type(current).__name__],stage='persist',retryable=False)
+            constraint=vars(current).get('constraint_name')
+            if isinstance(constraint,str) and re.fullmatch('[A-Za-z_][A-Za-z0-9_]{0,119}',constraint):result['constraint']=constraint
         detail=vars(current).get('details',{})
         if isinstance(detail,dict):
             if detail.get('reason') in reasons:result['reason']=detail['reason']
@@ -65,6 +72,7 @@ def diagnostic(error):
     status=result.get('http_status')
     if status is not None:result['retryable']=status in {408,425,429} or status>=500
     if result['reason']=='TLS_CERTIFICATE':result['retryable']=False
+    if result['stage']=='persist':result['retryable']=False
     if result['reason'] in {'CIRCUIT_OPEN','LOCAL_RATE_LIMIT','LOCAL_CONCURRENCY'}:
         result.update(retryable=True,deferred=True)
     return result

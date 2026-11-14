@@ -51,3 +51,11 @@ async def test_certificate_failure_does_not_retry_or_disable_verification(monkey
     monkeypatch.setattr('platforms.data_hub.adapters.providers.eastmoney_public.client.urlopen',fail)
     with pytest.raises(ProviderUnavailableError) as caught:await EastMoneyHttpClient().fetch_kline({'secid':'controlled'})
     assert len(calls)==1 and diagnostic(caught.value)['reason']=='TLS_CERTIFICATE'
+
+def test_local_storage_reference_failure_is_not_reported_as_provider_outage():
+    import asyncpg
+    error=asyncpg.ForeignKeyViolationError('private database record')
+    error.constraint_name='ingestion_watermarks_instrument_id_fkey'
+    result=diagnostic(error)
+    assert result['stage']=='persist' and result['reason']=='STORAGE_REFERENCE_MISSING' and not result['retryable']
+    assert result['constraint']=='ingestion_watermarks_instrument_id_fkey' and 'private' not in json.dumps(result)

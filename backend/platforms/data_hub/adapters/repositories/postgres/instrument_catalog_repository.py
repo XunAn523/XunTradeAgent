@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -156,6 +157,19 @@ class PostgresInstrumentCatalogRepository(InstrumentCatalogRepository):
                     mapping.effective_from,
                     mapping.effective_to,
                 )
+                # Canonical ingestion references the market schema; keep the compatibility
+                # catalog and its canonical counterpart in the same registration transaction.
+                if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified':
+                    await connection.execute('''insert into market.instruments(instrument_id,asset_class,venue_id,symbol,display_name,quote_currency,volume_unit)
+                    select instrument_id,asset_class,venue_id,symbol,display_name,quote_currency,volume_unit from public.instruments
+                    where instrument_id=$1 on conflict(instrument_id) do update set display_name=excluded.display_name,
+                    quote_currency=excluded.quote_currency,volume_unit=excluded.volume_unit''',instrument.instrument_id)
+                    await connection.execute('''insert into market.symbol_mappings(mapping_id,provider_id,provider_symbol,provider_contract,instrument_id,mapping_version,effective_from,effective_to,mapping_reason)
+                    values($1::uuid,$2,$3,$4,$5,$6,$7,$8,'PUBLIC_WEB_DISCOVERY')
+                    on conflict(provider_id,provider_symbol,mapping_version,effective_from) do update set
+                    instrument_id=excluded.instrument_id,provider_contract=excluded.provider_contract,effective_to=excluded.effective_to''',
+                    str(uuid4()),mapping.provider_id,mapping.provider_symbol,mapping.provider_contract,mapping.instrument_id,
+                    mapping.mapping_version,mapping.effective_from,mapping.effective_to)
 
     async def fetch_calendar_row(self, instrument_id: str) -> Any | None:
         pool = await self._get_pool()

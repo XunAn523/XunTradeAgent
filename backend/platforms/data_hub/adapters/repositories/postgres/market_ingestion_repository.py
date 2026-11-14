@@ -13,6 +13,7 @@ from platforms.data_hub.domain.instrument import AssetClass
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID, PostgresOutboxRepository
 from platforms.shared.kernel.events import EventEnvelope
 from platforms.shared.kernel.ids import new_uuid7
+from platforms.shared.kernel.errors import UnknownInstrumentMappingError
 from platforms.shared.kernel.market_stream import market_stream_key
 
 
@@ -46,6 +47,14 @@ class PostgresMarketIngestionRepository:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
+                # Existing runtime catalogs may predate canonical-schema registration.
+                # Promote only a reviewed compatibility row, never synthesize reference data.
+                for instrument_id in sorted({bar.instrument_id for bar in bars}):
+                    await connection.execute('''insert into market.instruments(instrument_id,asset_class,venue_id,symbol,display_name,quote_currency,volume_unit)
+                        select instrument_id,asset_class,venue_id,symbol,display_name,quote_currency,volume_unit from public.instruments
+                        where instrument_id=$1 on conflict do nothing''',instrument_id)
+                    if not await connection.fetchval('select exists(select 1 from market.instruments where instrument_id=$1)',instrument_id):
+                        raise UnknownInstrumentMappingError('Canonical ingestion requires a registered instrument')
                 # A batch can touch several series. Acquire all stream locks in
                 # one order before triggers take their per-record locks.
                 streams={market_stream_key(LOCAL_TENANT_ID,'market.raw.normalized.v1',{'bar':bar.to_dict()}) for bar in bars}

@@ -143,7 +143,7 @@ class RuntimeOperations:
                 array['core.worker_heartbeats','strategy.paper_execution_bindings','strategy.paper_route_commands','strategy.paper_signal_runs','trading.paper_fill_observations']) name"""):
                 raise RuntimeSchemaMissing('Apply the current runtime migrations')
             await connection.fetchval('select 1')
-            if self.stack.unified and not await connection.fetchval("select to_regclass('core.dispatch_tasks') is not null and to_regclass('core.analytics_projections') is not null"):
+            if self.stack.unified and not await connection.fetchval("select to_regclass('core.dispatch_tasks') is not null and to_regclass('core.analytics_projections') is not null and to_regclass('core.dispatch_attempts') is not null and to_regclass('core.collection_redrives') is not null"):
                 raise RuntimeSchemaMissing('Apply unified runtime migrations')
         finally:
             await connection.close()

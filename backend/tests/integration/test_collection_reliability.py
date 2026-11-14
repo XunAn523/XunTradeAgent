@@ -87,3 +87,33 @@ async def test_real_redis_circuit_exposes_remaining_cooldown(dispatch_environmen
         detail=diagnostic(caught.value)
         assert detail['deferred'] and 55<=detail['retry_after_seconds']<=60
     finally:await client.aclose()
+
+async def test_new_public_symbol_is_registered_canonically_and_legacy_row_can_ingest(dispatch_environment):
+    from dataclasses import replace
+    from datetime import datetime,timezone
+    from platforms.data_hub.domain.instrument import Instrument,AssetClass
+    from platforms.data_hub.domain.symbol_mapping import SymbolMapping
+    from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+    from platforms.data_hub.adapters.repositories.postgres.instrument_catalog_repository import PostgresInstrumentCatalogRepository
+    from platforms.data_hub.adapters.repositories.postgres.market_ingestion_repository import PostgresMarketIngestionRepository
+    from platforms.agent_trading_hub.application.resolve_analysis_input import AnalysisInputGateway
+    repository=CollectionTasks(dispatch_environment);catalog=PostgresInstrumentCatalogRepository(dispatch_environment)
+    ingestion=PostgresMarketIngestionRepository(dispatch_environment)
+    try:
+        pool=await repository.pool()
+        instrument=Instrument('EQUITY:CN.SSE:600777',AssetClass.EQUITY,'CN.SSE','600777','Controlled reference','CNY','SHARE')
+        mapping=SymbolMapping('eastmoney_public','1.600777',instrument.instrument_id,'controlled-map',datetime(2020,1,1,tzinfo=timezone.utc))
+        await catalog.upsert_public_instrument_mapping(instrument,mapping)
+        assert await pool.fetchval('select count(*) from market.instruments where instrument_id=$1',instrument.instrument_id)==1
+        assert await pool.fetchval('select count(*) from market.symbol_mappings where instrument_id=$1',instrument.instrument_id)==1
+        # Reproduce an admitted compatibility row from before canonical registration.
+        await pool.execute('delete from market.symbol_mappings where instrument_id=$1',instrument.instrument_id)
+        await pool.execute('delete from market.instruments where instrument_id=$1',instrument.instrument_id)
+        bars=AnalysisInputGateway._builtin_replay_bars(instrument.instrument_id,CanonicalTimeframe.D1,2)
+        bars=tuple(replace(bar,source=replace(bar.source,provider_id='eastmoney_public')) for bar in bars)
+        first=await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=bars)
+        assert await ingestion.record_bars(asset_class=AssetClass.EQUITY,bars=bars)==first
+        assert await pool.fetchval("select count(*) from core.outbox_events where event_type='market.raw.normalized.v1'")==2
+        assert await pool.fetchval('select count(*) from market.ingestion_watermarks where instrument_id=$1',instrument.instrument_id)==1
+        assert await pool.fetchval('select count(*) from trading.orders')==0
+    finally:await repository.close();await catalog.close();await ingestion.close()
