@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="2100" viewBox="0 0 1440 2100" role="img" aria-labelledby="title desc">
+<title id="title">量化研究与 PA 双工作流架构</title>
+<desc id="desc">两条决策工作流自上而下，共用执行风控和账务。量化先合成再回测；PA 自动授权与人工确认汇合；回测和运行反馈分别返回来源。架构定稿，新增功能待实施，实盘未启用。</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#365c8f"/></marker>
+<marker id="feedback" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#087f8c"/></marker>
+</defs>
+<style>
+text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#182a42}
+.heading{font-size:32px;font-weight:700} .subtitle{font-size:19px;fill:#4e6178}
+.lane{font-size:24px;font-weight:700} .node-title{font-size:22px;font-weight:700}
+.detail{font-size:18px;fill:#405873} .note{font-size:18px;fill:#4e6178}
+.flow{fill:none;stroke:#365c8f;stroke-width:3;marker-end:url(#arrow)}
+.line{fill:none;stroke:#365c8f;stroke-width:3}
+.back{fill:none;stroke:#087f8c;stroke-width:3;marker-end:url(#feedback)}
+</style>
+<rect width="1440" height="2100" fill="#fff"/>
+<text x="720" y="58" text-anchor="middle" class="heading">量化研究与 PA 双工作流架构</text>
+<text x="720" y="94" text-anchor="middle" class="subtitle">2026-11-16 定稿 · 两条决策路径 · 一套执行与账务 · 按来源反馈优化</text>
+
+<g data-node="data"><rect x="150" y="130" width="1140" height="94" rx="12" fill="#edf5fb" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="161" class="node-title">共同基础：行情、快照与数据用途</text>
+<text x="172" y="189" class="detail">校验时间、闭合、新鲜度、缺口、权限；量化股票池与 PA 人工选标的分别留档</text>
+</g>
+<path d="M410 224 V252 H160 V318 H410 V330" class="flow"/>
+<path d="M1030 224 V252 H1280 V318 H1030 V330" class="flow"/>
+<text x="190" y="290" class="lane">A 量化研究与策略运行</text>
+<text x="790" y="290" class="lane">B PA 分析与交易决策</text>
+<g data-node="a1"><rect x="150" y="330" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="361" class="node-title">A① 行情检查与选股</text>
+<text x="172" y="389" class="detail">固定单标的、研究设计、样本角色与预算</text>
+</g>
+<g data-node="a2"><rect x="150" y="438" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="469" class="node-title">A② LLM 单因子挖掘</text>
+<text x="172" y="497" class="detail">开仓 / 平仓 / 止盈 / 止损；AST 与隔离评价</text>
+</g>
+<g data-node="a3"><rect x="150" y="546" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="577" class="node-title">A③ 多因子合成</text>
+<text x="172" y="605" class="detail">固定因子修订，输出独立组合版本</text>
+</g>
+<g data-node="a4"><rect x="150" y="654" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="685" class="node-title">A④ 策略装配与回测</text>
+<text x="172" y="713" class="detail">引用组合版本；固定规则、费用与成交假设</text>
+</g>
+<g data-node="a5"><rect x="150" y="762" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="793" class="node-title">A⑤ 独立验证与固定发布</text>
+<text x="172" y="821" class="detail">封存留出；研究发布不授予交易权限</text>
+</g>
+<g data-node="a6"><rect x="150" y="870" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="901" class="node-title">A⑥ 固定策略产生计划</text>
+<text x="172" y="929" class="detail">每次信号引用固定策略，不重新挖掘</text>
+</g>
+<path d="M410 406 V438" class="flow"/>
+<path d="M410 514 V546" class="flow"/>
+<path d="M410 622 V654" class="flow"/>
+<path d="M410 730 V762" class="flow"/>
+<path d="M410 838 V870" class="flow"/>
+<g data-node="b1"><rect x="770" y="330" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="792" y="361" class="node-title">B① 选择标的与分析上下文</text>
+<text x="792" y="389" class="detail">固定快照、账户与持仓，保存选择来源</text>
+</g>
+<g data-node="b2"><rect x="770" y="438" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="792" y="469" class="node-title">B② 两阶段 PA 分析</text>
+<text x="792" y="497" class="detail">诊断 → 交易计划；证据与语义校验</text>
+</g>
+<g data-node="b3"><rect x="770" y="546" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="792" y="577" class="node-title">B③ 固定有效计划</text>
+<text x="792" y="605" class="detail">NO_TRADE / 过期 / 仅观察：留档不执行</text>
+</g>
+<path d="M1030 406 V438" class="flow"/>
+<path d="M1030 514 V546" class="flow"/>
+<path d="M1030 622 V642 H894 V660" class="flow"/>
+<path d="M1030 642 H1166 V660" class="flow"/>
+<g data-node="auto"><rect x="770" y="660" width="248" height="178" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5"/>
+<text x="792" y="691" class="node-title">B④a 自动授权</text>
+<text x="792" y="719" class="detail">固定 PA 政策与版本</text>
+<text x="792" y="746" class="detail">账户、额度、动作、期限</text>
+<text x="792" y="773" class="detail">不满足则拒绝或转人工</text>
+<text x="792" y="800" class="detail">模型置信度不授予权限</text>
+</g>
+<g data-node="human"><rect x="1042" y="660" width="248" height="178" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5"/>
+<text x="1064" y="691" class="node-title">B④b 人工确认</text>
+<text x="1064" y="719" class="detail">保存原计划及修改项</text>
+<text x="1064" y="746" class="detail">确认最终哈希与时间</text>
+<text x="1064" y="773" class="detail">修改后重新校验风险</text>
+<text x="1064" y="800" class="detail">过期需重新分析/确认</text>
+</g>
+<path d="M894 838 V855 H1166 V838" class="line"/>
+<path d="M1030 855 V870" class="flow"/>
+<g data-node="b5"><rect x="770" y="870" width="520" height="76" rx="12" fill="#f4f7fc" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="792" y="901" class="node-title">B⑤ 已确认的执行候选</text>
+<text x="792" y="929" class="detail">同一信号自动/人工共用执行身份，防止重下</text>
+</g>
+<path d="M410 946 V1020" class="flow"/>
+<path d="M1030 946 V1020" class="flow"/>
+<g data-node="plan"><rect x="150" y="1020" width="1140" height="78" rx="12" fill="#edf5fb" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="1051" class="node-title">共① 统一交易计划候选</text>
+<text x="172" y="1079" class="detail">保留来源、版本、快照、账户、审批、有效期和稳定身份；计划不等于订单</text>
+</g>
+<g data-node="gate"><rect x="150" y="1130" width="1140" height="78" rx="12" fill="#edf5fb" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="1161" class="node-title">共② 执行准入与实时风控</text>
+<text x="172" y="1189" class="detail">Research 不下单；Paper 明确模拟；Live 单独准入；重新检查行情、账户、用途和风险</text>
+</g>
+<g data-node="owner"><rect x="150" y="1240" width="1140" height="78" rx="12" fill="#edf5fb" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="1271" class="node-title">共③ 账户仓位协调与信号仲裁</text>
+<text x="172" y="1299" class="detail">单账户单标的一个自动管理者；核对在途与部分成交；人工接管先交接保护委托</text>
+</g>
+<g data-node="oms"><rect x="150" y="1350" width="1140" height="78" rx="12" fill="#edf5fb" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="1381" class="node-title">共④ 权威订单意图 → 订单管理与执行适配</text>
+<text x="172" y="1409" class="detail">统一幂等、额度、撤改单、保护与恢复；结果未知先核对，不盲目再次下单</text>
+</g>
+<g data-node="ledger"><rect x="150" y="1460" width="1140" height="78" rx="12" fill="#edf5fb" stroke="#c3d1e3" stroke-width="1.5"/>
+<text x="172" y="1491" class="node-title">共⑤ 成交账本与收盘对账</text>
+<text x="172" y="1519" class="detail">统一订单、成交、持仓、现金和费用；盘中风控持续运行，外部手动交易导入对账</text>
+</g>
+<g data-node="attribution"><rect x="150" y="1570" width="1140" height="78" rx="12" fill="#edf8f7" stroke="#a7d3ce" stroke-width="1.5"/>
+<text x="172" y="1601" class="node-title">共⑥ 证据归因与受控优化路由</text>
+<text x="172" y="1629" class="detail">回测先核对报告与样本用途，运行先对账；数据/执行故障先修复，证据不足继续观察</text>
+</g>
+<path d="M720 1098 V1130" class="flow"/>
+<path d="M720 1208 V1240" class="flow"/>
+<path d="M720 1318 V1350" class="flow"/>
+<path d="M720 1428 V1460" class="flow"/>
+<path d="M720 1538 V1570" class="flow"/>
+<path d="M720 1648 V1668 H410 V1690" class="back"/>
+<path d="M720 1668 H1030 V1690" class="back"/>
+<g data-node="qa"><rect x="150" y="1690" width="520" height="110" rx="12" fill="#edf8f7" stroke="#a7d3ce" stroke-width="1.5"/>
+<text x="172" y="1721" class="node-title">反馈 A：新研究候选</text>
+<text x="172" y="1749" class="detail">单因子 / 组合 / 规则 / 选股，分别归因</text>
+<text x="172" y="1776" class="detail">新版本评价、独立验证后才晋级</text>
+</g>
+<g data-node="pa"><rect x="770" y="1690" width="520" height="110" rx="12" fill="#edf8f7" stroke="#a7d3ce" stroke-width="1.5"/>
+<text x="792" y="1721" class="node-title">反馈 B：新 PA 候选</text>
+<text x="792" y="1749" class="detail">证据 / 计划 / 提示词 / 模型 / 决策政策</text>
+<text x="792" y="1776" class="detail">自动与人工分别评价，先旁路再切换</text>
+</g>
+<path d="M150 692 H108 V1609 H150" class="back"/>
+<text transform="translate(94 1400) rotate(-90)" class="note" fill="#087f8c">回测结果 → 归因（无需先执行）</text>
+<path d="M150 1745 H48 V310 H150 V330" class="back"/>
+<path d="M1290 1745 H1392 V310 H1310 V438 H1290" class="back"/>
+<text transform="translate(32 1050) rotate(-90)" class="note">A 按归因返回选股、因子、组合或策略</text>
+<text transform="translate(1408 650) rotate(90)" class="note">B 返回诊断、计划或政策候选；不直接改线上版本</text>
+<g data-node="boundaries"><rect x="150" y="1850" width="1140" height="164" rx="12" fill="#f7f8fa" stroke="#d3dae3" stroke-width="1.5"/>
+<text x="172" y="1881" class="node-title">共同边界与实施状态</text>
+<text x="172" y="1909" class="detail">Kafka 分发任务 · PG 权威状态/账本 · ClickHouse 时序投影 · Redis 缓存/协调</text>
+<text x="172" y="1936" class="detail">合成 Paper 只证明工程稳定性；研究留出与模型累计预算持续受控</text>
+<text x="172" y="1963" class="detail">本图为架构定稿，新增合同与连接待实施；当前无真实券商执行，实盘未启用</text>
+<text x="172" y="1990" class="detail">量化详细七阶段图继续保留；逐批本地验收、提交并 push，前端布局保留</text>
+</g>
+<text x="720" y="2060" class="note" text-anchor="middle">计划、审批、订单与成交分别留档；新候选不覆盖运行版本。</text>
+</svg>

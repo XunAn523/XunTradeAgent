@@ -12,6 +12,8 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 2026-11-15 的[整体反馈工作流方案](docs/architecture/research-trading-feedback-workflow-20261115.md)增加研究回测与运行收盘两条归因闭环，可分别返回单因子挖掘、多因子合成或策略规则调整；包含后续 W01–W09 实施与验收标准，当前为待实施方案。
 
+2026-11-16 已定稿[量化研究与 PA 双工作流架构](docs/architecture/dual-decision-workflows-20261116.md)：A 为量化研究与固定策略运行，B 为 PA 分析后的自动授权或人工确认；共用账户风控、订单执行与对账，按来源反馈优化。文档含总图、信号冲突规则、当前缺口及 D01–D08 实施验收，功能待实施，实盘未启用。
+
 安装、研究/Paper 模式、必要 worker 与就绪检查见[运行手册](docs/development/runtime.md)，本机研究当前 45 项迁移、七类 worker READY。统一栈由 Kafka 分发业务、PG 保存事务和复杂状态、ClickHouse 保存时序事实、Redis 承担缓存及独立协调；原前端源码保留。研究入口 <http://127.0.0.1:5173/research>；新增[独立合成 Paper](docs/development/paper-unified-trial-20261114.md)入口 <http://127.0.0.1:5175/paper>，九类 worker READY、模拟横幅明确，旧 Paper 数据保留。
 
 全部十路由按需加载，页面请求具备取消、失效保护和串行轮询；性能与最终回归证据见 [S08](docs/development/optimization/acceptance/08-module-and-frontend-refactoring.md)。默认研究/自动 Paper 开关仍关闭，实际部署使用明确 profile；[合格 Alpha 子集](docs/development/qualified-alphamaster.md)与 [F3 固定组合](docs/development/f3-factor-combination.md)已有受控资格和复算验证，[前瞻设计](docs/development/prospective-research-20261114.md)保护下一轮独立留出。[F2](docs/development/f2-panel-contract.md)目前只认面板合同与合成验证，真实 PIT 尚无。LIVE 未启用。
