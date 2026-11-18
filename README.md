@@ -16,6 +16,8 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 当前优先[第一工作流重构与实施](docs/architecture/workflow-a-implementation-plan-20261116.md)：已有因子、组合、回测和 Paper 局部链路，完整自动闭环未接通；计划保留 Python 与统一存储/分发栈，重构控制层、LLM 候选、角色评价、候选组合及反馈晋级。文档列出 A00–A12 和 E01–E10 验收；本次局部合同复查 93 passed，新增批次待实施。
 
+2026-11-18 将[数据中台 D0 流程](docs/architecture/data-hub-workflow-20261118.md)加入两张工作流图最顶层：需求→Kafka 采集→现有 HTTP 爬虫/受控来源→标准化与持久落库→质量/用途→冻结与交付，再进入 A/B。A03 细分六个子批次和验收标准，数据故障回 D0 修复；本次八文件局部复查 66 passed，新增数据交付合同待实施。
+
 安装、研究/Paper 模式、必要 worker 与就绪检查见[运行手册](docs/development/runtime.md)，本机研究当前 45 项迁移、七类 worker READY。统一栈由 Kafka 分发业务、PG 保存事务和复杂状态、ClickHouse 保存时序事实、Redis 承担缓存及独立协调；原前端源码保留。研究入口 <http://127.0.0.1:5173/research>；新增[独立合成 Paper](docs/development/paper-unified-trial-20261114.md)入口 <http://127.0.0.1:5175/paper>，九类 worker READY、模拟横幅明确，旧 Paper 数据保留。
 
 全部十路由按需加载，页面请求具备取消、失效保护和串行轮询；性能与最终回归证据见 [S08](docs/development/optimization/acceptance/08-module-and-frontend-refactoring.md)。默认研究/自动 Paper 开关仍关闭，实际部署使用明确 profile；[合格 Alpha 子集](docs/development/qualified-alphamaster.md)与 [F3 固定组合](docs/development/f3-factor-combination.md)已有受控资格和复算验证，[前瞻设计](docs/development/prospective-research-20261114.md)保护下一轮独立留出。[F2](docs/development/f2-panel-contract.md)目前只认面板合同与合成验证，真实 PIT 尚无。LIVE 未启用。

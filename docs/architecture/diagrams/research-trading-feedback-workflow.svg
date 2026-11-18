@@ -1,10 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="2368" viewBox="0 0 1120 2368" role="img" aria-labelledby="title desc">
-  <title id="title">量化研究与交易反馈工作流</title>
-  <desc id="desc">七个阶段按编号从上到下固定排列：一行情与选股，二LLM单因子研究，三多因子合成，四策略装配与回测，五独立验证与执行准入，六收盘对账与运行反馈，七统一优化路由。第三阶段输出固定组合版本后才进入第四阶段回测。回测归因沿侧边直接进入第七阶段，运行归因也进入第七阶段；单因子问题返回第二阶段，组合问题返回第三阶段，策略规则问题返回第四阶段，市场或标的变化返回第一阶段。当前为目标方案，LLM因子引擎、自动归因、影子验证和实盘接入仍待实现。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="3218" viewBox="0 0 1120 3218" role="img" aria-labelledby="title desc">
+  <title id="title">数据中台与量化研究反馈工作流</title>
+  <desc id="desc">2026-11-18 增补 D0 数据供给七阶段，按编号自上而下：需求、采集计划/Kafka、爬虫/受控来源与标准化、持久入箱与时序落库、质量与用途、快照冻结、数据发布。其后进入原决策与共用执行流程；因子合成先于回测；数据故障回 D0 修复。新交付合同待实现，实盘未启用。</desc>
   <defs>
-    <marker id="arrow-main" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 1 L 8 5 L 0 9 Z" fill="#365c8f"/></marker>
-    <marker id="arrow-feedback" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 1 L 8 5 L 0 9 Z" fill="#087f8c"/></marker>
-    <marker id="arrow-return" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 1 L 8 5 L 0 9 Z" fill="#b85b1d"/></marker>
+    <marker id="arrow-main" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M 0 1 L 8 5 L 0 9 Z" fill="#365c8f" />
+    </marker>
+    <marker id="arrow-feedback" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M 0 1 L 8 5 L 0 9 Z" fill="#087f8c" />
+    </marker>
+    <marker id="arrow-return" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M 0 1 L 8 5 L 0 9 Z" fill="#b85b1d" />
+    </marker>
     <style>
       text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif; fill: #182b46; }
       .title { font-size: 30px; font-weight: 600; }
@@ -28,162 +34,259 @@
       .route-target { font-size: 18px; fill: #365c8f; }
       .note { font-size: 18px; fill: #52647b; }
     </style>
+    <marker id="data-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#365c8f" />
+    </marker>
+    <marker id="data-return" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#b85b1d" />
+    </marker>
   </defs>
-
-  <rect width="1120" height="2368" fill="#fff"/>
-  <text class="title" x="40" y="45">量化研究与交易反馈工作流</text>
-  <text class="subtitle" x="40" y="78">按 ① → ⑦ 自上而下阅读；先完成多因子合成，再进入策略装配与回测。</text>
+  <style>
+    .data-title {font-size:22px;font-weight:600;fill:#182b46}
+    .data-detail {font-size:17px;fill:#405873}
+    .data-main {fill:none;stroke:#365c8f;stroke-width:2.5;marker-end:url(#data-arrow)}
+    .data-back {fill:none;stroke:#b85b1d;stroke-width:2.5;stroke-dasharray:7 5;marker-end:url(#data-return)}
+    .data-label {font-size:16px;fill:#9a4919}
+    </style>
+  <rect width="1120" height="3218" fill="#fff" />
+  <text class="title" x="40" y="45">数据中台与量化研究反馈工作流</text>
+  <text class="subtitle" x="40" y="78">先完成 D0①—⑦ 数据供给，再进入原①—⑦；多因子合成先于回测。</text>
   <text class="subtitle" x="975" y="45" text-anchor="middle">目标方案</text>
-
-  <!-- Fixed positions preserve stage order regardless of feedback edges. -->
-  <g id="phase-1" data-stage="1" transform="translate(0 110)">
-    <rect class="phase" x="40" y="0" width="820" height="190" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">1</text>
-    <text class="phase-title" x="108" y="41">行情检查与选股</text>
-    <rect class="node" x="64" y="77" width="236" height="76" rx="10"/>
-    <text class="node-title" x="182" y="107">行情质量与市场状态</text><text class="node-detail" x="182" y="134">来源 · 日历 · 缺口 · 新鲜度</text>
-    <rect class="node" x="336" y="77" width="236" height="76" rx="10"/>
-    <text class="node-title" x="454" y="107">股票池筛选与选股</text><text class="node-detail" x="454" y="134">固定选择时点与单标的</text>
-    <rect class="node" x="608" y="77" width="228" height="76" rx="10"/>
-    <text class="node-title" x="722" y="107">冻结研究设计</text><text class="node-detail" x="722" y="134">数据范围 · 目标 · 预算</text>
-    <path class="flow" d="M 300 115 H 330"/><path class="flow" d="M 572 115 H 602"/>
-    <text class="caption" x="64" y="177">已有行情与预登记基础；自动选股编排待实现。</text>
+  <g data-layer="decision-and-execution" transform="translate(0 850)">
+    <g id="phase-1" data-stage="1" transform="translate(0 110)">
+      <rect class="phase" x="40" y="0" width="820" height="190" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">1</text>
+      <text class="phase-title" x="108" y="41">行情检查与选股</text>
+      <rect class="node" x="64" y="77" width="236" height="76" rx="10" />
+      <text class="node-title" x="182" y="107">行情质量与市场状态</text>
+      <text class="node-detail" x="182" y="134">来源 · 日历 · 缺口 · 新鲜度</text>
+      <rect class="node" x="336" y="77" width="236" height="76" rx="10" />
+      <text class="node-title" x="454" y="107">股票池筛选与选股</text>
+      <text class="node-detail" x="454" y="134">固定选择时点与单标的</text>
+      <rect class="node" x="608" y="77" width="228" height="76" rx="10" />
+      <text class="node-title" x="722" y="107">冻结研究设计</text>
+      <text class="node-detail" x="722" y="134">数据范围 · 目标 · 预算</text>
+      <path class="flow" d="M 300 115 H 330" />
+      <path class="flow" d="M 572 115 H 602" />
+      <text class="caption" x="64" y="177">已有行情与预登记基础；自动选股编排待实现。</text>
+    </g>
+    <path class="flow" d="M 450 302 V 334" />
+    <g id="phase-2" data-stage="2" transform="translate(0 340)">
+      <rect class="phase" x="40" y="0" width="820" height="220" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">2</text>
+      <text class="phase-title" x="108" y="41">LLM 单因子研究</text>
+      <rect class="node" x="64" y="87" width="236" height="92" rx="10" />
+      <text class="node-title" x="182" y="120">LLM API 生成候选</text>
+      <text class="node-detail" x="182" y="151">待实现 · 保存假设与公式</text>
+      <rect class="node" x="336" y="87" width="236" height="92" rx="10" />
+      <text class="node-title" x="454" y="119">开仓 · 平仓</text>
+      <text class="node-title" x="454" y="151">止盈 · 止损</text>
+      <rect class="node" x="608" y="87" width="228" height="92" rx="10" />
+      <text class="node-title" x="722" y="120">公式校验与因子评价</text>
+      <text class="node-detail" x="722" y="151">因果性 · 稳定性 · 成本</text>
+      <path class="flow" d="M 300 133 H 330" />
+      <path class="flow" d="M 572 133 H 602" />
+      <text class="caption" x="64" y="204">已有单因子计算基础；按四类交易角色的评价待扩展。</text>
+    </g>
+    <path class="flow" d="M 450 562 V 594" />
+    <g id="phase-3" data-stage="3" transform="translate(0 600)">
+      <rect class="phase" x="40" y="0" width="820" height="190" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">3</text>
+      <text class="phase-title" x="108" y="41">多因子合成</text>
+      <rect class="node" x="64" y="77" width="236" height="76" rx="10" />
+      <text class="node-title" x="182" y="107">固定组件修订</text>
+      <text class="node-detail" x="182" y="134">来自已验证的因子</text>
+      <rect class="node" x="336" y="77" width="236" height="76" rx="10" />
+      <text class="node-title" x="454" y="107">相关性去重与权重</text>
+      <text class="node-detail" x="454" y="134">按角色合成评分与规则</text>
+      <rect class="node" x="608" y="77" width="228" height="76" rx="10" />
+      <text class="node-title" x="722" y="107">输出固定组合版本</text>
+      <text class="node-detail" x="722" y="134">组合引用 · 权重 · 适用范围</text>
+      <path class="flow" d="M 300 115 H 330" />
+      <path class="flow" d="M 572 115 H 602" />
+      <text class="caption" x="64" y="177">已有 F3 固定修订与有限权重基础；按交易角色合成待扩展。</text>
+    </g>
+    <path class="flow" d="M 450 792 V 824" />
+    <g id="phase-4" data-stage="4" transform="translate(0 830)">
+      <rect class="phase" x="40" y="0" width="820" height="240" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">4</text>
+      <text class="phase-title" x="108" y="41">策略装配与回测</text>
+      <rect class="node" x="64" y="66" width="236" height="68" rx="10" />
+      <text class="node-title" x="182" y="94">策略装配</text>
+      <text class="node-detail" x="182" y="119">交易规则 · 仓位 · 风险</text>
+      <rect class="node" x="336" y="66" width="236" height="68" rx="10" />
+      <text class="node-title" x="454" y="94">策略回测</text>
+      <text class="node-detail" x="454" y="119">成交 · 费用 · 收益 · 回撤</text>
+      <rect class="node" x="608" y="66" width="228" height="68" rx="10" />
+      <text class="node-title" x="722" y="94">回测报告与指标</text>
+      <text class="node-detail" x="722" y="119">固定输入与版本证据</text>
+      <path class="flow" d="M 300 100 H 330" />
+      <path class="flow" d="M 572 100 H 602" />
+      <rect class="node" x="200" y="164" width="636" height="52" rx="10" />
+      <text class="node-title" x="518" y="197">回测归因与版本比较：单因子、组合消融、规则和成本对照</text>
+      <path class="flow" d="M 722 134 V 158" />
+      <text class="caption" x="64" y="231">已有 DSL 与回测基础；自动装配、归因与优化路由待实现。</text>
+    </g>
+    <path class="flow" d="M 450 1072 V 1104" />
+    <text class="edge-label" x="468" y="1095">研究条件满足</text>
+    <g id="phase-5" data-stage="5" transform="translate(0 1110)">
+      <rect class="phase" x="40" y="0" width="820" height="420" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">5</text>
+      <text class="phase-title" x="108" y="41">独立验证与执行准入</text>
+      <rect class="node" x="64" y="72" width="236" height="78" rx="10" />
+      <text class="node-title" x="182" y="103">冻结候选与独立验证</text>
+      <text class="node-detail" x="182" y="131">待补策略级准入</text>
+      <rect class="node" x="336" y="72" width="236" height="78" rx="10" />
+      <text class="node-title" x="454" y="103">Paper / 影子验证</text>
+      <text class="node-detail" x="454" y="131">已有合成 Paper · 影子待实现</text>
+      <rect class="node" x="608" y="72" width="228" height="78" rx="10" />
+      <text class="node-title" x="722" y="103">实盘准入检查</text>
+      <text class="node-detail" x="722" y="131">运行 · 策略 · 账户条件</text>
+      <path class="flow" d="M 300 111 H 330" />
+      <text class="edge-label" x="301" y="91">通过</text>
+      <path class="flow" d="M 572 111 H 602" />
+      <rect class="node" x="64" y="204" width="236" height="78" rx="10" />
+      <text class="node-title" x="182" y="235">封存并登记新研究</text>
+      <text class="node-detail" x="182" y="263">回①重新冻结 · 使用新留出</text>
+      <path class="flow" d="M 182 150 V 198" />
+      <text class="edge-label" x="195" y="180">未通过</text>
+      <rect class="node" x="336" y="204" width="236" height="78" rx="10" />
+      <text class="node-title" x="454" y="235">继续观察或修复</text>
+      <text class="node-detail" x="454" y="263">未准入时保留原版本</text>
+      <path class="flow" d="M 608 128 H 590 V 184 H 454 V 198" />
+      <text class="edge-label" x="461" y="179">准入未通过</text>
+      <rect class="node" x="608" y="204" width="228" height="78" rx="10" />
+      <text class="node-title" x="722" y="235">发布固定版本策略包</text>
+      <text class="node-detail" x="722" y="263">与通过验证的版本一致</text>
+      <path class="flow" d="M 722 150 V 198" />
+      <text class="edge-label" x="737" y="180">准入通过</text>
+      <rect class="node" x="608" y="322" width="228" height="68" rx="10" />
+      <text class="node-title" x="722" y="350">实盘执行与盘中风控</text>
+      <text class="node-detail" x="722" y="377">真实券商接入待实现</text>
+      <path class="flow" d="M 722 282 V 316" />
+      <text class="caption" x="64" y="405">计算完成不等于准入通过；实盘执行按固定版本运行。</text>
+    </g>
+    <path class="flow" d="M 450 1532 V 1564" />
+    <text class="edge-label" x="468" y="1555">实盘收盘结果</text>
+    <g id="phase-6" data-stage="6" transform="translate(0 1570)">
+      <rect class="phase" x="40" y="0" width="820" height="190" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">6</text>
+      <text class="phase-title" x="108" y="41">收盘对账与运行反馈</text>
+      <rect class="node" x="64" y="70" width="236" height="76" rx="10" />
+      <text class="node-title" x="182" y="100">汇总收盘运行数据</text>
+      <text class="node-detail" x="182" y="128">Paper 或实盘结果</text>
+      <rect class="node" x="336" y="70" width="236" height="76" rx="10" />
+      <text class="node-title" x="454" y="100">订单 · 成交 · 现金 · 持仓</text>
+      <text class="node-detail" x="454" y="128">先对账，再做策略归因</text>
+      <rect class="node" x="608" y="70" width="228" height="76" rx="10" />
+      <text class="node-title" x="722" y="100">运行归因与版本比较</text>
+      <text class="node-detail" x="722" y="128">自动归因待实现</text>
+      <path class="flow" d="M 300 108 H 330" />
+      <path class="flow" d="M 572 108 H 602" />
+      <text class="caption" x="64" y="177">已有 Paper 账务基础；运行归因与版本比较待实现。</text>
+    </g>
+    <path class="flow" d="M 450 1762 V 1794" />
+    <g id="phase-7" data-stage="7" transform="translate(0 1800)">
+      <rect class="phase" x="40" y="0" width="820" height="448" rx="16" />
+      <circle class="badge" cx="75" cy="33" r="18" />
+      <text class="number" x="75" y="40">7</text>
+      <text class="phase-title" x="108" y="41">统一优化路由</text>
+      <rect class="route-row" x="64" y="70" width="772" height="48" rx="8" />
+      <text class="route-key" x="80" y="101">单因子退化</text>
+      <text class="route-target" x="280" y="101">返回②：修改对应角色的假设、公式或窗口</text>
+      <rect class="route-row" x="64" y="128" width="772" height="48" rx="8" />
+      <text class="route-key" x="80" y="159">组合或权重问题</text>
+      <text class="route-target" x="280" y="159">返回③：调整组件、合成方式与权重</text>
+      <rect class="route-row" x="64" y="186" width="772" height="48" rx="8" />
+      <text class="route-key" x="80" y="217">交易决策或仓位问题</text>
+      <text class="route-target" x="280" y="217">返回④：调整策略规则、仓位并重新回测</text>
+      <rect class="route-row" x="64" y="244" width="772" height="48" rx="8" />
+      <text class="route-key" x="80" y="275">市场或标的变化</text>
+      <text class="route-target" x="280" y="275">返回①：检查行情、市场状态与选股条件</text>
+      <rect class="route-row" x="64" y="302" width="772" height="48" rx="8" />
+      <text class="route-key" x="80" y="333">数据或执行异常</text>
+      <text class="route-target" x="280" y="333">数据回 D0 / 执行先修复，不直接改因子</text>
+      <rect class="route-row" x="64" y="360" width="772" height="48" rx="8" />
+      <text class="route-key" x="80" y="391">证据不足或预算耗尽</text>
+      <text class="route-target" x="280" y="391">继续观察 / 停止本轮，保留原版本</text>
+      <text class="caption" x="64" y="432">每轮创建新候选版本；按证据选择路径，样本权限与预算始终生效。</text>
+    </g>
+    <path class="feedback" d="M 454 1260 V 1270 H 12 V 1678 H 40" />
+    <text class="feedback-label" transform="translate(34 1538) rotate(-90)">Paper 收盘结果 → ⑥</text>
+    <path class="feedback" d="M 836 1020 H 902 V 1833 H 860" />
+    <text class="feedback-label" transform="translate(925 1396) rotate(-90)">回测反馈：④ → ⑦</text>
+    <path class="return" d="M 836 1894 H 1084 V 373 H 860" />
+    <path class="return" d="M 836 1952 H 1060 V 633 H 860" />
+    <path class="return" d="M 836 2010 H 1036 V 863 H 860" />
+    <path class="return" d="M 836 2068 H 1012 V 143 H 860" />
+    <rect x="870" y="111" width="140" height="26" fill="#fff" />
+    <text class="return-label" x="876" y="131">返回① 行情/选股</text>
+    <rect x="870" y="341" width="172" height="26" fill="#fff" />
+    <text class="return-label" x="876" y="361">返回② 单因子研究</text>
+    <rect x="870" y="601" width="172" height="26" fill="#fff" />
+    <text class="return-label" x="876" y="621">返回③ 多因子合成</text>
+    <rect x="870" y="831" width="164" height="26" fill="#fff" />
+    <text class="return-label" x="876" y="851">返回④ 策略/回测</text>
+    <path d="M 40 2280 H 80" stroke="#365c8f" stroke-width="2" />
+    <text class="note" x="92" y="2286">主流程</text>
+    <path d="M 220 2280 H 260" stroke="#087f8c" stroke-width="2" stroke-dasharray="7 6" />
+    <text class="note" x="272" y="2286">回测 / Paper 分支</text>
+    <path d="M 530 2280 H 570" stroke="#b85b1d" stroke-width="2" stroke-dasharray="7 6" />
+    <text class="note" x="582" y="2286">归因后的优化返回</text>
+    <text class="note" x="40" y="2318">优化反馈仅使用获准研究数据；独立留出用于验收，失败后重新登记新研究。</text>
+    <text class="note" x="40" y="2350">合成 Paper 仅验证技术稳定性；LLM 因子、自动归因和实盘接入仍待实现。</text>
   </g>
-  <path class="flow" d="M 450 302 V 334"/>
-
-  <g id="phase-2" data-stage="2" transform="translate(0 340)">
-    <rect class="phase" x="40" y="0" width="820" height="220" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">2</text>
-    <text class="phase-title" x="108" y="41">LLM 单因子研究</text>
-    <rect class="node" x="64" y="87" width="236" height="92" rx="10"/>
-    <text class="node-title" x="182" y="120">LLM API 生成候选</text><text class="node-detail" x="182" y="151">待实现 · 保存假设与公式</text>
-    <rect class="node" x="336" y="87" width="236" height="92" rx="10"/>
-    <text class="node-title" x="454" y="119">开仓 · 平仓</text><text class="node-title" x="454" y="151">止盈 · 止损</text>
-    <rect class="node" x="608" y="87" width="228" height="92" rx="10"/>
-    <text class="node-title" x="722" y="120">公式校验与因子评价</text><text class="node-detail" x="722" y="151">因果性 · 稳定性 · 成本</text>
-    <path class="flow" d="M 300 133 H 330"/><path class="flow" d="M 572 133 H 602"/>
-    <text class="caption" x="64" y="204">已有单因子计算基础；按四类交易角色的评价待扩展。</text>
+  <g data-supply="1">
+    <rect x="40" y="110" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="140">D0① 数据需求与已有数据盘点</text>
+    <text class="data-detail" x="62" y="169">A/B 的标的、频率、区间与用途；复用已有合格数据</text>
   </g>
-  <path class="flow" d="M 450 562 V 594"/>
-
-  <g id="phase-3" data-stage="3" transform="translate(0 600)">
-    <rect class="phase" x="40" y="0" width="820" height="190" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">3</text>
-    <text class="phase-title" x="108" y="41">多因子合成</text>
-    <rect class="node" x="64" y="77" width="236" height="76" rx="10"/>
-    <text class="node-title" x="182" y="107">固定组件修订</text><text class="node-detail" x="182" y="134">来自已验证的因子</text>
-    <rect class="node" x="336" y="77" width="236" height="76" rx="10"/>
-    <text class="node-title" x="454" y="107">相关性去重与权重</text><text class="node-detail" x="454" y="134">按角色合成评分与规则</text>
-    <rect class="node" x="608" y="77" width="228" height="76" rx="10"/>
-    <text class="node-title" x="722" y="107">输出固定组合版本</text><text class="node-detail" x="722" y="134">组合引用 · 权重 · 适用范围</text>
-    <path class="flow" d="M 300 115 H 330"/><path class="flow" d="M 572 115 H 602"/>
-    <text class="caption" x="64" y="177">已有 F3 固定修订与有限权重基础；按交易角色合成待扩展。</text>
+  <path class="data-main" d="M450.0 188 V220" />
+  <g data-supply="2">
+    <rect x="40" y="220" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="250">D0② 采集计划与 Kafka 分发</text>
+    <text class="data-detail" x="62" y="279">PG 登记计划 / Outbox；共享额度、分页与有界补采</text>
   </g>
-  <path class="flow" d="M 450 792 V 824"/>
-
-  <g id="phase-4" data-stage="4" transform="translate(0 830)">
-    <rect class="phase" x="40" y="0" width="820" height="240" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">4</text>
-    <text class="phase-title" x="108" y="41">策略装配与回测</text>
-    <rect class="node" x="64" y="66" width="236" height="68" rx="10"/>
-    <text class="node-title" x="182" y="94">策略装配</text><text class="node-detail" x="182" y="119">交易规则 · 仓位 · 风险</text>
-    <rect class="node" x="336" y="66" width="236" height="68" rx="10"/>
-    <text class="node-title" x="454" y="94">策略回测</text><text class="node-detail" x="454" y="119">成交 · 费用 · 收益 · 回撤</text>
-    <rect class="node" x="608" y="66" width="228" height="68" rx="10"/>
-    <text class="node-title" x="722" y="94">回测报告与指标</text><text class="node-detail" x="722" y="119">固定输入与版本证据</text>
-    <path class="flow" d="M 300 100 H 330"/><path class="flow" d="M 572 100 H 602"/>
-    <rect class="node" x="200" y="164" width="636" height="52" rx="10"/>
-    <text class="node-title" x="518" y="197">回测归因与版本比较：单因子、组合消融、规则和成本对照</text>
-    <path class="flow" d="M 722 134 V 158"/>
-    <text class="caption" x="64" y="231">已有 DSL 与回测基础；自动装配、归因与优化路由待实现。</text>
+  <path class="data-main" d="M450.0 298 V330" />
+  <g data-supply="3">
+    <rect x="40" y="330" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="360">D0③ 爬虫采集与标准化</text>
+    <text class="data-detail" x="62" y="389">东财 / 新浪 / 腾讯 HTTP；受控合成 / 回放另标来源</text>
   </g>
-  <path class="flow" d="M 450 1072 V 1104"/>
-  <text class="edge-label" x="468" y="1095">研究条件满足</text>
-
-  <g id="phase-5" data-stage="5" transform="translate(0 1110)">
-    <rect class="phase" x="40" y="0" width="820" height="420" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">5</text>
-    <text class="phase-title" x="108" y="41">独立验证与执行准入</text>
-    <rect class="node" x="64" y="72" width="236" height="78" rx="10"/>
-    <text class="node-title" x="182" y="103">冻结候选与独立验证</text><text class="node-detail" x="182" y="131">待补策略级准入</text>
-    <rect class="node" x="336" y="72" width="236" height="78" rx="10"/>
-    <text class="node-title" x="454" y="103">Paper / 影子验证</text><text class="node-detail" x="454" y="131">已有合成 Paper · 影子待实现</text>
-    <rect class="node" x="608" y="72" width="228" height="78" rx="10"/>
-    <text class="node-title" x="722" y="103">实盘准入检查</text><text class="node-detail" x="722" y="131">运行 · 策略 · 账户条件</text>
-    <path class="flow" d="M 300 111 H 330"/><text class="edge-label" x="301" y="91">通过</text>
-    <path class="flow" d="M 572 111 H 602"/>
-    <rect class="node" x="64" y="204" width="236" height="78" rx="10"/>
-    <text class="node-title" x="182" y="235">封存并登记新研究</text><text class="node-detail" x="182" y="263">回①重新冻结 · 使用新留出</text>
-    <path class="flow" d="M 182 150 V 198"/><text class="edge-label" x="195" y="180">未通过</text>
-    <rect class="node" x="336" y="204" width="236" height="78" rx="10"/>
-    <text class="node-title" x="454" y="235">继续观察或修复</text><text class="node-detail" x="454" y="263">未准入时保留原版本</text>
-    <path class="flow" d="M 608 128 H 590 V 184 H 454 V 198"/><text class="edge-label" x="461" y="179">准入未通过</text>
-    <rect class="node" x="608" y="204" width="228" height="78" rx="10"/>
-    <text class="node-title" x="722" y="235">发布固定版本策略包</text><text class="node-detail" x="722" y="263">与通过验证的版本一致</text>
-    <path class="flow" d="M 722 150 V 198"/><text class="edge-label" x="737" y="180">准入通过</text>
-    <rect class="node" x="608" y="322" width="228" height="68" rx="10"/>
-    <text class="node-title" x="722" y="350">实盘执行与盘中风控</text><text class="node-detail" x="722" y="377">真实券商接入待实现</text>
-    <path class="flow" d="M 722 282 V 316"/>
-    <text class="caption" x="64" y="405">计算完成不等于准入通过；实盘执行按固定版本运行。</text>
+  <path class="data-main" d="M450.0 408 V440" />
+  <g data-supply="4">
+    <rect x="40" y="440" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="470">D0④ 持久入箱与时序落库</text>
+    <text class="data-detail" x="62" y="499">规范 K 线：PG 入箱 → Kafka → Flink → CH / 闭合事件</text>
   </g>
-  <path class="flow" d="M 450 1532 V 1564"/>
-  <text class="edge-label" x="468" y="1555">实盘收盘结果</text>
-
-  <g id="phase-6" data-stage="6" transform="translate(0 1570)">
-    <rect class="phase" x="40" y="0" width="820" height="190" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">6</text>
-    <text class="phase-title" x="108" y="41">收盘对账与运行反馈</text>
-    <rect class="node" x="64" y="70" width="236" height="76" rx="10"/>
-    <text class="node-title" x="182" y="100">汇总收盘运行数据</text><text class="node-detail" x="182" y="128">Paper 或实盘结果</text>
-    <rect class="node" x="336" y="70" width="236" height="76" rx="10"/>
-    <text class="node-title" x="454" y="100">订单 · 成交 · 现金 · 持仓</text><text class="node-detail" x="454" y="128">先对账，再做策略归因</text>
-    <rect class="node" x="608" y="70" width="228" height="76" rx="10"/>
-    <text class="node-title" x="722" y="100">运行归因与版本比较</text><text class="node-detail" x="722" y="128">自动归因待实现</text>
-    <path class="flow" d="M 300 108 H 330"/><path class="flow" d="M 572 108 H 602"/>
-    <text class="caption" x="64" y="177">已有 Paper 账务基础；运行归因与版本比较待实现。</text>
+  <path class="data-main" d="M450.0 518 V550" />
+  <g data-supply="5">
+    <rect x="40" y="550" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="580">D0⑤ 质量与用途检查</text>
+    <text class="data-detail" x="62" y="609">完整性、日历、闭合、时点、质量与用途；核对持久可读性</text>
   </g>
-  <path class="flow" d="M 450 1762 V 1794"/>
-
-  <g id="phase-7" data-stage="7" transform="translate(0 1800)">
-    <rect class="phase" x="40" y="0" width="820" height="448" rx="16"/>
-    <circle class="badge" cx="75" cy="33" r="18"/><text class="number" x="75" y="40">7</text>
-    <text class="phase-title" x="108" y="41">统一优化路由</text>
-    <rect class="route-row" x="64" y="70" width="772" height="48" rx="8"/>
-    <text class="route-key" x="80" y="101">单因子退化</text><text class="route-target" x="280" y="101">返回②：修改对应角色的假设、公式或窗口</text>
-    <rect class="route-row" x="64" y="128" width="772" height="48" rx="8"/>
-    <text class="route-key" x="80" y="159">组合或权重问题</text><text class="route-target" x="280" y="159">返回③：调整组件、合成方式与权重</text>
-    <rect class="route-row" x="64" y="186" width="772" height="48" rx="8"/>
-    <text class="route-key" x="80" y="217">交易决策或仓位问题</text><text class="route-target" x="280" y="217">返回④：调整策略规则、仓位并重新回测</text>
-    <rect class="route-row" x="64" y="244" width="772" height="48" rx="8"/>
-    <text class="route-key" x="80" y="275">市场或标的变化</text><text class="route-target" x="280" y="275">返回①：检查行情、市场状态与选股条件</text>
-    <rect class="route-row" x="64" y="302" width="772" height="48" rx="8"/>
-    <text class="route-key" x="80" y="333">数据或执行异常</text><text class="route-target" x="280" y="333">修复 → 复核，不直接重新挖掘因子</text>
-    <rect class="route-row" x="64" y="360" width="772" height="48" rx="8"/>
-    <text class="route-key" x="80" y="391">证据不足或预算耗尽</text><text class="route-target" x="280" y="391">继续观察 / 停止本轮，保留原版本</text>
-    <text class="caption" x="64" y="432">每轮创建新候选版本；按证据选择路径，样本权限与预算始终生效。</text>
+  <path class="data-main" d="M450.0 628 V660" />
+  <g data-supply="6">
+    <rect x="40" y="660" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="690">D0⑥ 冻结快照与固定版本</text>
+    <text class="data-detail" x="62" y="719">固定数据行 / 修订、清单哈希与质量报告；原输入不改写</text>
   </g>
-
-  <!-- Paper results reach stage 6 without requiring live admission. -->
-  <path class="feedback" d="M 454 1260 V 1270 H 12 V 1678 H 40"/>
-  <text class="feedback-label" transform="translate(34 1538) rotate(-90)">Paper 收盘结果 → ⑥</text>
-
-  <!-- Backtest attribution can enter optimization immediately, before deployment. -->
-  <path class="feedback" d="M 836 1020 H 902 V 1833 H 860"/>
-  <text class="feedback-label" transform="translate(925 1396) rotate(-90)">回测反馈：④ → ⑦</text>
-
-  <!-- Feedback is secondary routing and never changes the fixed stage positions. -->
-  <path class="return" d="M 836 1894 H 1084 V 373 H 860"/>
-  <path class="return" d="M 836 1952 H 1060 V 633 H 860"/>
-  <path class="return" d="M 836 2010 H 1036 V 863 H 860"/>
-  <path class="return" d="M 836 2068 H 1012 V 143 H 860"/>
-  <rect x="870" y="111" width="140" height="26" fill="#fff"/><text class="return-label" x="876" y="131">返回① 行情/选股</text>
-  <rect x="870" y="341" width="172" height="26" fill="#fff"/><text class="return-label" x="876" y="361">返回② 单因子研究</text>
-  <rect x="870" y="601" width="172" height="26" fill="#fff"/><text class="return-label" x="876" y="621">返回③ 多因子合成</text>
-  <rect x="870" y="831" width="164" height="26" fill="#fff"/><text class="return-label" x="876" y="851">返回④ 策略/回测</text>
-
-  <path d="M 40 2280 H 80" stroke="#365c8f" stroke-width="2"/><text class="note" x="92" y="2286">主流程</text>
-  <path d="M 220 2280 H 260" stroke="#087f8c" stroke-width="2" stroke-dasharray="7 6"/><text class="note" x="272" y="2286">回测 / Paper 分支</text>
-  <path d="M 530 2280 H 570" stroke="#b85b1d" stroke-width="2" stroke-dasharray="7 6"/><text class="note" x="582" y="2286">归因后的优化返回</text>
-  <text class="note" x="40" y="2318">优化反馈仅使用获准研究数据；独立留出用于验收，失败后重新登记新研究。</text>
-  <text class="note" x="40" y="2350">合成 Paper 仅验证技术稳定性；LLM 因子、自动归因和实盘接入仍待实现。</text>
+  <path class="data-main" d="M450.0 738 V770" />
+  <g data-supply="7">
+    <rect x="40" y="770" width="820" height="78" rx="12" fill="#eef7f6" stroke="#b6d8d4" stroke-width="1.5" />
+    <text class="data-title" x="62" y="800">D0⑦ 按用途发布数据</text>
+    <text class="data-detail" x="62" y="829">交付研究快照或运行闭合流；就绪不扩大执行权限</text>
+  </g>
+  <path class="data-main" d="M450.0 848 V960" />
+  <text class="data-detail" x="60" y="904">已有采集、标准化与存储基础</text>
+  <text class="data-detail" x="474.0" y="904">新增需求与交付合同待实施</text>
+  <path class="data-back" d="M836 2980 H1100 V259 H860" />
+  <path class="data-back" d="M860 589 H1100" />
+  <text class="data-label" transform="translate(1083 1450) rotate(-90)">数据缺口 / 冲突 / 投影延迟 → 返回 D0 补采、修复或等待</text>
 </svg>
