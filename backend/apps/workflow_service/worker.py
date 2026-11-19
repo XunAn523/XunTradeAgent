@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import AsyncExitStack
 
-from apps.workflow_service.bootstrap import build_workflow_repository
+from apps.workflow_service.bootstrap import build_workflow_repository,model_enabled
 from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
 from platforms.workflow_hub.application.worker import WorkflowWorker
 from platforms.workflow_hub.application.attribution import BacktestAttributionService
@@ -26,7 +26,12 @@ async def main():
         resources.push_async_callback(snapshots.close)
         delivery=DataDeliveryService(repository,snapshots.snapshots,market.collector)
         study=StudyDesignService(repository,snapshots.snapshots)
-        handler = WorkflowWorker(repository, {Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:study.execute})
+        handlers={Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:study.execute}
+        if model_enabled():
+            from platforms.workflow_hub.adapters.model_provider import ProposalProvider
+            from platforms.workflow_hub.application.model_proposals import ProposalService
+            handlers[Stage.FACTOR_SEARCH]=ProposalService(repository,snapshots.snapshots,ProposalProvider(credentials=False)).stage
+        handler = WorkflowWorker(repository, handlers)
         async def execute(grant):
             return await (attribution.execute(grant) if grant['kind']=='attribution' else handler.execute(grant))
         await KafkaDispatchWorker(repository.database_url,('workflow','attribution'),execute).run()

@@ -95,13 +95,17 @@ def test_cli_check_does_not_create_worker_registry():
     assert {path.name:path.stat().st_mtime_ns for path in registry.glob('*')}==before
 
 
-def test_model_credentials_only_reach_agent_worker_and_change_fingerprint(monkeypatch,tmp_path):
+def test_model_credentials_only_reach_explicit_model_workers_and_change_fingerprint(monkeypatch,tmp_path):
     from scripts.worker_runtime import worker_environment
     monkeypatch.setenv('XUNTRADE_STACK_PROFILE','unified')
     monkeypatch.setenv('AGENT_LLM_PROVIDERS_JSON',json.dumps({'providers':[{'api_key_env':'CONTROLLED_NEW_MODEL_KEY'}]}))
     monkeypatch.setenv('CONTROLLED_NEW_MODEL_KEY','controlled-value-a')
     monkeypatch.setenv('AGENT_ANALYSIS_ENGINE','openai_compatible')
     assert worker_environment('agent-analysis')['CONTROLLED_NEW_MODEL_KEY']=='controlled-value-a'
+    assert worker_environment('factor-proposal')['CONTROLLED_NEW_MODEL_KEY']=='controlled-value-a'
+    controller=worker_environment('quant-workflow')
+    assert 'CONTROLLED_NEW_MODEL_KEY' not in controller and controller['AGENT_LLM_PROVIDERS_JSON']
+    assert controller['XUNTRADE_LOAD_LOCAL_CONFIG']=='0'
     for component in ('factor-mining','versioned-backtest','market-collector','analytics-projection','outbox-publisher'):
         environment=worker_environment(component)
         assert 'CONTROLLED_NEW_MODEL_KEY' not in environment

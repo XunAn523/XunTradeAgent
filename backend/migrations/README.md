@@ -8,6 +8,8 @@
 
 `0049_workflow_study_designs.sql` 固定整套策略研究的样本边界、来源和预算，并冻结已开启的留出 bundle；受控合成技术范围不能升级为真实金融研究资格。
 
+`0050_workflow_model_calls.sql` 追加不可重置的模型预算授权、固定提案请求/结果与调用状态，允许独立 factor-proposal worker 心跳。未知费用占用原预留，未知请求不自动重复调用。回退先停模型 worker，保留授权和调用账本，不能通过删除/重建活动清空费用。
+
 迁移按文件名顺序幂等执行：
 
 ```powershell

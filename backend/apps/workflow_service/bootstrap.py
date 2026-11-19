@@ -17,3 +17,12 @@ def enabled():
 
 def build_workflow_repository():
     return WorkflowRepository(resolve_database_url()) if enabled() else None
+
+
+def model_enabled():
+    value=os.getenv('WORKFLOW_LLM_ENABLED','0').casefold()
+    if value not in {'0','1','false','true'}:
+        raise ValueError('WORKFLOW_LLM_ENABLED must be a boolean')
+    active=value in {'1','true'}
+    if active and not enabled():raise ValueError('Model proposals require Workflow A')
+    return active

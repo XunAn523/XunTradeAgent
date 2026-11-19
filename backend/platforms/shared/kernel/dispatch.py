@@ -36,6 +36,7 @@ CONTRACTS = {
         DispatchContract('projection', 'analytics.projection.requested.v1', 'analytics-projection', 'tenant/aggregate'),
         DispatchContract('workflow', 'workflow.quant.execute.v1', 'quant-workflow', 'tenant/run'),
         DispatchContract('attribution', 'workflow.quant.attribution.v1', 'quant-workflow', 'tenant/run'),
+        DispatchContract('model-proposal', 'factor.proposal.requested.v1', 'factor-proposal', 'tenant/run'),
     )
 }
 

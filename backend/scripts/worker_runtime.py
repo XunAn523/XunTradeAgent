@@ -20,6 +20,7 @@ WORKERS={'outbox-publisher':'apps.outbox_publisher.main','paper-matching':'apps.
 WORKERS.update({'market-collector':'apps.market_gateway.collector_worker','agent-analysis':'apps.agent_service.worker',
     'dispatch-recovery':'apps.dispatch_recovery.main','analytics-projection':'apps.analytics_service.worker'})
 WORKERS['quant-workflow']='apps.workflow_service.worker'
+WORKERS['factor-proposal']='apps.workflow_service.model_worker'
 
 
 class WorkerRuntimeConflict(RuntimeError):pass
@@ -38,6 +39,7 @@ def runtime_plan():
         'factor-mining':runtime.mining,'consumer-replay':runtime.paper}
     enabled.update({name:runtime.stack.unified for name in ('market-collector','agent-analysis','dispatch-recovery','analytics-projection')})
     enabled['quant-workflow']=runtime.workflow
+    enabled['factor-proposal']=runtime.workflow_model
     extras=[]
     if runtime.events:extras.append('events')
     if runtime.pg:extras.append('storage')
@@ -58,7 +60,7 @@ def settings_hash(backend=None):
     names={'DATABASE_URL','ARTIFACT_STORE','ARTIFACT_LOCAL_DIR','S3_ENDPOINT_URL','S3_BUCKET','S3_ACCESS_KEY','S3_SECRET_KEY',
         'KAFKA_BOOTSTRAP_SERVERS','CLICKHOUSE_URL','CLICKHOUSE_USER','CLICKHOUSE_PASSWORD',
         'XUNTRADE_ALPHA_PYTHON','XUNTRADE_ALPHA_BUNDLE','XUNTRADE_STACK_PROFILE','EXECUTION_MODE',
-        'TASK_DISPATCH_BACKEND','REDIS_URL','REDIS_COORDINATION_URL','WORKFLOW_A_ENABLED'}
+        'TASK_DISPATCH_BACKEND','REDIS_URL','REDIS_COORDINATION_URL','WORKFLOW_A_ENABLED','WORKFLOW_LLM_ENABLED'}
     credential_names=(model_credential_names(os.environ)|{key for key in os.environ if key.startswith('AGENT_')}
         if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' else set())
     values={key:value for key,value in os.environ.items() if key in names|credential_names or key.startswith(('MARKET_','CATALOG_','WATCHLIST_','PAPER_','FACTOR_','F1_',
@@ -85,9 +87,13 @@ def model_credential_names(environment):
 
 def worker_environment(component):
     environment=dict(os.environ)
-    if component!='agent-analysis':
+    # Startup already resolved local configuration. Children must not reload .env
+    # and reintroduce stripped credentials or replace their injected database.
+    environment['XUNTRADE_LOAD_LOCAL_CONFIG']='0'
+    if component not in {'agent-analysis','factor-proposal'}:
         for name in model_credential_names(environment):environment.pop(name,None)
-        environment.update(AGENT_ANALYSIS_ENGINE='deterministic',AGENT_LLM_PROVIDERS_JSON='')
+        environment.update(AGENT_ANALYSIS_ENGINE='deterministic')
+        if component!='quant-workflow':environment['AGENT_LLM_PROVIDERS_JSON']=''
     return environment
 
 

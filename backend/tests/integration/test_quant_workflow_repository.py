@@ -13,7 +13,13 @@ def plan(**changes):
 async def grant(repository, run_id):
     step=(await repository.steps(run_id))[-1]
     dispatch=await repository.get(step['dispatch_id'])
-    return await repository.claim(step['dispatch_id'],'workflow','test-worker',generation=dispatch['generation'])
+    for _ in range(40):
+        current=await repository.claim(step['dispatch_id'],'workflow','test-worker',generation=dispatch['generation'])
+        if current is not None:return current
+        if dispatch['state'] in {'SUCCEEDED','DEAD'}:return None
+        # Real server eligibility/clock boundary; never force a lease in this helper.
+        await asyncio.sleep(.05)
+    return None
 
 
 async def test_workflow_atomic_creation_and_replayed_stage(fresh_database_url):
