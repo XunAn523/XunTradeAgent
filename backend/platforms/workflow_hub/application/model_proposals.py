@@ -46,6 +46,15 @@ class ProposalService:
         return {**dict(row),'call_id':str(row['call_id']),'response':response,'usage':decoded(row['usage'])}
 
     async def stage(self, context):
+        from platforms.workflow_hub.application.runtime_successors import successor_for
+        successor=await successor_for(self.repository,context['run_id']) if context['generation']==0 else None
+        if successor and successor['body']['action']=='COMBINATION':
+            from platforms.workflow_hub.application.role_candidates import RoleCandidateService
+            candidates=RoleCandidateService(self.repository,self.study.snapshots)
+            proposals={'proposals':successor['body']['source_proposals']}
+            try:return await candidates.execute(context,{'call_id':None,'response':proposals,
+                'response_hash':canonical_hash(proposals),'origin':'FROZEN_PARENT_COMPONENTS'})
+            finally:await candidates.close()
         existing=await self.get(context['run_id'],context['generation'])
         if existing:
             if existing['state']=='SUCCEEDED':
@@ -68,6 +77,10 @@ class ProposalService:
             if refinement is None or refinement['action']!='FACTOR_SEARCH':raise WorkflowConflict('No fixed factor refinement authority')
             prompt['authorized_research_feedback']=refinement['body']['feedback']
             prompt['fixed_other_roles']='Server retains other role formulas and mappings; propose changes to target_role only.'
+        elif successor:
+            if successor['body']['action']!='FACTOR_SEARCH':raise WorkflowConflict('Runtime successor action is invalid')
+            prompt['authorized_runtime_feedback']=successor['body']['feedback']
+            prompt['fixed_other_roles']='Server retains other role formulas; child mappings fit new training rows only. Propose target_role changes.'
         async with (await self.repository.pool()).acquire() as connection:
             async with connection.transaction():
                 run=await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid for update',context['run_id'])

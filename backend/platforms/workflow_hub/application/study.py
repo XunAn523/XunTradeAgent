@@ -7,7 +7,7 @@ from platforms.shared.kernel.ids import new_uuid7
 from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.application.data_delivery import DataDeliveryService
 from platforms.workflow_hub.domain.contracts import StageResult
-from platforms.workflow_hub.domain.study import study_plan
+from platforms.workflow_hub.domain.study import study_plan,future_study_plan
 
 
 class StudyDesignService:
@@ -30,7 +30,13 @@ class StudyDesignService:
         snapshot,rows=await self.snapshots.read_rows(delivery['snapshot_id'],DataUse.FACTOR)
         if snapshot['snapshot_hash']!=delivery['delivery']['snapshot_hash']:
             raise WorkflowConflict('Study snapshot differs from data delivery')
-        try:plan=study_plan(len(rows))
+        from platforms.workflow_hub.application.runtime_successors import successor_for
+        successor=await successor_for(self.repository,context['run_id'])
+        if successor and (successor['body']['known_snapshot_id']!=snapshot['snapshot_id']
+                or successor['body']['known_snapshot_hash']!=snapshot['snapshot_hash']):
+            raise WorkflowConflict('Runtime successor known input differs')
+        try:plan=(future_study_plan(len(rows),declared_at=successor['created_at'].isoformat(),known_last_close=rows[-1]['close_time'])
+            if successor else study_plan(len(rows)))
         except ValueError:
             return StageResult(disposition='WAIT',reason='STUDY_EFFECTIVE_SAMPLES_INSUFFICIENT')
         scope='SYNTHETIC_TECHNICAL' if delivery['delivery']['data_origin']=='OWNED_SYNTHETIC' else 'UNSEEN_HOLDOUT_REQUIRED'

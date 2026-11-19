@@ -30,10 +30,22 @@ class CombinationService:
             refinement=await get_plan(self.repository,context['run_id'],context['generation']) if context['generation'] else None
             roles=await role_result(self.repository,self.results,context['run_id'],context['generation'])
             if roles is None:return StageResult(disposition='WAIT',reason='ROLE_RESULT_REQUIRED')
+            from platforms.workflow_hub.application.runtime_successors import successor_for
+            successor=await successor_for(self.repository,context['run_id']) if context['generation']==0 else None
             if refinement and refinement['action']=='COMBINATION':
                 if roles['result_hash']!=refinement['body']['source_role_result_hash']:raise WorkflowConflict('Combination refinement role source changed')
                 choices=[reweight_combination(refinement['body']['parent_combination'],refinement['body']['target_role'])]
-            else:choices=build_combinations(roles['body'],design['plan'],max_count=refinement['body']['maximum_new_combinations'] if refinement else 8)
+            elif successor and successor['body']['action']=='COMBINATION':
+                from copy import deepcopy
+                parent=deepcopy(successor['body']['parent_combination']);lookup={item['candidate_hash']:item for item in roles['metadata']['candidates']}
+                for entries in parent['descriptor']['roles'].values():
+                    for entry in entries:
+                        if entry['candidate_hash'] not in lookup:return StageResult(disposition='NO_QUALIFIED_CANDIDATE',reason='RUNTIME_RETAINED_COMPONENT_INVALID')
+                        entry['mapping']=lookup[entry['candidate_hash']]['mapping']
+                parent['descriptor'].update(plan_hash=design['plan_hash'],snapshot_hash=design['snapshot_hash'])
+                parent['combination_hash']=canonical_hash(parent['descriptor'])
+                choices=[reweight_combination(parent,successor['body']['target_role'])]
+            else:choices=build_combinations(roles['body'],design['plan'],max_count=1 if successor else refinement['body']['maximum_new_combinations'] if refinement else 8)
             body={'version':'workflow-combination-set-v1','role_result_hash':roles['result_hash'],
                 'plan_hash':design['plan_hash'],'snapshot_hash':design['snapshot_hash'],
                 'combinations':choices,

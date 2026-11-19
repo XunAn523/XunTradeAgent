@@ -25,17 +25,21 @@ class WorkflowRepository(DispatchRepository):
     async def create(self, request: WorkflowRequest, key):
         async with (await self.pool()).acquire() as connection:
             async with connection.transaction():
-                await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))', 'quant-workflow:'+key)
-                row = await connection.fetchrow('select * from workflow.runs where tenant_id=$1::uuid and idempotency_key=$2', LOCAL_TENANT_ID,key)
-                if row:
-                    if row['request_hash'] != request.identity():
-                        raise WorkflowConflict('Workflow idempotency key has different parameters')
-                    return self.public(row)
-                run_id = new_uuid7()
-                await connection.execute("""insert into workflow.runs(run_id,tenant_id,idempotency_key,request_hash,request,state,stage)
-                    values($1::uuid,$2::uuid,$3,$4,$5::jsonb,'QUEUED',$6)""",run_id,LOCAL_TENANT_ID,key,request.identity(),request.model_dump_json(),Stage.DATA_CHECK)
-                await self._new_step(connection, run_id, 0, Stage.DATA_CHECK, dispatch=True)
-                return self.public(await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid',run_id))
+                return await self.create_in(connection,request,key)
+
+    async def create_in(self,connection,request: WorkflowRequest,key):
+        """Internal transaction composition for a fenced, budget-linked successor."""
+        await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))', 'quant-workflow:'+key)
+        row = await connection.fetchrow('select * from workflow.runs where tenant_id=$1::uuid and idempotency_key=$2', LOCAL_TENANT_ID,key)
+        if row:
+            if row['request_hash'] != request.identity():
+                raise WorkflowConflict('Workflow idempotency key has different parameters')
+            return self.public(row)
+        run_id = new_uuid7()
+        await connection.execute("""insert into workflow.runs(run_id,tenant_id,idempotency_key,request_hash,request,state,stage)
+            values($1::uuid,$2::uuid,$3,$4,$5::jsonb,'QUEUED',$6)""",run_id,LOCAL_TENANT_ID,key,request.identity(),request.model_dump_json(),Stage.DATA_CHECK)
+        await self._new_step(connection, run_id, 0, Stage.DATA_CHECK, dispatch=True)
+        return self.public(await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid',run_id))
 
     async def _dispatch_step(self, connection, run_id, step_id, version):
         identifier = await self.enqueue_in(connection,'workflow',run_id,f'{step_id}:{version}',{'run_id':run_id,'step_id':step_id})

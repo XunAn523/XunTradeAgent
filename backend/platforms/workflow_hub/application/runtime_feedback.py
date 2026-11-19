@@ -93,11 +93,11 @@ class RuntimeFeedbackService:
         if saved is None:
             async with (await self.repository.pool()).acquire() as c,c.transaction():
                 await self.repository.fence(c,context['_lease']['dispatch_id'],context['_lease']['token'])
+                await self.runtime.router.authority(c,str(evidence['binding']['binding_id']))
                 run=await c.fetchrow('select * from workflow.runs where run_id=$1::uuid for update',context['run_id'])
                 if (run['stage']!='RECONCILIATION' or run['generation']!=context['generation']
                         or str(run['current_step_id'])!=context['step_id'] or run['state'] not in {'RUNNING','PAUSED'}):
                     raise WorkflowConflict('Runtime feedback stage is no longer current')
-                await self.runtime.router.authority(c,str(evidence['binding']['binding_id']))
                 await c.execute('''insert into workflow.runtime_feedback_plans(run_id,binding_id,runtime_result_id,snapshot_id,body,body_hash)
                     values($1::uuid,$2,$3::uuid,$4::uuid,$5::jsonb,$6)''',context['run_id'],evidence['binding']['binding_id'],
                     evidence['root']['result_id'],body['known_snapshot_id'],json.dumps(body),canonical_hash(body))
@@ -118,8 +118,15 @@ class RuntimeFeedbackService:
         contrast=await self.results.get(context['run_id'],context['generation'],'RUNTIME_CONTRAST',include_series=True)
         if contrast['metadata']['feedback_plan_hash']!=saved['body_hash']:raise WorkflowConflict('Runtime contrast plan differs')
         action=contrast['metadata']['decision']['action']
-        return StageResult(disposition='ADVANCE' if action=='OBSERVE' else 'WAIT',
-            reason=contrast['metadata']['decision']['reason'] if action=='OBSERVE' else 'RUNTIME_SUCCESSOR_DESIGN_REQUIRED',
-            references={'runtime_feedback_plan_hash':saved['body_hash'],'runtime_contrast_result_id':contrast['result_id']})
+        references={'runtime_feedback_plan_hash':saved['body_hash'],'runtime_contrast_result_id':contrast['result_id']}
+        if action!='OBSERVE':
+            from platforms.workflow_hub.application.runtime_successors import RuntimeSuccessors
+            successors=RuntimeSuccessors(self.repository)
+            try:child,reason=await successors.spawn(context,saved,contrast)
+            finally:await successors.close()
+            if reason:return StageResult(disposition='OBSERVE',reason=reason,references=references)
+            references['successor_run_id']=child
+        return StageResult(disposition='ADVANCE',reason=contrast['metadata']['decision']['reason'] if action=='OBSERVE'
+            else 'RUNTIME_SUCCESSOR_RESEARCH_CREATED',references=references)
 
     async def close(self):await self.runtime.close();await self.results.close()

@@ -57,6 +57,8 @@ class IndependentValidationService:
         bundle=await self.selection(context['run_id'])
         if bundle is None:return StageResult(disposition='WAIT',reason='FINAL_BUNDLE_SELECTION_REQUIRED')
         design=await self.study.get(context['run_id'])
+        if design['plan'].get('future_holdout'):
+            return StageResult(disposition='WAIT',reason='FUTURE_INDEPENDENT_DATA_REQUIRED')
         saved=await self.results.get(context['run_id'],context['generation'],'INDEPENDENT_BUNDLE')
         if saved is None:
             if not await admit_backtests(self.repository,context,'INDEPENDENT',1,bundle['bundle_hash'],design['plan']):
