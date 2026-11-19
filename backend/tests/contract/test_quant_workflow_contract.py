@@ -1,0 +1,27 @@
+import pytest
+from pydantic import ValidationError
+
+from platforms.workflow_hub.domain.contracts import Stage, WorkflowRequest, successor
+
+
+@pytest.mark.parametrize('changes',[{'mode':'live'}, {'source':'PA_AGENT'}, {'allow_order_intent':True},
+                                    {'budget':{'max_stage_attempts':0}}, {'timeframe':'1m'}])
+def test_workflow_request_cannot_invent_data_or_execution_authority(changes):
+    with pytest.raises(ValidationError):
+        WorkflowRequest.model_validate({'instrument_id':'EQUITY:CN.SSE:600519',**changes})
+
+
+def test_combination_precedes_backtest_and_research_cannot_fall_into_paper():
+    assert successor(Stage.COMBINATION,'research')==Stage.ASSEMBLY_BACKTEST
+    assert successor(Stage.INDEPENDENT_VALIDATION,'research') is None
+    assert successor(Stage.INDEPENDENT_VALIDATION,'synthetic_paper')==Stage.PAPER_ADMISSION
+
+
+def test_worker_feature_is_off_by_default_and_rejects_legacy(monkeypatch):
+    from apps.workflow_service.bootstrap import enabled
+    monkeypatch.delenv('WORKFLOW_A_ENABLED',raising=False)
+    assert enabled() is False
+    monkeypatch.setenv('WORKFLOW_A_ENABLED','1')
+    monkeypatch.setenv('XUNTRADE_STACK_PROFILE','legacy')
+    with pytest.raises(ValueError,match='unified'):
+        enabled()

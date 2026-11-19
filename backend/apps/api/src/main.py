@@ -31,6 +31,8 @@ from apps.api.src.routers.operations import router as operations_router
 from apps.api.src.routers.paper_strategies import router as paper_strategies_router
 from apps.api.src.routers.analytics import router as analytics_router
 from platforms.shared.kernel.errors import DataHubError
+from apps.workflow_service.bootstrap import build_workflow_repository
+from apps.api.src.routers.workflows import router as workflows_router
 
 
 def create_app() -> FastAPI:
@@ -55,6 +57,7 @@ def create_app() -> FastAPI:
             factors = own('factor_mining_services', build_factor_mining_services(snapshots.snapshots))
             own('strategy_authoring_services', build_strategy_authoring_services(snapshots.snapshots, factors.library))
             own('backtest_repository', build_backtest_repository())
+            own('workflow_repository', build_workflow_repository())
             yield
 
     app = FastAPI(title=settings.title, version=settings.version, lifespan=lifespan)
@@ -78,6 +81,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(health_router)
+    app.include_router(workflows_router)
     app.include_router(metrics_router)
     app.include_router(agent_router)
     app.include_router(market_router)

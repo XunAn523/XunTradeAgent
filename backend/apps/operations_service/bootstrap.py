@@ -29,6 +29,8 @@ class RuntimeOperations:
         self.market=market or MarketGatewaySettings.from_environment()
         self.research=research or MvpResearchSettings.from_environment()
         self.stack=StackSettings.from_environment()
+        from apps.workflow_service.bootstrap import enabled
+        self.workflow=enabled()
         self.consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1')
         self.paper=(self.stack.execution_mode=='paper' if self.stack.unified
                     else os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres')
@@ -82,7 +84,7 @@ class RuntimeOperations:
     async def status(self):
         async with self._lock:
             identity={'contract':'runtime-status-compatible-v2','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
-                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled}
+                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow}
             if self._status_cache is not None:
                 cached=await self._status_cache.get(identity)
                 if cached is not None:return cached
@@ -100,6 +102,7 @@ class RuntimeOperations:
             required_workers={'outbox-publisher':self.events,'paper-matching':self.paper or self.routing,'consumer-replay':self.replay_enabled,
                 'factor-mining':self.mining,'versioned-backtest':self.research_enabled}
             required_workers.update({name:self.stack.unified for name in ('market-collector','agent-analysis','analytics-projection','dispatch-recovery')})
+            required_workers['quant-workflow']=self.workflow
             if statistics and statistics['replays']['queued']+statistics['replays']['running']:
                 required_workers['consumer-replay']=True
             workers=[]
