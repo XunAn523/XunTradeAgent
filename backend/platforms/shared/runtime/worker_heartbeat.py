@@ -20,7 +20,7 @@ class WorkerHeartbeat:
         self.interval_seconds=interval_seconds
         self.state,self.error_class='STARTING',None
         self.capabilities=capabilities or {}
-        if set(self.capabilities)-{'paper_strategy_routing','workflow_bundle_routing'} or any(type(value) is not bool for value in self.capabilities.values()):
+        if set(self.capabilities)-{'paper_strategy_routing','workflow_bundle_routing','data_range_delivery','data_range_windows'} or any(type(value) is not bool for value in self.capabilities.values()):
             raise ValueError('Unsupported worker capability declaration')
         self._pool,self._task=None,None
 

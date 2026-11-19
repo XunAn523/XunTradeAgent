@@ -27,6 +27,8 @@ from platforms.shared.runtime.database import resolve_database_url
 INSTRUMENT = 'EQUITY:CN.SSE:600519'
 LABEL = '模拟数据 · 自有合成行情 · 仅 Paper 稳定性验证'
 SOURCE = BarSource('parquet_replay', 'SYNTHETIC_PAPER_V1', 'synthetic-daily-v1', 'synthetic-daily-v1')
+SYNTHETIC_STREAMS={INSTRUMENT:{'version':'owned-daily-600519-v1','base':'10','phase':'0'},
+    'EQUITY:CN.SSE:600036':{'version':'owned-daily-600036-v1','base':'11.37','phase':'2'}}
 
 
 def validate_target(url):
@@ -37,9 +39,10 @@ def validate_target(url):
     return parsed.path[1:]
 
 
-def closed_bars(now):
+def closed_bars(now,*,instrument_id=INSTRUMENT):
     if now.tzinfo is None:
         raise ValueError('Use an aware authority clock')
+    if instrument_id not in SYNTHETIC_STREAMS:raise ValueError('Unknown predeclared owned synthetic stream')
     reference = reference_calendar()
     if now >= reference['effective_to']:
         raise ValueError('Reviewed calendar expired; register a reviewed new version before continuing')
@@ -48,8 +51,11 @@ def closed_bars(now):
     for index, (_, _, opened, ended, _, _) in enumerate(rows):
         if ended > now:
             break
-        price = Decimal(str(10 + index * .03 + math.sin(index / 8) * .4)).quantize(Decimal('.01'))
-        bars.append(CanonicalMarketBar(INSTRUMENT, CanonicalTimeframe.D1, opened, ended,
+        # Preserve the original stream's exact arithmetic and values. The second
+        # stream is a separately predeclared technical fixture, never market data.
+        price = Decimal(str(10 + index * .03 + math.sin(index / 8) * .4) if instrument_id==INSTRUMENT else
+            str(11.37 + index * .03 + math.sin(index / 8 + 2) * .4)).quantize(Decimal('.01'))
+        bars.append(CanonicalMarketBar(instrument_id, CanonicalTimeframe.D1, opened, ended,
             price, price + Decimal('.02'), price - Decimal('.02'), price,
             Decimal('1000000'), price * 1000000, 'CNY', 'LAST', 'SHARE', True, SOURCE))
     return tuple(bars)

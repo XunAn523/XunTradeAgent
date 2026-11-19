@@ -62,7 +62,9 @@ async def kafka_delivery(database_url,kind,identifier,handler):
                 for record in records:
                     value=json.loads(record.value)
                     if value.get('payload',{}).get('dispatch_id')==identifier:
-                        before=(await worker.repository.get(identifier))['delivery_count']
+                        latest=await worker.repository.get(identifier)
+                        if value['payload'].get('generation')!=latest['generation']:continue
+                        before=latest['delivery_count']
                         await worker.process(record)
                         # A notification may beat PG eligibility by a clock tick.
                         # Repeat the same real record within a bounded interval;

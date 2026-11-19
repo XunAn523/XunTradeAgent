@@ -13,6 +13,8 @@ class DependencyNotifications:
         run=await repo.get_run(payload['run_id'])
         if (run is None or run['stage']!=payload['stage'] or run['generation']!=payload['generation']
                 or run['state'] in {'CANCELLED','COMPLETED','NO_QUALIFIED_CANDIDATE','FAILED','BUDGET_EXHAUSTED'}):return True
-        if not ready or run['state'] in {'RUNNING','PAUSED'}:return False
+        if not ready or run['state']=='RUNNING':return False
+        # A paused run retains its ready dependency and is rechecked on explicit resume.
+        if run['state']=='PAUSED':return True
         if run['state'] in {'WAITING','OBSERVING'}:await repo.control(payload['run_id'],'resume',expected_wait=(payload['generation'],payload['stage']))
         return True

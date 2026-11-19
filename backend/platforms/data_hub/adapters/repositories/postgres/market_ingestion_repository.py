@@ -162,6 +162,12 @@ class PostgresMarketIngestionRepository:
             self._pool = None
         await self._outbox.close()
 
+    async def find_recorded_batch(self,*,asset_class,bars):
+        if not bars:return None
+        ordered=tuple(sorted(bars,key=lambda bar:(bar.instrument_id,bar.timeframe.value,bar.open_time,bar.revision)))
+        return await (await self._get_pool()).fetchval('''select batch_id::text from market.ingestion_batches
+            where provider_id=$1 and external_batch_key=$2 and state='SUCCEEDED' ''',ordered[0].source.provider_id,self._batch_key(asset_class,ordered))
+
     async def _get_pool(self) -> Any:
         if self._pool is not None:
             return self._pool

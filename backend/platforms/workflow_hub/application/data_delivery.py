@@ -8,6 +8,7 @@ from platforms.data_hub.application.market_data_collector import CollectionPrior
 from platforms.data_hub.domain.market_query import BarQuery, CachePolicy
 from platforms.data_hub.domain.data_use import DataUse, DataUseDeniedError
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
+from platforms.data_hub.domain.range_delivery import RangeRequest
 from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
 from platforms.shared.kernel.ids import new_uuid7
@@ -17,8 +18,8 @@ from platforms.workflow_hub.domain.contracts import StageResult
 
 
 class DataDeliveryService:
-    def __init__(self, repository, snapshots, collector=None):
-        self.repository,self.snapshots,self.collector=repository,snapshots,collector
+    def __init__(self, repository, snapshots, collector=None,*,ranges=None):
+        self.repository,self.snapshots,self.collector,self.ranges=repository,snapshots,collector,ranges
 
     async def get(self, run_id):
         row=await (await self.repository.pool()).fetchrow('select * from workflow.data_requirements where run_id=$1::uuid',run_id)
@@ -27,6 +28,7 @@ class DataDeliveryService:
         if delivery is not None and canonical_hash(delivery)!=row['delivery_hash']:
             raise WorkflowConflict('Data delivery integrity check failed')
         return {'requirement_id':str(row['requirement_id']),'state':row['state'],'reason':row['reason'],
+                'range_delivery_id':str(row['range_delivery_id']) if row['range_delivery_id'] else None,
                 'collection_dispatch_id':str(row['collection_dispatch_id']) if row['collection_dispatch_id'] else None,
                 'snapshot_id':str(row['snapshot_id']) if row['snapshot_id'] else None,
                 'delivery':delivery,'delivery_hash':row['delivery_hash']}
@@ -49,6 +51,7 @@ class DataDeliveryService:
         requirement=await self._requirement(context)
         plan=context['request'];source=plan.data_requirement
         snapshot_id=requirement['snapshot_id'] or (str(plan.snapshot_id) if plan.snapshot_id else None)
+        range_receipt=None
         try:
             if snapshot_id is None:
                 if source is None:
@@ -56,7 +59,19 @@ class DataDeliveryService:
                 if plan.mode=='synthetic_paper' and source.provider_id!='parquet_replay':
                     return await self._wait(context,'OWNED_SYNTHETIC_SOURCE_REQUIRED')
                 await authorize_source(self.repository.database_url,source.provider_id,'EQUITY',DataUse.FACTOR)
-                if source.provider_id!='parquet_replay':
+                if self.ranges is not None:
+                    range_receipt=await self.ranges.request(RangeRequest(source.provider_id,plan.instrument_id,
+                        source.min_bars,source.max_bars,source.start_at,source.end_at),
+                        'workflow-data:'+requirement['requirement_id'],context)
+                    await (await self.repository.pool()).execute('''update workflow.data_requirements
+                        set range_delivery_id=$2::uuid,collection_dispatch_id=$3::uuid where run_id=$1::uuid''',
+                        context['run_id'],range_receipt['delivery_id'],range_receipt['dispatch_id'])
+                    if range_receipt['state']!='READY':
+                        return await self._wait(context,range_receipt['reason'] or 'DATA_RANGE_DELIVERY_PENDING')
+                    if range_receipt['projection_state']!='READY':
+                        return await self._wait(context,'DATA_RANGE_PROJECTION_PENDING')
+                    snapshot_id=range_receipt['snapshot_id']
+                elif source.provider_id!='parquet_replay':
                     if self.collector is None:return await self._wait(context,'DATA_COLLECTOR_REQUIRED')
                     dispatch=await self.collector.request_bars(BarQuery(provider_id=source.provider_id,
                         instrument_id=plan.instrument_id,timeframe=CanonicalTimeframe.D1,limit=source.max_bars,
@@ -64,15 +79,21 @@ class DataDeliveryService:
                         request_identity='workflow-data:'+requirement['requirement_id'])
                     await (await self.repository.pool()).execute('''update workflow.data_requirements set collection_dispatch_id=$2::uuid
                         where run_id=$1::uuid and (collection_dispatch_id is null or collection_dispatch_id=$2::uuid)''',context['run_id'],dispatch)
-                snapshot=await self.snapshots.create(SnapshotRequest(source.provider_id,plan.instrument_id,CanonicalTimeframe.D1,
-                    min_bars=source.min_bars,max_bars=source.max_bars,start_at=source.start_at,end_at=source.end_at),
-                    idempotency_key='workflow-data:'+requirement['requirement_id'],allow_collection=False)
-                snapshot_id=snapshot['snapshot_id']
+                if snapshot_id is None:
+                    snapshot=await self.snapshots.create(SnapshotRequest(source.provider_id,plan.instrument_id,CanonicalTimeframe.D1,
+                        min_bars=source.min_bars,max_bars=source.max_bars,start_at=source.start_at,end_at=source.end_at),
+                        idempotency_key='workflow-data:'+requirement['requirement_id'],allow_collection=False)
+                    snapshot_id=snapshot['snapshot_id']
             snapshot,rows=await self.snapshots.read_rows(snapshot_id,DataUse.FACTOR)
             quality=await self.snapshots.read_quality_report(snapshot_id,DataUse.FACTOR)
             if quality['quality_summary']!={'AVAILABLE':len(rows)}:
                 raise ValueError('DATA_QUALITY_ARTIFACT_DIFFERS')
             delivery=await self._check(context,snapshot,rows)
+            if range_receipt is not None:
+                if range_receipt['manifest']['snapshot_hash']!=snapshot['snapshot_hash']:
+                    raise ValueError('DATA_RANGE_SNAPSHOT_CHANGED')
+                delivery.update(data_input_kind='D0_RANGE_DELIVERY',range_delivery_id=range_receipt['delivery_id'],
+                    range_manifest_hash=range_receipt['manifest_hash'])
             if requirement['delivery'] is not None and requirement['delivery_hash']!=canonical_hash(delivery):
                 # Rechecking current authority is separate from the original frozen receipt.
                 if requirement['delivery']['snapshot_hash']!=delivery['snapshot_hash']:

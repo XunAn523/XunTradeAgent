@@ -8,13 +8,20 @@ from platforms.shared.runtime.worker_heartbeat import WorkerHeartbeat
 async def main():
     settings=MarketGatewaySettings.from_environment()
     repository=DispatchRepository(settings.database_url)
+    from apps.workflow_service.bootstrap import enabled
+    from platforms.data_hub.adapters.repositories.postgres.range_delivery_repository import RangeDeliveryRepository
+    active=enabled()
+    ranges=RangeDeliveryRepository(settings.database_url) if active else None
     try:
-        async with WorkerHeartbeat(settings.database_url,'dispatch-recovery') as health:
+        async with WorkerHeartbeat(settings.database_url,'dispatch-recovery',capabilities={'data_range_windows':active}) as health:
             health.mark('READY')
             while True:
                 await repository.recover_due()
+                if ranges is not None:await ranges.release_windows()
                 await asyncio.sleep(1)
-    finally:await repository.close()
+    finally:
+        if ranges is not None:await ranges.close()
+        await repository.close()
 
 
 if __name__=='__main__':asyncio.run(main())

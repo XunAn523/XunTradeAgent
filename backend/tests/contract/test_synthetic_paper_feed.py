@@ -25,3 +25,18 @@ def test_explicit_isolated_target_is_required():
     assert validate_target('postgresql://127.0.0.1:55434/xuntradeagent_paper_synthetic_0123456789ab') == 'xuntradeagent_paper_synthetic_0123456789ab'
     with pytest.raises(ValueError): closed_bars(datetime(2026,11,7))
     with pytest.raises(ValueError, match='expired'): closed_bars(datetime(2027,1,1,tzinfo=timezone.utc))
+
+
+def test_predeclared_second_stream_preserves_original_exact_values():
+    from decimal import Decimal
+    import math
+    now=datetime.fromisoformat('2026-11-19T15:00:00+08:00')
+    original=closed_bars(now)
+    alternate=closed_bars(now,instrument_id='EQUITY:CN.SSE:600036')
+    assert len(original)==len(alternate) and original!=alternate
+    for index,(old,new) in enumerate(zip(original,alternate)):
+        assert old.close==Decimal(str(10+index*.03+math.sin(index/8)*.4)).quantize(Decimal('.01'))
+        assert old.source==new.source==SOURCE and old.open_time==new.open_time
+        assert new.instrument_id=='EQUITY:CN.SSE:600036'
+    with pytest.raises(ValueError,match='predeclared'):
+        closed_bars(now,instrument_id='EQUITY:CN.SSE:600000')

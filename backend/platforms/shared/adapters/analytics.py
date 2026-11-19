@@ -197,7 +197,7 @@ class AnalyticsStore:
 
     @staticmethod
     def series(kind,body):
-        if kind in {'workflow-research','workflow-paper-session'}:return body['series']
+        if kind in {'workflow-research','workflow-paper-session','data-range'}:return body['series']
         if kind=='agent-input':return {'bars':body['bars']}
         if kind=='legacy':
             # Historical zero-cost reports retain their own semantics and original archive.

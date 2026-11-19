@@ -60,6 +60,10 @@ class RuntimeStatusRepository:
                     and capabilities_json->'paper_strategy_routing'='true'::jsonb) as fresh_routing_ready,
                 count(*) filter(where state='READY' and heartbeat_at>clock_timestamp()-interval '20 seconds'
                     and capabilities_json->'workflow_bundle_routing'='true'::jsonb) as fresh_bundle_routing_ready,
+                count(*) filter(where state='READY' and heartbeat_at>clock_timestamp()-interval '20 seconds'
+                    and capabilities_json->'data_range_delivery'='true'::jsonb) as fresh_range_delivery_ready,
+                count(*) filter(where state='READY' and heartbeat_at>clock_timestamp()-interval '20 seconds'
+                    and capabilities_json->'data_range_windows'='true'::jsonb) as fresh_range_windows_ready,
                 count(*) filter(where heartbeat_at>clock_timestamp()-interval '20 seconds') as fresh_instances,
                 (array_agg(state order by heartbeat_at desc))[1] as latest_state,
                 (array_agg(error_class order by heartbeat_at desc))[1] as error_class

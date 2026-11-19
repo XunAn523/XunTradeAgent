@@ -24,7 +24,10 @@ async def main():
         resources.push_async_callback(market.close)
         snapshots=build_snapshot_services(market)
         resources.push_async_callback(snapshots.close)
-        delivery=DataDeliveryService(repository,snapshots.snapshots,market.collector)
+        from platforms.data_hub.adapters.repositories.postgres.range_delivery_repository import RangeDeliveryRepository
+        ranges=RangeDeliveryRepository(repository.database_url)
+        resources.push_async_callback(ranges.close)
+        delivery=DataDeliveryService(repository,snapshots.snapshots,market.collector,ranges=ranges)
         study=StudyDesignService(repository,snapshots.snapshots)
         handlers={Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:study.execute}
         from platforms.workflow_hub.application.combinations import CombinationService

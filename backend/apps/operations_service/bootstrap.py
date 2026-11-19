@@ -87,7 +87,7 @@ class RuntimeOperations:
 
     async def status(self):
         async with self._lock:
-            identity={'contract':'runtime-status-compatible-v2','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
+            identity={'contract':'runtime-status-compatible-v3','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
                       'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow,'workflow_model':self.workflow_model,'workflow_paper':self.workflow_paper}
             if self._status_cache is not None and self.cache_seconds>0:
                 cached=await self._status_cache.get(identity)
@@ -118,6 +118,10 @@ class RuntimeOperations:
                 mismatch=bool(fresh and component in {'paper-matching','consumer-replay'} and
                     ((row['fresh_routing_ready']!=row['fresh_ready'] if self.routing else row['fresh_routing_ready']!=0)
                      or (row.get('fresh_bundle_routing_ready',0)!=row['fresh_ready'] if self.workflow_paper else row.get('fresh_bundle_routing_ready',0)!=0)))
+                range_mismatch=bool(fresh and self.workflow and ((component=='market-collector'
+                    and row.get('fresh_range_delivery_ready',0)!=row['fresh_ready']) or (component=='dispatch-recovery'
+                    and row.get('fresh_range_windows_ready',0)!=row['fresh_ready'])))
+                mismatch=mismatch or range_mismatch
                 if mismatch:fresh=False
                 state='READY' if fresh else ('STALE' if row['age_seconds']>20 else row['latest_state']) if row else 'UNKNOWN' if self.pg and statistics is None else 'MISSING'
                 if mismatch:state='CONFIGURATION_MISMATCH'
@@ -125,7 +129,7 @@ class RuntimeOperations:
                     state='NOT_REQUIRED'
                 workers.append({'component':component,'required':required_workers[component],'state':state,
                     'fresh_instances':row['fresh_instances'] if row else None if self.pg and statistics is None else 0,'last_seen_at':row['last_seen_at'] if row else None,
-                    'age_seconds':row['age_seconds'] if row else None,'error_class':'PaperRoutingConfigurationMismatch' if mismatch else row['error_class'] if row else None})
+                    'age_seconds':row['age_seconds'] if row else None,'error_class':'DataRangeConfigurationMismatch' if range_mismatch else 'PaperRoutingConfigurationMismatch' if mismatch else row['error_class'] if row else None})
             ready=all(not item['required'] or item['state']=='UP' for item in dependencies) and all(not item['required'] or item['state']=='READY' for item in workers)
             result={'status':'ready' if ready else 'not_ready','mode':'PAPER' if self.paper else 'RESEARCH' if self.research_enabled else 'PERSISTENT' if self.pg else 'LOCAL_DEMO',
                 'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
@@ -157,7 +161,8 @@ class RuntimeOperations:
                 raise RuntimeSchemaMissing('Apply unified runtime migrations')
             if self.workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
                 array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants','workflow.model_campaigns','workflow.campaign_members',
-                'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications']) name"""):
+                'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications',
+                'market.synthetic_streams','market.range_deliveries','market.range_captures','market.range_consumers']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow A migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null
