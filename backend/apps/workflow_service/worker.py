@@ -54,6 +54,10 @@ async def main():
         paper_runtime=BundlePaperRuntime(repository,snapshots.snapshots,market.history_reader)
         resources.push_async_callback(paper_runtime.close)
         handlers[Stage.PAPER_RUNNING]=paper_runtime.execute
+        from platforms.workflow_hub.application.runtime_feedback import RuntimeFeedbackService
+        runtime_feedback=RuntimeFeedbackService(repository,snapshots.snapshots,market.history_reader)
+        resources.push_async_callback(runtime_feedback.close)
+        handlers[Stage.RECONCILIATION]=runtime_feedback.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService

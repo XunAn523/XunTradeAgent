@@ -162,7 +162,8 @@ class RuntimeOperations:
             if self.workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
                 array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants','workflow.model_campaigns','workflow.campaign_members',
                 'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications',
-                'market.synthetic_streams','market.range_deliveries','market.range_captures','market.range_consumers']) name"""):
+                'market.synthetic_streams','market.range_deliveries','market.range_captures','market.range_consumers',
+                'workflow.runtime_feedback_plans']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow A migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null

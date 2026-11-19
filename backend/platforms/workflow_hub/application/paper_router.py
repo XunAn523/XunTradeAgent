@@ -31,10 +31,10 @@ class BundlePaperRouter:
     async def _binding(self,connection,binding_id,*,lock=False):
         row=await connection.fetchrow('''select b.*,s.body as bundle_body,s.bundle_hash,q.passed,q.scope,q.real_alpha_qualified,
             q.live_qualified,q.valid_from,q.valid_to,r.state as workflow_state,r.generation,
-            clock_timestamp() as checked_at,exists(select 1 from workflow.bundle_revocations x where x.bundle_id=b.bundle_id) as revoked
+              r.stage as workflow_stage,clock_timestamp() as checked_at,exists(select 1 from workflow.bundle_revocations x where x.bundle_id=b.bundle_id) as revoked
             from workflow.paper_bindings b join workflow.strategy_bundles s using(bundle_id)
             join workflow.bundle_qualifications q on q.qualification_id=b.qualification_id and q.run_id=b.run_id and q.bundle_id=b.bundle_id
-            join workflow.runs r on r.run_id=b.run_id where b.binding_id=$1::uuid'''+(' for share of b,r,q' if lock else ''),binding_id)
+              join workflow.runs r on r.run_id=b.run_id where b.binding_id=$1::uuid'''+(' for share of b,r,q' if lock else ''),binding_id)
         if row is None:return None
         result=dict(row);result['body']=decoded(row['body']);result['bundle_body']=decoded(row['bundle_body'])
         if (canonical_hash(result['body'])!=row['body_hash'] or canonical_hash(result['bundle_body'])!=row['bundle_hash']
@@ -180,7 +180,7 @@ class BundlePaperRouter:
         projection=await AnalyticsStore.enqueue_ref(connection,'workflow-paper-session',identifier,{'receipt_hash':checksum})
         await connection.execute('update workflow.paper_sessions set projection_id=$2::uuid where session_id=$1::uuid',identifier,projection)
         await self.repository.enqueue_in(connection,'workflow-wake',str(binding['run_id']),'paper-session:'+identifier,{
-            'run_id':str(binding['run_id']),'generation':binding['generation'],'stage':'PAPER_RUNNING','projection_id':projection})
+              'run_id':str(binding['run_id']),'generation':binding['generation'],'stage':binding['workflow_stage'],'projection_id':projection})
         return receipt
 
     async def route(self,connection,prepared,bar):

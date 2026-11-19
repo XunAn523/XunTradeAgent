@@ -18,7 +18,7 @@ from platforms.workflow_hub.application.campaign_budget import budget_for
 
 
 async def admit_backtests(repository,context,kind,count,input_hash,plan):
-    stages={'RESEARCH':'ASSEMBLY_BACKTEST','ABLATION':'ATTRIBUTION','INDEPENDENT':'INDEPENDENT_VALIDATION'}
+    stages={'RESEARCH':'ASSEMBLY_BACKTEST','ABLATION':'ATTRIBUTION','INDEPENDENT':'INDEPENDENT_VALIDATION','RUNTIME':'RECONCILIATION'}
     if kind not in stages or str(context['stage'])!=stages[kind] or type(count) is not int or not 1<=count<=24:
         raise WorkflowConflict('Backtest admission kind or count is invalid')
     async with (await repository.pool()).acquire() as connection,connection.transaction():
@@ -28,8 +28,13 @@ async def admit_backtests(repository,context,kind,count,input_hash,plan):
                 or run['state'] not in {'RUNNING','PAUSED'}):raise WorkflowConflict('Backtest admission stage no longer current')
         frozen=await connection.fetchrow('select plan,plan_hash from workflow.study_designs where run_id=$1::uuid',context['run_id'])
         if frozen is None or frozen['plan_hash']!=canonical_hash(plan):raise WorkflowConflict('Backtest budget differs from frozen design')
+        if kind=='RUNTIME':
+            prior=await connection.fetchrow("select trial_count from workflow.backtest_admissions where run_id=$1::uuid and generation=$2 and kind='RUNTIME' and input_hash=$3",context['run_id'],context['generation'],input_hash)
+            if prior:
+                if prior['trial_count']!=count:raise WorkflowConflict('Runtime contrast admission count changed')
+                return True
         consumed=await connection.fetchval('select coalesce(sum(trial_count),0) from workflow.backtest_admissions where run_id=$1::uuid',context['run_id'])
-        ceiling=min(24,decoded(frozen['plan'])['limits']['backtests'])-(0 if kind=='INDEPENDENT' else 1)
+        ceiling=min(24,decoded(frozen['plan'])['limits']['backtests'])-(0 if kind in {'INDEPENDENT','RUNTIME'} else 1)
         if consumed+count>ceiling:return False
         budget=await budget_for(connection,context['run_id'],lock=True)
         if budget:

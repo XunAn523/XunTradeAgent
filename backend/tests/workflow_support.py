@@ -18,6 +18,17 @@ from scripts.synthetic_paper_feed import initialize,closed_bars
 from tests.integration.test_quant_workflow_repository import grant
 
 
+class DiagnosedFixtureDelivery(DataDeliveryService):
+    """Keep owned-fixture validation codes when the production gate stays waiting."""
+    validation_error=None
+
+    async def _check(self,*args,**kwargs):
+        try:return await super()._check(*args,**kwargs)
+        except ValueError as error:
+            self.validation_error=str(error)
+            raise
+
+
 async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='synthetic_paper'):
     connection=await asyncpg.connect(database_url)
     try:
@@ -28,6 +39,12 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
             profile=await resolve_profile(connection,'parquet_replay','EQUITY')
             await connection.execute("update market.data_profiles set effective_from='2025-01-01T00:00:00+00:00' where data_profile_id=$1::uuid",profile['data_profile_id'])
         await initialize(connection)
+        # Like the F1/profile fixtures, this owned historical fixture has an
+        # explicit stable business-effective boundary. This is not registration
+        # time, PIT proof, or an elapsed Paper observation. Production registration
+        # continues to use its actual clock without this test-only assignment.
+        await connection.execute("""update market.instrument_trading_specs set effective_from='2025-01-01T00:00:00+00:00'
+            where instrument_id='EQUITY:CN.SSE:600519' and spec_version like 'sse-ordinary-daily-v1:%'""")
         bars=closed_bars(await connection.fetchval('select clock_timestamp()'))[-300:]
     finally:await connection.close()
     snapshots=DatasetSnapshotService(database_url=database_url,artifact_store=FilesystemArtifactStore(path),query_bars=None,history_reader=None)
@@ -38,6 +55,11 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
         for attempt in range(20):
             try:
                 snapshot=await snapshots.create(SnapshotRequest('parquet_replay','EQUITY:CN.SSE:600519',CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key=key,frozen_history=history)
+                assert snapshot['provenance']['calendar'].get('spec_version','').startswith('sse-ordinary-daily-v1:'),{
+                    'calendar':snapshot['provenance']['calendar'],
+                    'current_specs':[dict(row) for row in await (await repo.pool()).fetch('''select spec_version,effective_from,
+                        market_calendar_id,market_calendar_version,clock_timestamp() as observed_at from market.instrument_trading_specs
+                        where instrument_id='EQUITY:CN.SSE:600519' order by effective_from desc''')]}
                 break
             except DataUseDeniedError as error:
                 if error.details.get('reason')!='PROFILE_EXPIRED_OR_NOT_EFFECTIVE' or attempt==19:raise
@@ -45,7 +67,8 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
                 # Wait for real authority time; retain all normal permission checks.
                 await asyncio.sleep(.05)
         run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode=mode),key)
-        handlers={Stage.DATA_CHECK:DataDeliveryService(repo,snapshots).execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
+        delivery=DiagnosedFixtureDelivery(repo,snapshots)
+        handlers={Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
         for expected in ('RESEARCH_DESIGN','FACTOR_SEARCH'):
             for attempt in range(20):
                 current=await grant(repo,run['run_id'])
@@ -54,7 +77,8 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
                 await repo.finish(str(current['dispatch_id']),str(current['lease_token']),completed=True)
                 after=await repo.get_run(run['run_id'])
                 if after['stage']==expected:break
-                assert after['reason']=='DATA_PERMISSION_DENIED' and attempt<19,{key:after[key] for key in ('stage','state','reason')}
+                assert after['reason']=='DATA_PERMISSION_DENIED' and attempt<19,{
+                    **{key:after[key] for key in ('stage','state','reason')},'fixture_validation_error':delivery.validation_error}
                 await asyncio.sleep(.05)
                 try:await snapshots.authorize(snapshot['snapshot_id'],DataUse.FACTOR)
                 except DataUseDeniedError as error:
