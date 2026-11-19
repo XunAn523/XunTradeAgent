@@ -31,6 +31,10 @@ async def main():
         combinations=CombinationService(repository,snapshots.snapshots)
         resources.push_async_callback(combinations.close)
         handlers[Stage.COMBINATION]=combinations.execute
+        from platforms.workflow_hub.application.bundle_research import BundleResearchService
+        bundles=BundleResearchService(repository,snapshots.snapshots)
+        resources.push_async_callback(bundles.close)
+        handlers[Stage.ASSEMBLY_BACKTEST]=bundles.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService

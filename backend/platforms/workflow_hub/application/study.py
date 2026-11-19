@@ -48,11 +48,11 @@ class StudyDesignService:
         return StageResult(disposition='ADVANCE',reason='TECHNICAL_STUDY_FROZEN',references={
             'design_id':design['design_id'],'plan_hash':design['plan_hash'],'snapshot_id':design['snapshot_id']})
 
-    async def research_input(self, run_id):
+    async def research_input(self, run_id, *, use=DataUse.FACTOR):
         design=await self.get(run_id)
         if design is None or design['scope']!='SYNTHETIC_TECHNICAL' or design['holdout_bundle_hash'] is not None:
             raise WorkflowConflict('Study does not grant further candidate-search input')
-        snapshot,rows=await self.snapshots.read_rows(design['snapshot_id'],DataUse.FACTOR)
+        snapshot,rows=await self.snapshots.read_rows(design['snapshot_id'],use)
         if snapshot['snapshot_hash']!=design['snapshot_hash']:
             raise WorkflowConflict('Fixed study input changed')
         # The research computation gets train/selection prefix, never final holdout rows.

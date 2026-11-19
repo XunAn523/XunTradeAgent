@@ -62,7 +62,11 @@ class FixtureProposalProvider:
 
     async def generate(self,prompt):
         self.calls+=1
-        return {'usage':{'prompt_tokens':100,'completion_tokens':200}},{'proposals':[
+        return {'usage':{'prompt_tokens':100,'completion_tokens':200}},self.proposals()
+
+    @staticmethod
+    def proposals():
+        return {'proposals':[
             {'role':role,'name':role+' momentum','hypothesis':'Controlled technical hypothesis','formula':formula}
             for role,formula in [('ENTRY','ctx.close(0) / ctx.sma(10) - 1'),('EXIT','ctx.close(0) / ctx.sma(5) - 1'),
                 ('TAKE_PROFIT','ctx.rsi(14) / 100'),('STOP_LOSS','ctx.atr(14) / ctx.close(0)')]]}

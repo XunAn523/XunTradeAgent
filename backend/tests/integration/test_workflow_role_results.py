@@ -63,6 +63,39 @@ async def test_roles_wait_for_real_ch_and_kafka_notification_then_advance(dispat
             with pytest.raises(Exception,match='immutable'):
                 await pool.execute("update workflow.combination_sets set body='{}' where set_id=$1::uuid",combo['set_id'])
         finally:await combinations.close()
+        from platforms.workflow_hub.application.bundle_research import BundleResearchService,admit_backtests
+        from platforms.workflow_hub.application.study import StudyDesignService
+        research=BundleResearchService(f.repo,f.snapshots)
+        try:
+            handler=WorkflowWorker(f.repo,{Stage.ASSEMBLY_BACKTEST:research.execute})
+            await deliver('workflow',(await f.repo.steps(identifier))[-1]['dispatch_id'],handler.execute)
+            output=await results.get(identifier,0,'BUNDLE_BACKTEST')
+            assert output['projection_state']=='PENDING'
+            assert (await f.repo.get_run(identifier))['stage']=='ASSEMBLY_BACKTEST'
+            projection=output['projection_id']
+            dispatch=await pool.fetchval("select dispatch_id from core.dispatch_tasks where kind='projection' and aggregate_id=$1",projection)
+            await deliver('projection',dispatch,results.analytics.project)
+            wake=await pool.fetchval("select dispatch_id from core.dispatch_tasks where kind='workflow-wake' and payload->>'projection_id'=$1",projection)
+            await deliver('workflow-wake',wake,DependencyNotifications(f.repo).execute)
+            await deliver('workflow',(await f.repo.steps(identifier))[-1]['dispatch_id'],handler.execute)
+            assert (await f.repo.get_run(identifier))['stage']=='ATTRIBUTION'
+            verified_backtest=await results.get(identifier,0,'BUNDLE_BACKTEST',include_series=True)
+            assert len(verified_backtest['metadata']['trials'])==1
+            assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==2
+            assert len(await research.bundles(identifier,0))==1
+            assert await pool.fetchval('select count(*) from trading.orders')==0
+            # Explicit controlled exhaustion of the cumulative ledger, no real extra
+            # compute calls. One independent replay remains reserved.
+            current=await grant(f.repo,identifier);context=await f.repo.begin(current)
+            context['_lease']={'dispatch_id':str(current['dispatch_id']),'token':str(current['lease_token'])}
+            design=await StudyDesignService(f.repo,f.snapshots).get(identifier)
+            assert not await admit_backtests(f.repo,context,'ABLATION',22,'0'*64,design['plan'])
+            assert await admit_backtests(f.repo,context,'ABLATION',21,'1'*64,design['plan'])
+            assert not await admit_backtests(f.repo,context,'ABLATION',1,'2'*64,design['plan'])
+            with pytest.raises(ValueError,match='kind'):
+                await admit_backtests(f.repo,context,'INDEPENDENT',1,'3'*64,design['plan'])
+            assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==23
+        finally:await research.close()
         with pytest.raises(Exception,match='immutable'):
             await pool.execute("update workflow.research_results set metadata='{}' where result_id=$1::uuid",saved['result_id'])
         # A new repository recovers manifests and the same verified CH content.

@@ -13,7 +13,7 @@ from tests.workflow_support import FixtureProposalProvider
 
 def body():
     plan=study_plan(300);rows=inputs()[:240]
-    _,proposals=asyncio.run(FixtureProposalProvider().generate({}))
+    proposals=FixtureProposalProvider.proposals()
     for proposal in list(proposals['proposals']):
         proposals['proposals'].append({**proposal,'formula':'('+proposal['formula']+') + ctx.close(0) / ctx.sma(7)'})
     result=evaluate_proposals(proposals,rows,plan)
