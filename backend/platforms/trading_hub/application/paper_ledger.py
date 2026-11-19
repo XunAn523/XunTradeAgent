@@ -38,11 +38,13 @@ class PostgresPaperLedger:
 
     @staticmethod
     def configuration(row):
-        if row['broker_id']!=PAPER_STORAGE_BROKER_ID or row['execution_config'] is None or row['execution_context'] is None:
+        bundle=row['broker_id']=='workflow_bundle_paper_v1'
+        if row['broker_id'] not in {PAPER_STORAGE_BROKER_ID,'workflow_bundle_paper_v1'} or row['execution_config'] is None or row['execution_context'] is None:
             raise ValueError('PAPER_UNVERSIONED_ORDER')
         config=ExecutionConfig.model_validate(decoded(row['execution_config']))
         context=decoded(row['execution_context'])
-        if (config.market!='CN_MAIN_BOARD_DAILY' or config.order_policy!=PAPER_ORDER_POLICY
+        if (config.market!='CN_MAIN_BOARD_DAILY' or config.order_policy!=('day-orders-sized-to-participation-v1' if bundle else PAPER_ORDER_POLICY)
+                or (bundle and (not context.get('workflow_bundle_target') or row['source_type'] not in {'QUANT_STRATEGY','PROTECTION'}))
                 or execution_hash(config.model_dump(mode='json'))!=row['execution_config_hash']
                 or execution_hash(context)!=row['execution_context_hash']):
             raise ValueError('PAPER_EXECUTION_INPUT_HASH_MISMATCH')
@@ -141,7 +143,14 @@ class PostgresPaperLedger:
         trigger=None
         reason=None
         timing='OPEN'
-        if protected:
+        bundle_order=row['broker_id']=='workflow_bundle_paper_v1'
+        if bundle_order:
+            from platforms.workflow_hub.application.paper_order_context import validate_bundle_fill
+            account,position,lots=await self.load_account(connection,row['account_id'],bar.instrument_id,session,config)
+            planned=await validate_bundle_fill(connection,row,bar,account,config)
+            trigger=number(planned['trigger_price']) if planned['trigger_price'] is not None else None
+            reason=planned['trigger_reason'];timing=planned['timing']
+        elif protected:
             if row['side']!='SELL' or row['order_type']!='MARKET':
                 raise ValueError('PAPER_PROTECTION_REQUIRES_MARKET_SELL')
             rule=await connection.fetchrow("""select * from trading.protective_exit_rules where protective_exit_id=$1::uuid
@@ -160,7 +169,7 @@ class PostgresPaperLedger:
             intent=intent_from_record(row)
             if row['submitted_at']>bar.open_time or intent.quote.observed_at>=bar.open_time:
                 return {'replayed':False,'receipt':None,'reason':'NOT_NEXT_ELIGIBLE_BAR'}
-        account,position,lots=await self.load_account(connection,row['account_id'],bar.instrument_id,session,config)
+        if not bundle_order:account,position,lots=await self.load_account(connection,row['account_id'],bar.instrument_id,session,config)
         progress=await connection.fetchrow('select * from trading.paper_order_progress where order_id=$1::uuid',order_id)
         filled=progress['filled_quantity'] if progress else Decimal(0)
         fee_state=FeeProgress(progress['cumulative_notional'],progress['cumulative_commission'],progress['cumulative_tax'],row['side']) if progress else FeeProgress()

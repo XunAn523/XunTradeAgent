@@ -22,6 +22,8 @@
 
 `0056_workflow_paper_accounts.sql` 增加独立合成 Paper 账户绑定、目标/执行/收盘收据及独立内部 broker，原账户和 GTC 撮合入口保留。`0057_workflow_order_ownership.sql` 前向补强新增/更新委托的账户归属和已接纳目标引用；不回写已执行的 0056。新 broker 仅声明存储身份，目标意图撮合需后续适配与验收后启用。
 
+`0058_workflow_paper_target_timeline.sql` 增加目标物理记录时间和接纳/决策快照边界校验。不能把迟到或包含未来行情的目标补作原执行日交易；新交易入口和原 GTC broker 保持隔离。
+
 迁移按文件名顺序幂等执行：
 
 ```powershell

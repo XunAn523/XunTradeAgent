@@ -14,7 +14,7 @@ def decoded(value):
     return json.loads(value) if isinstance(value,str) else value
 
 
-async def freeze_paper_context(connection,account_id,intent):
+async def freeze_paper_context(connection,account_id,intent,*,order_policy=PAPER_ORDER_POLICY):
     """Resolve source policy before any account lock, matching the consumer order."""
     if (not re.fullmatch(r'EQUITY:CN\.SSE:(600|601|603|605)\d{3}',intent.instrument_id)
             or intent.quote.timeframe.value!='1d' or intent.quote.instrument_id!=intent.instrument_id):
@@ -31,8 +31,9 @@ async def freeze_paper_context(connection,account_id,intent):
         raise TradingOrderValidationError('Paper account requires an explicitly registered execution profile')
     configuration=decoded(policy['rules'])
     config=ExecutionConfig.model_validate(configuration)
-    if (set(configuration)!=set(ExecutionConfig.model_fields) or configuration!=config.model_dump(mode='json')
-            or config.market!='CN_MAIN_BOARD_DAILY' or config.order_policy!=PAPER_ORDER_POLICY):
+    if (order_policy not in {PAPER_ORDER_POLICY,'day-orders-sized-to-participation-v1'}
+            or set(configuration)!=set(ExecutionConfig.model_fields) or configuration!=config.model_dump(mode='json')
+            or config.market!='CN_MAIN_BOARD_DAILY' or config.order_policy!=order_policy):
         raise TradingOrderValidationError('Paper profile must contain the complete supported frozen policy')
     spec=await connection.fetchrow("""select * from market.instrument_trading_specs where instrument_id=$1
         and effective_from<=clock_timestamp() and (effective_to is null or effective_to>clock_timestamp())

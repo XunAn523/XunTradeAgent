@@ -34,9 +34,16 @@ class PaperOrderWriter:
         key=client_key(intent.client_order_id or new_uuid7())
         intent=replace(intent,client_order_id=key)
         identity=order_request_hash(intent,source_type=source_type,source_id=source_id)
+        bundle_request=frozen.get('workflow_bundle_request') if frozen else None
         # Resolve the policy advisory lock before account/key locks. Protection
         # inherits its origin's policy; the matcher already rechecks PAPER use.
-        if frozen is None:
+        if bundle_request:
+            from platforms.workflow_hub.application.paper_order_context import freeze_bundle_order
+            frozen=await freeze_bundle_order(connection,intent,account_id=account_id,source_type=source_type,
+                source_id=source_id,request=bundle_request,ledger=self.ledger)
+        elif source_type=='QUANT_STRATEGY':
+            raise ValueError('Workflow Paper orders require a previously accepted target')
+        elif frozen is None:
             if source_type=='PROTECTION':
                 raise ValueError('Protection requires its original execution policy')
             frozen=await freeze_paper_context(connection,account_id,intent)
@@ -45,7 +52,7 @@ class PaperOrderWriter:
         account=await connection.fetchrow("select state,base_currency from trading.accounts where account_id=$1::uuid and tenant_id=$2::uuid for update",account_id,LOCAL_TENANT_ID)
         if account is None or account['state']!='ACTIVE' or account['base_currency']!='CNY':
             raise TradingBrokerNotAvailableError('Paper account is not active in CNY')
-        if source_type!='PROTECTION':
+        if not bundle_request and source_type!='PROTECTION':
             frozen=await freeze_paper_context(connection,account_id,intent)
         await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))',f'paper-order:{LOCAL_TENANT_ID}:{account_id}:{key}')
         previous=await connection.fetchrow("""select o.order_id,o.status,o.submitted_at,o.broker_order_id,i.* from trading.orders o
@@ -55,6 +62,9 @@ class PaperOrderWriter:
             if (original!=identity or previous['request_hash']!=identity or previous['request_hash_version']!=ORDER_REQUEST_VERSION):
                 raise OrderIdentityConflict('Paper order key belongs to a different request')
             return self.receipt(previous)
+        if bundle_request:
+            frozen=await freeze_bundle_order(connection,intent,account_id=account_id,source_type=source_type,
+                source_id=source_id,request=bundle_request,ledger=self.ledger,verify_quantity=True)
         config=ExecutionConfig.model_validate(frozen['configuration'])
         if execution_hash(config.model_dump(mode='json'))!=frozen['configuration_hash'] or execution_hash(frozen['context'])!=frozen['context_hash']:
             raise ValueError('Paper frozen acceptance inputs changed')
@@ -78,14 +88,15 @@ class PaperOrderWriter:
             intent.limit_price,intent.stop_loss_price,intent.take_profit_price,intent.time_in_force.value,json.dumps(intent.quote.to_dict()),
             identity,ORDER_REQUEST_VERSION,frozen['revision'],json.dumps(frozen['configuration']),frozen['configuration_hash'],
             json.dumps(frozen['context']),frozen['context_hash'],frozen['context']['data_use']['data_profile_id'])
-        await connection.execute("insert into trading.orders(order_id,order_intent_id,broker_id,status,submitted_at) values($1::uuid,$2::uuid,$3,'ACCEPTED',$4)",order_id,intent_id,PAPER_STORAGE_BROKER_ID,now)
+        storage_broker=frozen['storage_broker'] if bundle_request else PAPER_STORAGE_BROKER_ID
+        await connection.execute("insert into trading.orders(order_id,order_intent_id,broker_id,status,submitted_at) values($1::uuid,$2::uuid,$3,'ACCEPTED',$4)",order_id,intent_id,storage_broker,now)
         payload={'client_order_id':key,'quote':intent.quote.to_dict(),'execution_config_hash':frozen['configuration_hash'],
             'execution_context_hash':frozen['context_hash'],'source_type':source_type,'source_id':source_id}
         await connection.execute("insert into trading.order_events(order_id,sequence,event_id,event_type,payload) values($1::uuid,1,$2::uuid,'order.accepted',$3::jsonb)",order_id,new_uuid7(),json.dumps(payload))
         await connection.execute("insert into core.audit_events(audit_id,tenant_id,aggregate_type,aggregate_id,event_type,payload) values($1::uuid,$2::uuid,'order',$3,'order.accepted',$4::jsonb)",new_uuid7(),LOCAL_TENANT_ID,order_id,json.dumps(payload))
         await self.outbox.append(EventEnvelope.create('trading.order.changed.v1',{'order_id':order_id,'sequence':1,'status':'ACCEPTED'},
             dedup_key=f'{order_id}:1',tenant_id=LOCAL_TENANT_ID,correlation_id=correlation_id,
-            causation_id=source_id if source_type=='STRATEGY' else None),aggregate_type='order',aggregate_id=order_id,connection=connection)
+            causation_id=source_id if source_type in {'STRATEGY','QUANT_STRATEGY'} else None),aggregate_type='order',aggregate_id=order_id,connection=connection)
         return BrokerOrder(order_id,'paper_simulator',OrderStatus.ACCEPTED,intent,now,None,
             'Paper 委托已冻结交易规则，等待下一根可成交日线。',Decimal(0),Decimal(0),config.version,source_type,source_id)
 
