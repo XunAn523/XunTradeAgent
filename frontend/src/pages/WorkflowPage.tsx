@@ -59,7 +59,7 @@ export default function WorkflowPage() {
 
   return <section className="page page--scroll wf-page">
     <header className="wf-header"><div><p className="wf-eyebrow">工作流 A · QUANT STRATEGY</p><h1>量化研究工作流</h1><p>数据中台 → 因子 → 组合 → 回测 → Paper → 结果迭代</p></div><button onClick={refresh}>刷新</button></header>
-    <p className="wf-banner">模拟数据 · 自有合成行情 · 仅用于技术与稳定性验证，结果不代表真实市场表现。</p>
+    {import.meta.env.VITE_PAPER_SYNTHETIC_DATA !== '1' && <p className="wf-banner">模拟数据 · 自有合成行情 · 仅用于技术与稳定性验证，结果不代表真实市场表现。</p>}
     {(caps.error || recent.error || detail.error) && <p role="alert" className="wf-error">{caps.error || recent.error || detail.error}</p>}
     {caps.value?.enabled === false && <p role="status">当前部署未启用量化工作流，请使用已启用该能力的独立环境。</p>}
     {caps.value?.enabled && <>
