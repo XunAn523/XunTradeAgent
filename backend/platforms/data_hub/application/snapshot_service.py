@@ -65,7 +65,8 @@ class DatasetSnapshotService:
         self._pool: Any | None = None
         self._guard = asyncio.Lock()
 
-    async def create(self, request: SnapshotRequest, *, idempotency_key: str, frozen_history: HistoryRead | None = None) -> dict[str, Any]:
+    async def create(self, request: SnapshotRequest, *, idempotency_key: str, frozen_history: HistoryRead | None = None,
+                     allow_collection: bool = True) -> dict[str, Any]:
         pool = await self._get_pool()
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -91,7 +92,7 @@ class DatasetSnapshotService:
         # Internal event-time composition can supply immutable seed + exact facts.
         # No HTTP request accepts this argument; source authorization and physical
         # snapshot validation remain identical to the normal history-reader path.
-        history = frozen_history if frozen_history is not None else await self._load_history(request)
+        history = frozen_history if frozen_history is not None else await self._load_history(request,allow_collection=allow_collection)
         self._validate_history(request,history.bars)
         if len(history.bars)>request.max_bars:
             raise ValueError('snapshot history exceeds its explicit bar budget')
@@ -234,6 +235,21 @@ class DatasetSnapshotService:
         require_data_use(provider_id, use, profile=profile, frozen=proof.get("data_use", {}))
         return descriptor
 
+    async def read_quality_report(self, snapshot_id: str, use: DataUse) -> dict:
+        snapshot = await self.authorize(snapshot_id, use)
+        identifier = snapshot.get('quality_report_artifact_id')
+        artifact = await self._artifacts.find(identifier) if identifier else None
+        if artifact is None:
+            raise ValueError('dataset quality artifact is unavailable')
+        raw = await self._artifact_store.open_verified(artifact)
+        if len(raw) > 2*1024*1024:
+            raise ValueError('dataset quality artifact exceeds its bounded size')
+        report = json.loads(raw)
+        if (not isinstance(report, dict) or report.get('high_watermark') != snapshot['high_watermark']
+                or not isinstance(report.get('quality_summary'), dict)):
+            raise ValueError('dataset quality artifact scope differs from its snapshot')
+        return report
+
     async def read_rows(self, snapshot_id: str, use: DataUse) -> tuple[dict, tuple[dict, ...]]:
         import pyarrow.parquet as pq
         snapshot = await self.authorize(snapshot_id, use)
@@ -285,7 +301,7 @@ class DatasetSnapshotService:
                 )
         return await self._descriptor(snapshot_id)
 
-    async def _load_history(self, request: SnapshotRequest) -> HistoryRead:
+    async def _load_history(self, request: SnapshotRequest, *, allow_collection: bool = True) -> HistoryRead:
         if self._history_reader is not None:
             try:
                 history = await self._history_reader.read_closed_bars(
@@ -305,6 +321,8 @@ class DatasetSnapshotService:
                 # still canonicalized by the data hub and follows the request's
                 # explicit bounded max_bars contract.
                 pass
+        if not allow_collection:
+            raise ValueError('durable historical facts are not ready for the requested scope')
         result = await self._query_bars.execute(
             BarQuery(
                 provider_id=request.provider_id,

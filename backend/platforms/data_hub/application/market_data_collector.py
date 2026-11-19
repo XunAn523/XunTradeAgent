@@ -95,7 +95,8 @@ class MarketDataCollector:
         query: BarQuery,
         *,
         priority: CollectionPriority = CollectionPriority.INTERACTIVE,
-    ) -> None:
+        request_identity: str | None = None,
+    ) -> str | None:
         refresh_query = BarQuery(
             provider_id=query.provider_id,
             instrument_id=query.instrument_id,
@@ -105,7 +106,7 @@ class MarketDataCollector:
             include_forming=query.include_forming,
             cache_policy=CachePolicy.REFRESH,
         )
-        await self._enqueue(
+        return await self._enqueue(
             _CollectionJob(
                 key=(
                     f"bars:{query.provider_id}:{query.instrument_id}:{query.timeframe.value}:"
@@ -114,7 +115,7 @@ class MarketDataCollector:
                 kind="bars",
                 priority=priority,
                 bars_query=refresh_query,
-            )
+            ), request_identity=request_identity,
         )
 
     async def request_order_book(self, provider_id: str, instrument_id: str) -> None:
@@ -151,11 +152,15 @@ class MarketDataCollector:
             )
         )
 
-    async def _enqueue(self, job: _CollectionJob) -> None:
+    async def _enqueue(self, job: _CollectionJob, *, request_identity: str | None = None) -> str | None:
+        if request_identity is not None and (not request_identity.strip() or len(request_identity)>160):
+            raise ValueError('A stable collection identity must be nonblank and bounded')
         if self._dispatch is not None:
             kind={CollectionPriority.INTERACTIVE:'market-interactive',CollectionPriority.DETAIL:'market-detail',CollectionPriority.BACKGROUND:'market-background'}[job.priority]
-            await self._dispatch.enqueue(kind,job.key,job.key+':'+str(int(time.time()/2)),asdict(job))
-            return
+            key=request_identity or job.key+':'+str(int(time.time()/2))
+            return await self._dispatch.enqueue(kind,job.key,key,asdict(job))
+        if request_identity is not None:
+            raise ValueError('Workflow collection requires durable Kafka dispatch')
         async with self._pending_guard:
             if job.key in self._pending:
                 return

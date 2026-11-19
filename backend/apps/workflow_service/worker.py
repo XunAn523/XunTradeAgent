@@ -1,24 +1,33 @@
 import asyncio
+from contextlib import AsyncExitStack
 
 from apps.workflow_service.bootstrap import build_workflow_repository
 from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
 from platforms.workflow_hub.application.worker import WorkflowWorker
 from platforms.workflow_hub.application.attribution import BacktestAttributionService
+from platforms.workflow_hub.application.data_delivery import DataDeliveryService
+from platforms.workflow_hub.domain.contracts import Stage
 
 
 async def main():
     repository = build_workflow_repository()
     if repository is None:
         raise ValueError('WORKFLOW_A_ENABLED must be explicitly enabled')
-    attribution=BacktestAttributionService(repository)
-    try:
-        handler = WorkflowWorker(repository, {})
+    async with AsyncExitStack() as resources:
+        resources.push_async_callback(repository.close)
+        attribution=BacktestAttributionService(repository)
+        resources.push_async_callback(attribution.close)
+        from apps.market_gateway.bootstrap import build_services
+        from apps.snapshot_service.bootstrap import build_snapshot_services
+        market=build_services()
+        resources.push_async_callback(market.close)
+        snapshots=build_snapshot_services(market)
+        resources.push_async_callback(snapshots.close)
+        delivery=DataDeliveryService(repository,snapshots.snapshots,market.collector)
+        handler = WorkflowWorker(repository, {Stage.DATA_CHECK:delivery.execute})
         async def execute(grant):
             return await (attribution.execute(grant) if grant['kind']=='attribution' else handler.execute(grant))
         await KafkaDispatchWorker(repository.database_url,('workflow','attribution'),execute).run()
-    finally:
-        await attribution.close()
-        await repository.close()
 
 
 if __name__=='__main__':

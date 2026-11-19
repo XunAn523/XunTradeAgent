@@ -41,12 +41,20 @@ async def kafka_delivery(database_url,kind,identifier,handler):
     await consumer.start()
     publisher=KafkaOutboxPublisher(PublisherSettings(database_url,os.environ['KAFKA_BOOTSTRAP_SERVERS']))
     worker=KafkaDispatchWorker(database_url,(kind,),handler)
+    delivered=False
     try:
         consumer.assign([TopicPartition(topic,part) for topic in (contract.topic,contract.retry_topic) for part in range(3)])
         await consumer.seek_to_beginning()
         await publisher.start()
-        await publisher.publish_once()
-        assert await (await worker.repository.pool()).fetchval("select exists(select 1 from core.outbox_events where payload->>'dispatch_id'=$1 and publish_status='PUBLISHED')",identifier)
+        async with asyncio.timeout(20):
+            while True:
+                await publisher.publish_once()
+                receipt=await (await worker.repository.pool()).fetchrow("select publish_status,last_failure_class from core.outbox_events where payload->>'dispatch_id'=$1",identifier)
+                assert receipt is not None
+                if receipt['publish_status']=='PUBLISHED':break
+                assert receipt['publish_status']!='DEAD',receipt['last_failure_class']
+                # Exercise the existing durable backoff; never edit clocks or force a lease.
+                await asyncio.sleep(.1)
         deadline=asyncio.get_running_loop().time()+15
         while asyncio.get_running_loop().time()<deadline:
             batches=await consumer.getmany(timeout_ms=500,max_records=100)
@@ -55,11 +63,13 @@ async def kafka_delivery(database_url,kind,identifier,handler):
                     value=json.loads(record.value)
                     if value.get('payload',{}).get('dispatch_id')==identifier:
                         await worker.process(record)
+                        delivered=True
                         return worker,record
         pytest.fail('Actual Kafka delivery did not arrive')
     finally:
         await publisher.close()
         await consumer.stop()
+        if not delivered:await worker.repository.close()
 
 
 async def test_transactional_outbox_duplicate_delivery_and_rollback(dispatch_environment):
