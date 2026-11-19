@@ -26,3 +26,12 @@ def model_enabled():
     active=value in {'1','true'}
     if active and not enabled():raise ValueError('Model proposals require Workflow A')
     return active
+
+
+def paper_enabled():
+    value=os.getenv('WORKFLOW_PAPER_ENABLED','0').casefold()
+    if value not in {'0','1','false','true'}:raise ValueError('WORKFLOW_PAPER_ENABLED must be a boolean')
+    active=value in {'1','true'}
+    if active and (not enabled() or StackSettings.from_environment().execution_mode!='paper'):
+        raise ValueError('Workflow Paper requires Workflow A and explicit unified paper mode')
+    return active

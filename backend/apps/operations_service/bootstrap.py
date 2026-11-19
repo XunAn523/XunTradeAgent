@@ -33,6 +33,8 @@ class RuntimeOperations:
         self.workflow=enabled()
         from apps.workflow_service.bootstrap import model_enabled
         self.workflow_model=model_enabled()
+        from apps.workflow_service.bootstrap import paper_enabled
+        self.workflow_paper=paper_enabled()
         self.consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1')
         self.paper=(self.stack.execution_mode=='paper' if self.stack.unified
                     else os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres')
@@ -86,7 +88,7 @@ class RuntimeOperations:
     async def status(self):
         async with self._lock:
             identity={'contract':'runtime-status-compatible-v2','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
-                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow,'workflow_model':self.workflow_model}
+                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow,'workflow_model':self.workflow_model,'workflow_paper':self.workflow_paper}
             if self._status_cache is not None:
                 cached=await self._status_cache.get(identity)
                 if cached is not None:return cached
@@ -152,6 +154,12 @@ class RuntimeOperations:
             await connection.fetchval('select 1')
             if self.stack.unified and not await connection.fetchval("select to_regclass('core.dispatch_tasks') is not null and to_regclass('core.analytics_projections') is not null and to_regclass('core.dispatch_attempts') is not null and to_regclass('core.collection_redrives') is not null"):
                 raise RuntimeSchemaMissing('Apply unified runtime migrations')
+            if self.workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
+                array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants',
+                'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications']) name"""):
+                raise RuntimeSchemaMissing('Apply Workflow A migrations')
+            if self.workflow_paper and not await connection.fetchval("select to_regclass('workflow.paper_bindings') is not null and to_regclass('workflow.paper_targets') is not null and to_regclass('workflow.paper_sessions') is not null"):
+                raise RuntimeSchemaMissing('Apply Workflow A Paper migrations')
         finally:
             await connection.close()
 

@@ -60,7 +60,7 @@ def settings_hash(backend=None):
     names={'DATABASE_URL','ARTIFACT_STORE','ARTIFACT_LOCAL_DIR','S3_ENDPOINT_URL','S3_BUCKET','S3_ACCESS_KEY','S3_SECRET_KEY',
         'KAFKA_BOOTSTRAP_SERVERS','CLICKHOUSE_URL','CLICKHOUSE_USER','CLICKHOUSE_PASSWORD',
         'XUNTRADE_ALPHA_PYTHON','XUNTRADE_ALPHA_BUNDLE','XUNTRADE_STACK_PROFILE','EXECUTION_MODE',
-        'TASK_DISPATCH_BACKEND','REDIS_URL','REDIS_COORDINATION_URL','WORKFLOW_A_ENABLED','WORKFLOW_LLM_ENABLED'}
+        'TASK_DISPATCH_BACKEND','REDIS_URL','REDIS_COORDINATION_URL','WORKFLOW_A_ENABLED','WORKFLOW_LLM_ENABLED','WORKFLOW_PAPER_ENABLED','WORKFLOW_COMPUTE_DIR'}
     credential_names=(model_credential_names(os.environ)|{key for key in os.environ if key.startswith('AGENT_')}
         if os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' else set())
     values={key:value for key,value in os.environ.items() if key in names|credential_names or key.startswith(('MARKET_','CATALOG_','WATCHLIST_','PAPER_','FACTOR_','F1_',

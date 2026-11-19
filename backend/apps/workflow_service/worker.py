@@ -43,6 +43,10 @@ async def main():
         independent=IndependentValidationService(repository,snapshots.snapshots)
         resources.push_async_callback(independent.close)
         handlers[Stage.INDEPENDENT_VALIDATION]=independent.execute
+        from platforms.workflow_hub.application.paper_admission import BundlePaperAdmission
+        admission=BundlePaperAdmission(repository,snapshots.snapshots)
+        resources.push_async_callback(admission.close)
+        handlers[Stage.PAPER_ADMISSION]=admission.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService

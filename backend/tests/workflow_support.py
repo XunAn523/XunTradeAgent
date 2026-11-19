@@ -98,6 +98,7 @@ async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_p
     from platforms.workflow_hub.application.dependencies import DependencyNotifications
     from platforms.workflow_hub.adapters.research_results import ResearchResults
     from platforms.workflow_hub.application.independent_validation import IndependentValidationService
+    from platforms.workflow_hub.application.paper_admission import BundlePaperAdmission
     fixture=await synthetic_study(database_url,path/'snapshots',mode=mode)
     fixture.provider=provider or FixtureProposalProvider()
     fixture.proposals=ProposalService(fixture.repo,fixture.snapshots,fixture.provider)
@@ -106,9 +107,10 @@ async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_p
     fixture.feedback=ResearchFeedbackService(fixture.repo,fixture.snapshots)
     fixture.results=ResearchResults(fixture.repo)
     fixture.independent=IndependentValidationService(fixture.repo,fixture.snapshots)
+    fixture.admission=BundlePaperAdmission(fixture.repo,fixture.snapshots)
     fixture.stage_handlers={Stage.FACTOR_SEARCH:fixture.proposals.stage,Stage.COMBINATION:fixture.combinations.execute,
         Stage.ASSEMBLY_BACKTEST:fixture.research.execute,Stage.ATTRIBUTION:fixture.feedback.execute,
-        Stage.INDEPENDENT_VALIDATION:fixture.independent.execute}
+        Stage.INDEPENDENT_VALIDATION:fixture.independent.execute,Stage.PAPER_ADMISSION:fixture.admission.execute}
     fixture.handlers={'workflow':WorkflowWorker(fixture.repo,fixture.stage_handlers).execute,
         'model-proposal':fixture.proposals.execute,'projection':fixture.results.analytics.project,
         'workflow-wake':DependencyNotifications(fixture.repo).execute}
@@ -118,6 +120,7 @@ async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_p
     finally:
         await fixture.results.close();await fixture.feedback.close();await fixture.research.close()
         await fixture.independent.close()
+        await fixture.admission.close()
         await fixture.combinations.close();await fixture.snapshots.close();await fixture.repo.close()
 
 

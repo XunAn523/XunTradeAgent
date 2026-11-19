@@ -34,7 +34,7 @@ async def attributions(repo=Depends(repository)):
 @router.get('/capabilities')
 async def capabilities(request: Request):
     return {'contract_version':'quant-workflow-v1','enabled':request.app.state.workflow_repository is not None,
-            'stages':list(Stage),'implemented_stage_handlers':['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH','COMBINATION','ASSEMBLY_BACKTEST','ATTRIBUTION','INDEPENDENT_VALIDATION'], 'end_to_end_qualified':False,
+            'stages':list(Stage),'implemented_stage_handlers':['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH','COMBINATION','ASSEMBLY_BACKTEST','ATTRIBUTION','INDEPENDENT_VALIDATION','PAPER_ADMISSION'], 'end_to_end_qualified':False,
             'backtest_attribution':'DESCRIPTIVE_ONLY_REQUIRES_SCOPE_REVIEW',
             'quant_bundle_feedback':'BOUNDED_SCOPED_ROLE_ABLATION_AND_REFINEMENT',
             'source':'QUANT_STRATEGY','modes':['research','synthetic_paper'],'live_supported':False}
@@ -62,12 +62,14 @@ async def get(run_id: UUID,repo=Depends(repository)):
         from platforms.workflow_hub.application.combinations import CombinationService
         from platforms.workflow_hub.application.refinement_plans import get_plan
         from platforms.workflow_hub.application.independent_validation import IndependentValidationService
+        from platforms.workflow_hub.application.paper_admission import BundlePaperAdmission
         return {'run':value,'steps':await repo.steps(str(run_id)),
                 'data_requirement':await DataDeliveryService(repo,None).get(str(run_id)),
                 'study_design':await StudyDesignService(repo,None).get(str(run_id)),
                 'combination_set':await CombinationService(repo,None).get(str(run_id),value['generation']),
                 'refinement_plan':await get_plan(repo,str(run_id),value['generation']),
-                'bundle_qualification':await IndependentValidationService(repo,None).get(str(run_id))}
+                'bundle_qualification':await IndependentValidationService(repo,None).get(str(run_id)),
+                'paper_binding':await BundlePaperAdmission(repo,None).get(str(run_id))}
     except WorkflowConflict as error:
         raise HTTPException(status_code=409,detail=str(error)) from error
 
