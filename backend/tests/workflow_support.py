@@ -18,10 +18,16 @@ from scripts.synthetic_paper_feed import initialize,closed_bars
 from tests.integration.test_quant_workflow_repository import grant
 
 
-async def synthetic_study(database_url,path,*,key='owned-technical-study'):
+async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='synthetic_paper'):
     connection=await asyncpg.connect(database_url)
     try:
         await initialize(connection)
+        # Match the existing F1 fixture's explicit, stable test authorization.
+        # This owned test DB is not historical PIT or elapsed Paper evidence.
+        from platforms.data_hub.application.data_policy import resolve_profile
+        async with connection.transaction():
+            profile=await resolve_profile(connection,'parquet_replay','EQUITY')
+            await connection.execute("update market.data_profiles set effective_from='2025-01-01T00:00:00+00:00' where data_profile_id=$1::uuid",profile['data_profile_id'])
         bars=closed_bars(await connection.fetchval('select clock_timestamp()'))[-300:]
     finally:await connection.close()
     snapshots=DatasetSnapshotService(database_url=database_url,artifact_store=FilesystemArtifactStore(path),query_bars=None,history_reader=None)
@@ -38,7 +44,7 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study'):
                 # A newly created owned profile may precede a coarser lab clock.
                 # Wait for real authority time; retain all normal permission checks.
                 await asyncio.sleep(.05)
-        run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode='synthetic_paper'),key)
+        run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode=mode),key)
         handlers={Stage.DATA_CHECK:DataDeliveryService(repo,snapshots).execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
         for expected in ('RESEARCH_DESIGN','FACTOR_SEARCH'):
             for attempt in range(20):
@@ -84,22 +90,25 @@ from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
-async def technical_pipeline(database_url,path,provider=None):
+async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_paper'):
     from platforms.workflow_hub.application.model_proposals import ProposalService
     from platforms.workflow_hub.application.combinations import CombinationService
     from platforms.workflow_hub.application.bundle_research import BundleResearchService
     from platforms.workflow_hub.application.research_feedback import ResearchFeedbackService
     from platforms.workflow_hub.application.dependencies import DependencyNotifications
     from platforms.workflow_hub.adapters.research_results import ResearchResults
-    fixture=await synthetic_study(database_url,path/'snapshots')
+    from platforms.workflow_hub.application.independent_validation import IndependentValidationService
+    fixture=await synthetic_study(database_url,path/'snapshots',mode=mode)
     fixture.provider=provider or FixtureProposalProvider()
     fixture.proposals=ProposalService(fixture.repo,fixture.snapshots,fixture.provider)
     fixture.combinations=CombinationService(fixture.repo,fixture.snapshots)
     fixture.research=BundleResearchService(fixture.repo,fixture.snapshots)
     fixture.feedback=ResearchFeedbackService(fixture.repo,fixture.snapshots)
     fixture.results=ResearchResults(fixture.repo)
+    fixture.independent=IndependentValidationService(fixture.repo,fixture.snapshots)
     fixture.stage_handlers={Stage.FACTOR_SEARCH:fixture.proposals.stage,Stage.COMBINATION:fixture.combinations.execute,
-        Stage.ASSEMBLY_BACKTEST:fixture.research.execute,Stage.ATTRIBUTION:fixture.feedback.execute}
+        Stage.ASSEMBLY_BACKTEST:fixture.research.execute,Stage.ATTRIBUTION:fixture.feedback.execute,
+        Stage.INDEPENDENT_VALIDATION:fixture.independent.execute}
     fixture.handlers={'workflow':WorkflowWorker(fixture.repo,fixture.stage_handlers).execute,
         'model-proposal':fixture.proposals.execute,'projection':fixture.results.analytics.project,
         'workflow-wake':DependencyNotifications(fixture.repo).execute}
@@ -108,6 +117,7 @@ async def technical_pipeline(database_url,path,provider=None):
         yield fixture
     finally:
         await fixture.results.close();await fixture.feedback.close();await fixture.research.close()
+        await fixture.independent.close()
         await fixture.combinations.close();await fixture.snapshots.close();await fixture.repo.close()
 
 

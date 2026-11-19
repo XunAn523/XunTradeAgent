@@ -39,6 +39,10 @@ async def main():
         feedback=ResearchFeedbackService(repository,snapshots.snapshots)
         resources.push_async_callback(feedback.close)
         handlers[Stage.ATTRIBUTION]=feedback.execute
+        from platforms.workflow_hub.application.independent_validation import IndependentValidationService
+        independent=IndependentValidationService(repository,snapshots.snapshots)
+        resources.push_async_callback(independent.close)
+        handlers[Stage.INDEPENDENT_VALIDATION]=independent.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService

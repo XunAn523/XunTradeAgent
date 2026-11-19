@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from platforms.factor_hub.adapters.phase_capabilities import read_packet,write_packet,compute_capabilities
 from platforms.workflow_hub.domain.bundles import research_backtests
 from platforms.workflow_hub.domain.refinements import ablate
+from platforms.workflow_hub.domain.independent import independent_backtest
 
 
 def main():
@@ -18,6 +19,7 @@ def main():
     with compute_capabilities(read_paths=(args.input,),write_paths=(args.output,)):
         if data.get('operation','RESEARCH')=='ABLATION':
             result=ablate(data['bundle'],data['rows'],data['plan'],data['reference_report_hash'])
+        elif data.get('operation')=='INDEPENDENT':result=independent_backtest(data['bundle'],data['rows'],data['plan'])
         elif data.get('operation','RESEARCH')=='RESEARCH':result=research_backtests(data['bundles'],data['rows'],data['plan'])
         else:raise ValueError('Unknown registered bundle operation')
         write_packet(args.output,role='workflow-bundle-backtests',run_id=packet['run_id'],request_hash=packet['request_hash'],payload=result)
