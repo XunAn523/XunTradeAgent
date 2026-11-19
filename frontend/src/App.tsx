@@ -11,6 +11,7 @@ const TradingTerminalPage = lazy(() => import('./pages/TradingTerminalPage'));
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 const StrategyPage = lazy(() => import('./pages/StrategyPage'));
 const RuntimePage = lazy(() => import('./pages/RuntimePage'));
+const WorkflowPage = lazy(() => import('./pages/WorkflowPage'));
 
 export default function App() {
   return (
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/terminal" element={<TradingTerminalPage />} />
         <Route path="/paper" element={<PaperTradingPage />} />
         <Route path="/runtime" element={<RuntimePage />} />
+        <Route path="/workflows" element={<WorkflowPage />} />
         <Route path="*" element={<Navigate to="/workspace" replace />} />
       </Routes>
       </Suspense>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../services/http';
 
 /** One request at a time; a different task or an unmount invalidates every response. */
-export function useTaskPolling<T>(key: string | null, load: (key: string, signal: AbortSignal) => Promise<T>, terminal: (value: T) => boolean) {
+export function useTaskPolling<T>(key: string | null, load: (key: string, signal: AbortSignal) => Promise<T>, terminal: (value: T) => boolean, intervalMs = 1000) {
   const callbacks = useRef({ load, terminal });
   callbacks.current = { load, terminal };
   const [value, setValue] = useState<T | null>(null);
@@ -33,10 +33,10 @@ export function useTaskPolling<T>(key: string | null, load: (key: string, signal
         failures += 1;
         if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && ![408, 429].includes(failure.status)) ended = true;
       }
-      if (!ended && !controller.signal.aborted) timer = setTimeout(() => void poll(), Math.min(8000, 1000 * 2 ** failures));
+      if (!ended && !controller.signal.aborted) timer = setTimeout(() => void poll(), Math.min(Math.max(8000, intervalMs), intervalMs * 2 ** failures));
     };
     void poll();
     return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer); };
-  }, [key, retry]);
+  }, [key, retry, intervalMs]);
   return { value: loadedKey === key ? value : null, error: loadedKey === key ? error : '', refresh: () => setRetry((current) => current + 1) };
 }

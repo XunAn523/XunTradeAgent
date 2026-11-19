@@ -92,6 +92,14 @@ async def get_attribution(run_id: UUID,identifier: UUID,service=Depends(attribut
     return {'attribution':value}
 
 
+@router.get('/{run_id}/evidence')
+async def evidence(run_id: UUID,repo=Depends(repository)):
+    from platforms.workflow_hub.application.evidence import WorkflowEvidence
+    if await repo.get_run(str(run_id)) is None:raise HTTPException(status_code=404,detail='Workflow was not found')
+    try:return {'evidence':await WorkflowEvidence(repo).get(str(run_id))}
+    except WorkflowConflict as error:raise HTTPException(status_code=409,detail=str(error)) from error
+
+
 @router.post('/{run_id}/paper/{action}')
 async def paper_control(run_id: UUID,action: str,key: str=Header(alias='Idempotency-Key',min_length=8,max_length=160),repo=Depends(repository)):
     from platforms.workflow_hub.application.paper_controls import BundlePaperControls

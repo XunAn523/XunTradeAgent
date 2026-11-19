@@ -10,6 +10,7 @@ const navigation = [
   { to: '/market', label: '市场行情', icon: ChartNoAxesCombined, group: '数据与观察', mobilePrimary: true },
   { to: '/watchlist', label: '自选资产', icon: Star, group: '数据与观察' },
   { to: '/research', label: 'Agent 研究', icon: Bot, group: '研究与策略', mobilePrimary: true },
+  { to: '/workflows', label: '量化工作流', icon: Workflow, group: '研究与策略' },
   { to: '/strategies', label: '自动化策略', icon: Workflow, group: '研究与策略' },
   { to: '/factors', label: '因子挖掘', icon: FlaskConical, group: '研究与策略' },
   { to: '/backtests', label: '回测', icon: BarChart3, group: '研究与策略' },
