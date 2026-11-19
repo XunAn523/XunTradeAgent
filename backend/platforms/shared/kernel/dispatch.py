@@ -35,6 +35,7 @@ CONTRACTS = {
         DispatchContract('replay', 'operations.replay.requested.v1', 'consumer-replay', 'tenant/replay'),
         DispatchContract('projection', 'analytics.projection.requested.v1', 'analytics-projection', 'tenant/aggregate'),
         DispatchContract('workflow', 'workflow.quant.execute.v1', 'quant-workflow', 'tenant/run'),
+        DispatchContract('attribution', 'workflow.quant.attribution.v1', 'quant-workflow', 'tenant/run'),
     )
 }
 

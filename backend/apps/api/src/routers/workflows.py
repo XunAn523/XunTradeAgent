@@ -1,12 +1,19 @@
 """Workflow commands never accept results, data grants or execution approvals."""
 from uuid import UUID
+from pydantic import BaseModel, ConfigDict
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
 from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.domain.contracts import Stage, WorkflowRequest
+from platforms.workflow_hub.application.attribution import BacktestAttributionService
 
 router = APIRouter(prefix='/v1/quant-workflows',tags=['quant-workflows'])
+
+
+class AttributionRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    backtest_run_id: UUID
 
 
 def repository(request: Request):
@@ -16,10 +23,17 @@ def repository(request: Request):
     return value
 
 
+async def attributions(repo=Depends(repository)):
+    service=BacktestAttributionService(repo)
+    try:yield service
+    finally:await service.close()
+
+
 @router.get('/capabilities')
 async def capabilities(request: Request):
     return {'contract_version':'quant-workflow-v1','enabled':request.app.state.workflow_repository is not None,
             'stages':list(Stage),'implemented_stage_handlers':[], 'end_to_end_qualified':False,
+            'backtest_attribution':'DESCRIPTIVE_ONLY_REQUIRES_SCOPE_REVIEW',
             'source':'QUANT_STRATEGY','modes':['research','synthetic_paper'],'live_supported':False}
 
 
@@ -45,6 +59,21 @@ async def get(run_id: UUID,repo=Depends(repository)):
         return {'run':value,'steps':await repo.steps(str(run_id))}
     except WorkflowConflict as error:
         raise HTTPException(status_code=409,detail=str(error)) from error
+
+
+@router.post('/{run_id}/attributions',status_code=202)
+async def create_attribution(run_id: UUID,payload: AttributionRequest,service=Depends(attributions)):
+    try:return {'attribution':await service.create(str(run_id),str(payload.backtest_run_id))}
+    except (WorkflowConflict,ValueError) as error:
+        raise HTTPException(status_code=409,detail=str(error)) from error
+
+
+@router.get('/{run_id}/attributions/{identifier}')
+async def get_attribution(run_id: UUID,identifier: UUID,service=Depends(attributions)):
+    try:value=await service.get(str(run_id),str(identifier))
+    except WorkflowConflict as error:raise HTTPException(status_code=409,detail=str(error)) from error
+    if value is None:raise HTTPException(status_code=404,detail='Attribution was not found')
+    return {'attribution':value}
 
 
 @router.post('/{run_id}/{action}')

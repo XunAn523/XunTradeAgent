@@ -2,6 +2,8 @@
 
 `0046_quant_workflows.sql` 增加量化工作流、阶段与尝试记录及幂等/不可变约束，并允许可选 quant-workflow 心跳。旧研究/Paper 表、结果与资格不变；默认不开启 `WORKFLOW_A_ENABLED`，应用回退保留新增表和已接纳记录，不反向删除。实际交付范围见[第一工作流验收](../../docs/development/workflow-a-delivery-20261119.md)。
 
+`0047_backtest_attributions.sql` 追加固定回测来源的归因任务及不可变结果；来源通过既有报告/投影核对。旧探索和留出复现不因生成归因报告获得 LLM 反馈或新独立验证资格。
+
 迁移按文件名顺序幂等执行：
 
 ```powershell
