@@ -34,7 +34,7 @@ async def attributions(repo=Depends(repository)):
 @router.get('/capabilities')
 async def capabilities(request: Request):
     return {'contract_version':'quant-workflow-v1','enabled':request.app.state.workflow_repository is not None,
-            'stages':list(Stage),'implemented_stage_handlers':['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH','COMBINATION','ASSEMBLY_BACKTEST','ATTRIBUTION','INDEPENDENT_VALIDATION','PAPER_ADMISSION'], 'end_to_end_qualified':False,
+            'stages':list(Stage),'implemented_stage_handlers':['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH','COMBINATION','ASSEMBLY_BACKTEST','ATTRIBUTION','INDEPENDENT_VALIDATION','PAPER_ADMISSION','PAPER_RUNNING'], 'end_to_end_qualified':False,
             'backtest_attribution':'DESCRIPTIVE_ONLY_REQUIRES_SCOPE_REVIEW',
             'quant_bundle_feedback':'BOUNDED_SCOPED_ROLE_ABLATION_AND_REFINEMENT',
             'source':'QUANT_STRATEGY','modes':['research','synthetic_paper'],'live_supported':False}

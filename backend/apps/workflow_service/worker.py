@@ -47,6 +47,10 @@ async def main():
         admission=BundlePaperAdmission(repository,snapshots.snapshots)
         resources.push_async_callback(admission.close)
         handlers[Stage.PAPER_ADMISSION]=admission.execute
+        from platforms.workflow_hub.application.paper_runtime import BundlePaperRuntime
+        paper_runtime=BundlePaperRuntime(repository,snapshots.snapshots,market.history_reader)
+        resources.push_async_callback(paper_runtime.close)
+        handlers[Stage.PAPER_RUNNING]=paper_runtime.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService
