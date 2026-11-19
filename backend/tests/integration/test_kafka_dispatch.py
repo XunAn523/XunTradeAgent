@@ -62,7 +62,17 @@ async def kafka_delivery(database_url,kind,identifier,handler):
                 for record in records:
                     value=json.loads(record.value)
                     if value.get('payload',{}).get('dispatch_id')==identifier:
+                        before=(await worker.repository.get(identifier))['delivery_count']
                         await worker.process(record)
+                        # A notification may beat PG eligibility by a clock tick.
+                        # Repeat the same real record within a bounded interval;
+                        # never alter eligibility, lease or dispatch generation.
+                        async with asyncio.timeout(5):
+                            while True:
+                                current=await worker.repository.get(identifier)
+                                if current['state'] in {'SUCCEEDED','DEAD'} or current['delivery_count']>before:break
+                                await asyncio.sleep(.05)
+                                await worker.process(record)
                         delivered=True
                         return worker,record
         pytest.fail('Actual Kafka delivery did not arrive')

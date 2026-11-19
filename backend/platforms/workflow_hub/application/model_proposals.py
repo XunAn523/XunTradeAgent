@@ -10,6 +10,8 @@ from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.domain.contracts import StageResult
 from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY,ProposalBatch,request_reservation,usage_upper
+from platforms.data_hub.application.data_policy import resolve_profile
+from platforms.data_hub.domain.data_use import DataUse,DataUseDeniedError,require_data_use
 
 
 class ProposalService:
@@ -45,7 +47,10 @@ class ProposalService:
         existing=await self.get(context['run_id'],context['generation'])
         if existing:
             if existing['state']=='SUCCEEDED':
-                return StageResult(disposition='ADVANCE',reason='MODEL_PROPOSALS_RECORDED',references={'model_call_id':existing['call_id'],'response_hash':existing['response_hash']})
+                from platforms.workflow_hub.application.role_candidates import RoleCandidateService
+                candidates=RoleCandidateService(self.repository,self.study.snapshots)
+                try:return await candidates.execute(context,existing)
+                finally:await candidates.close()
             return StageResult(disposition='WAIT',reason='MODEL_'+existing['state'])
         design,rows=await self.study.model_input(context['run_id'])
         closes=[Decimal(row['close']) for row in rows]
@@ -97,6 +102,19 @@ class ProposalService:
                     return dict(row),False
                 if self.provider.configuration_hash!=row['configuration_hash'] or self.provider.origin!=row['origin']:
                     raise WorkflowConflict('Model route changed after reservation')
+                delivery=await connection.fetchrow('select delivery,delivery_hash from workflow.data_requirements where run_id=$1',row['run_id'])
+                design=await connection.fetchrow('select scope,holdout_bundle_hash from workflow.study_designs where run_id=$1',row['run_id'])
+                if (delivery is None or canonical_hash(decoded(delivery['delivery']))!=delivery['delivery_hash']
+                        or design is None or design['scope']!='SYNTHETIC_TECHNICAL' or design['holdout_bundle_hash'] is not None):
+                    raise WorkflowConflict('Model input authority is no longer valid')
+                proof=decoded(delivery['delivery'])
+                try:
+                    profile=await resolve_profile(connection,proof['provider_id'],'EQUITY')
+                    require_data_use(proof['provider_id'],DataUse.FACTOR,profile=profile)
+                except DataUseDeniedError:
+                    await connection.execute("update workflow.model_calls set state='REJECTED',error_code='CURRENT_DATA_USE_DENIED',cost_upper_cny=0,completed_at=clock_timestamp() where call_id=$1::uuid",identifier)
+                    await connection.execute('update workflow.model_grants set reserved_cny=reserved_cny-$2 where grant_id=$1',row['grant_id'],row['reservation_cny'])
+                    return dict(row),False
                 await connection.execute("update workflow.model_calls set state='IN_FLIGHT' where call_id=$1::uuid",identifier)
                 return dict(row),True
 
@@ -136,6 +154,6 @@ class ProposalService:
     async def _wake(self, call):
         run=await self.repository.get_run(str(call['run_id']))
         if run and run['stage']=='FACTOR_SEARCH' and run['generation']==call['generation']:
-            if run['state']=='WAITING':await self.repository.control(str(call['run_id']),'resume')
+            if run['state']=='WAITING':await self.repository.control(str(call['run_id']),'resume',expected_wait=(call['generation'],'FACTOR_SEARCH'))
             elif run['state']=='RUNNING':return False
         return True

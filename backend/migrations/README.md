@@ -10,6 +10,8 @@
 
 `0050_workflow_model_calls.sql` 追加不可重置的模型预算授权、固定提案请求/结果与调用状态，允许独立 factor-proposal worker 心跳。未知费用占用原预留，未知请求不自动重复调用。回退先停模型 worker，保留授权和调用账本，不能通过删除/重建活动清空费用。
 
+`0051_workflow_research_results.sql` 保存不可变研究清单与 ClickHouse 投影引用。序列和逐笔回放进入不可变归档及 CH，PG 保存摘要/版本/哈希；未完成投影核对时不能推进。应用回退保留新清单和归档。
+
 迁移按文件名顺序幂等执行：
 
 ```powershell

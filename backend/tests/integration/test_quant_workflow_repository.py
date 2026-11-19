@@ -11,7 +11,8 @@ def plan(**changes):
 
 
 async def grant(repository, run_id):
-    step=(await repository.steps(run_id))[-1]
+    run=await repository.get_run(run_id)
+    step=next(step for step in await repository.steps(run_id) if step['step_id']==run['current_step_id'])
     dispatch=await repository.get(step['dispatch_id'])
     for _ in range(40):
         current=await repository.claim(step['dispatch_id'],'workflow','test-worker',generation=dispatch['generation'])

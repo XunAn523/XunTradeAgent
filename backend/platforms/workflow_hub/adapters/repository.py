@@ -59,7 +59,8 @@ class WorkflowRepository(DispatchRepository):
 
     async def steps(self, run_id):
         rows = await (await self.pool()).fetch('''select s.* from workflow.steps s join workflow.runs r using(run_id)
-            where r.tenant_id=$1::uuid and r.run_id=$2::uuid order by s.created_at,s.step_id''',LOCAL_TENANT_ID,run_id)
+            where r.tenant_id=$1::uuid and r.run_id=$2::uuid
+            order by s.generation,array_position($3::text[],s.stage),s.step_id''',LOCAL_TENANT_ID,run_id,[str(stage) for stage in Stage])
         for row in rows:
             if row['result'] is not None and canonical_hash(decoded(row['result']))!=row['result_hash']:
                 raise WorkflowConflict('Workflow stage result integrity check failed')
@@ -67,7 +68,7 @@ class WorkflowRepository(DispatchRepository):
                  'dispatch_id':str(row['dispatch_id']) if row['dispatch_id'] else None,
                  'result':decoded(row['result'])} for row in rows]
 
-    async def control(self, run_id, action):
+    async def control(self, run_id, action, *, expected_wait=None):
         if action not in {'pause','resume','cancel'}:
             raise WorkflowConflict('Unsupported workflow command')
         async with (await self.pool()).acquire() as connection:
@@ -75,6 +76,9 @@ class WorkflowRepository(DispatchRepository):
                 row = await connection.fetchrow('select * from workflow.runs where tenant_id=$1::uuid and run_id=$2::uuid for update',LOCAL_TENANT_ID,run_id)
                 if row is None:
                     return None
+                if expected_wait is not None and (row['state']!='WAITING' or
+                        (row['generation'],row['stage'])!=expected_wait):
+                    return self.public(row)
                 if row['state'] in TERMINAL:
                     return self.public(row)
                 if action=='resume':

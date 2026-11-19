@@ -32,9 +32,12 @@ async def main():
             from platforms.workflow_hub.application.model_proposals import ProposalService
             handlers[Stage.FACTOR_SEARCH]=ProposalService(repository,snapshots.snapshots,ProposalProvider(credentials=False)).stage
         handler = WorkflowWorker(repository, handlers)
+        from platforms.workflow_hub.application.dependencies import DependencyNotifications
+        dependencies=DependencyNotifications(repository)
         async def execute(grant):
+            if grant['kind']=='workflow-wake':return await dependencies.execute(grant)
             return await (attribution.execute(grant) if grant['kind']=='attribution' else handler.execute(grant))
-        await KafkaDispatchWorker(repository.database_url,('workflow','attribution'),execute).run()
+        await KafkaDispatchWorker(repository.database_url,('workflow','attribution','workflow-wake'),execute).run()
 
 
 if __name__=='__main__':

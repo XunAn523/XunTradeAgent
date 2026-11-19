@@ -60,8 +60,8 @@ async def test_real_kafka_model_task_is_once_only_and_resumes_parent(dispatch_en
             await asyncio.sleep(.05)
             resumed=await grant(f.repo,f.run['run_id'])
         assert resumed is not None,[(s['stage'],s['state'],await f.repo.get(s['dispatch_id'])) for s in await f.repo.steps(f.run['run_id'])]
-        await WorkflowWorker(f.repo,{Stage.FACTOR_SEARCH:f.service.stage}).execute(resumed)
-        assert (await f.repo.get_run(f.run['run_id']))['stage']=='COMBINATION'
+        # A04 owns generation only. A05 now requires separately verified role output.
+        assert (await f.repo.get_run(f.run['run_id']))['stage']=='FACTOR_SEARCH'
         with pytest.raises(Exception,match='immutable'):
             await (await f.repo.pool()).execute("update workflow.model_calls set response='{}' where call_id=$1::uuid",saved['call_id'])
     finally:await worker.repository.close()
@@ -139,3 +139,12 @@ async def test_http_failure_keeps_uncertain_billing_and_error_is_redacted(model_
     saved=await f.service.get(f.run['run_id'],0)
     assert saved['state']=='REJECTED' and saved['error_code']=='HTTP_401'
     assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==Decimal('2.02')
+
+
+async def test_revocation_between_queue_and_call_prevents_paid_request(model_study):
+    f=model_study;call=await queue(f)
+    await (await f.repo.pool()).execute("update market.data_profiles set allow_research=false where provider_id='parquet_replay'")
+    await f.service.execute(await claim(f,call))
+    saved=await f.service.get(f.run['run_id'],0)
+    assert saved['state']=='REJECTED' and saved['error_code']=='CURRENT_DATA_USE_DENIED' and f.provider.calls==0
+    assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==0

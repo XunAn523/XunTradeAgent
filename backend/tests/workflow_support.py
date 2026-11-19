@@ -1,5 +1,6 @@
 """Owned synthetic technical inputs; never a fixture for real-market qualification."""
 from types import SimpleNamespace
+import asyncio
 
 import asyncpg
 
@@ -26,7 +27,16 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study'):
     repo=WorkflowRepository(database_url)
     try:
         history=HistoryRead(bars,{bar.open_time.isoformat():bar.revision for bar in bars},{'AVAILABLE':len(bars)},'CONTROLLED_OWNED_SYNTHETIC_FIXTURE')
-        snapshot=await snapshots.create(SnapshotRequest('parquet_replay','EQUITY:CN.SSE:600519',CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key=key,frozen_history=history)
+        from platforms.data_hub.domain.data_use import DataUseDeniedError
+        for attempt in range(20):
+            try:
+                snapshot=await snapshots.create(SnapshotRequest('parquet_replay','EQUITY:CN.SSE:600519',CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key=key,frozen_history=history)
+                break
+            except DataUseDeniedError as error:
+                if error.details.get('reason')!='PROFILE_EXPIRED_OR_NOT_EFFECTIVE' or attempt==19:raise
+                # A newly created owned profile may precede a coarser lab clock.
+                # Wait for real authority time; retain all normal permission checks.
+                await asyncio.sleep(.05)
         run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode='synthetic_paper'),key)
         handlers={Stage.DATA_CHECK:DataDeliveryService(repo,snapshots).execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
         for _ in range(2):
