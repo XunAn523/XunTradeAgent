@@ -61,7 +61,7 @@ def test_flink_requires_registered_checkpoint_and_passes_exact_restore_path(tmp_
         if request.url.path=='/jobs/overview':return httpx.Response(200,json={'jobs':[{'jid':ident,'name':'normalizer','state':'RUNNING'}] if running else []})
         if request.url.path.endswith('/checkpoints'):return httpx.Response(200,json={'latest':{'completed':{'status':'COMPLETED','id':7,'external_path':'file:/durable/checkpoints/job/chk-7'}}})
         if request.url.path=='/jars/upload':return httpx.Response(200,json={'filename':'/tmp/registered.jar'})
-        return httpx.Response(200,json={'jobid':new})
+        return httpx.Response(200,json={'jobid':json.loads(request.content)['jobId']})
     with httpx.Client(base_url='http://localhost',transport=httpx.MockTransport(handle)) as client:
         assert reconcile(config,{'CLICKHOUSE_PASSWORD':'private'},tmp_path,client=client)=='RUNNING'
         running=False
