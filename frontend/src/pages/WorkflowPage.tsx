@@ -53,7 +53,7 @@ export default function WorkflowPage() {
     finally { if (!controller.signal.aborted) setBusy(false); }
   };
   const factorReports = evidence?.reports.filter((item) => rows(item.summary.candidates).length > 0) ?? [];
-  const trials: Array<Record<string, unknown> & { generation: number }> = evidence?.reports.flatMap((report) => rows(report.summary.trials).map((trial) => ({ ...trial, generation: report.generation }))) ?? [];
+  const trials: Array<Record<string, unknown> & { generation: number }> = evidence?.reports.filter((report) => report.kind === 'BUNDLE_BACKTEST').flatMap((report) => rows(report.summary.trials).map((trial) => ({ ...trial, generation: report.generation }))) ?? [];
   const parent = evidence?.successors.find((edge) => edge.child_run_id === selected);
   const child = evidence?.successors.find((edge) => edge.parent_run_id === selected);
 
