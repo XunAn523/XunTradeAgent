@@ -124,7 +124,8 @@ class BundlePaperRuntime:
             expected=await c.fetch('''select trading_date,open_at,close_at from market.market_calendar_sessions where calendar_id=$1 and calendar_version=$2
                 and is_trading_day and open_at>=$3 and close_at<=$4 order by open_at limit 3''',calendar['market_calendar_id'],calendar['version'],threshold,now)
             selected=[row for row in sessions if row['open_time']>=threshold][:3]
-            return {'binding':binding,'sessions':sessions,'selected':selected,'expected':expected,'now':now,'financial':replay,'fills':fills}
+            return {'binding':binding,'sessions':sessions,'selected':selected,'expected':expected,'now':now,'financial':replay,'fills':fills,
+                'order_count':len(orders),'entry_count':len(entries)}
 
     async def execute(self,context):
         from apps.workflow_service.bootstrap import paper_enabled

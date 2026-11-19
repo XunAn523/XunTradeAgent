@@ -16,9 +16,9 @@ from platforms.workflow_hub.domain.paper_admission import PAPER_TARGET_POLICY
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig
 
 
-async def financial_account(f1_fixture,*,numeric_bundle=False):
+async def financial_account(f1_fixture,*,numeric_bundle=False,key='controlled-financial-prerequisite',clock_evidence='CONTROLLED_HISTORICAL_FIXTURE'):
     repo=WorkflowRepository(f1_fixture.snapshots._database_url);pool=await repo.pool()
-    run=await repo.create(WorkflowRequest(instrument_id=f1_fixture.bars[0].instrument_id,snapshot_id=f1_fixture.snapshot['snapshot_id'],mode='synthetic_paper'),'controlled-financial-prerequisite')
+    run=await repo.create(WorkflowRequest(instrument_id=f1_fixture.bars[0].instrument_id,snapshot_id=f1_fixture.snapshot['snapshot_id'],mode='synthetic_paper'),key)
     projection,result,combination,bundle,qualification,account,binding=[new_uuid7() for _ in range(7)]
     marker={'fixture':'CONTROLLED_FINANCIAL_PREREQUISITE_NOT_RESEARCH_OR_WALL_CLOCK_ACCEPTANCE'}
     config=ExecutionConfig().model_dump(mode='json');bundle_body={**marker,'execution':config}
@@ -38,7 +38,7 @@ async def financial_account(f1_fixture,*,numeric_bundle=False):
     bundle_hash=canonical_hash(bundle_body)
     seed=f1_fixture.bars[-1];effective=seed.close_time+timedelta(seconds=1)
     body={'version':'workflow-paper-binding-v1','policy':PAPER_TARGET_POLICY,'bundle_hash':bundle_hash,
-        'execution_config':config,'source_proof':f1_fixture.snapshot['provenance'],'clock_evidence':'CONTROLLED_HISTORICAL_FIXTURE'}
+        'execution_config':config,'source_proof':f1_fixture.snapshot['provenance'],'clock_evidence':clock_evidence}
     async with pool.acquire() as c,c.transaction():
         await c.execute("update workflow.runs set stage='PAPER_RUNNING',state='OBSERVING' where run_id=$1::uuid",run['run_id'])
         await c.execute("insert into core.analytics_projections(projection_id,tenant_id,kind,aggregate_id,source_identity,source_ref,state,series_counts) values($1::uuid,$2::uuid,'controlled-prerequisite',$3,$4,$5::jsonb,'READY','{}')",projection,LOCAL_TENANT_ID,result,canonical_hash(marker),json.dumps(marker))
@@ -52,7 +52,8 @@ async def financial_account(f1_fixture,*,numeric_bundle=False):
             passed,scope,valid_from,valid_to) values($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,true,'SYNTHETIC_PAPER_ONLY',$6,clock_timestamp()+interval '7 days')''',
             qualification,run['run_id'],bundle,result,canonical_hash({**marker,'series':{}}),seed.close_time-timedelta(days=1))
         await c.execute('''insert into trading.accounts(account_id,tenant_id,principal_id,broker_id,account_label,base_currency,state)
-            values($1::uuid,$2::uuid,'00000000-0000-0000-0000-000000000002','paper_simulator','CONTROLLED_FINANCIAL_FIXTURE','CNY','ACTIVE')''',account,LOCAL_TENANT_ID)
+            values($1::uuid,$2::uuid,'00000000-0000-0000-0000-000000000002','paper_simulator',$3,'CNY','ACTIVE')''',account,LOCAL_TENANT_ID,
+            'CONTROLLED_FINANCIAL_FIXTURE' if key=='controlled-financial-prerequisite' else 'CONTROLLED_FINANCIAL_FIXTURE:'+key)
         await c.execute("insert into trading.account_balances(account_id,currency,available_cash,reserved_cash) values($1::uuid,'CNY',1000000,0)",account)
         await c.execute("insert into trading.cash_ledger_entries(entry_id,account_id,currency,entry_type,amount,reference_type,reference_id,occurred_at) values($1::uuid,$2::uuid,'CNY','OPENING_BALANCE',1000000,'ACCOUNT_OPENING',$3,$4)",new_uuid7(),account,account,effective)
         await c.execute("insert into trading.paper_execution_profiles(account_id,revision,rules,state) values($1::uuid,1,$2::jsonb,'ACTIVE')",account,json.dumps(config))

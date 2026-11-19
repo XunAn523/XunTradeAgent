@@ -37,7 +37,9 @@ async def capabilities(request: Request):
             'stages':list(Stage),'implemented_stage_handlers':[str(stage) for stage in Stage], 'end_to_end_qualified':False,
             'backtest_attribution':'DESCRIPTIVE_ONLY_REQUIRES_SCOPE_REVIEW',
             'quant_bundle_feedback':'BOUNDED_SCOPED_ROLE_ABLATION_AND_REFINEMENT',
-            'runtime_feedback':'ACTUAL_RECONCILED_WINDOW_ONE_ROLE_PAIR_FUTURE_SUCCESSOR_REQUIRED',
+            'runtime_feedback':'ACTUAL_RECONCILED_WINDOW_SCOPED_SUCCESSOR_AND_NEW_HOLDOUT',
+            'future_holdout':'DECLARED_BEFORE_FIRST_OPEN_VERIFIED_RANGE_NEW_SNAPSHOT',
+            'paper_version_handoff':'EXPLICIT_FLAT_ACCOUNTS_DIRECT_SUCCESSOR_OR_ROLLBACK',
             'source':'QUANT_STRATEGY','modes':['research','synthetic_paper'],'live_supported':False}
 
 
@@ -95,6 +97,16 @@ async def paper_control(run_id: UUID,action: str,key: str=Header(alias='Idempote
     from platforms.workflow_hub.application.paper_controls import BundlePaperControls
     from platforms.data_hub.domain.data_use import DataUseDeniedError
     try:value=await BundlePaperControls(repo).execute(str(run_id),action,key)
+    except (ValueError,DataUseDeniedError) as error:raise HTTPException(status_code=409,detail=str(error)) from error
+    if value is None:raise HTTPException(status_code=404,detail='Workflow Paper binding was not found')
+    return {'command':value}
+
+
+@router.post('/{run_id}/paper-version/{action}')
+async def paper_version(run_id: UUID,action: str,key: str=Header(alias='Idempotency-Key',min_length=8,max_length=160),repo=Depends(repository)):
+    from platforms.workflow_hub.application.paper_versions import PaperVersions
+    from platforms.data_hub.domain.data_use import DataUseDeniedError
+    try:value=await PaperVersions(repo).execute(str(run_id),action,key)
     except (ValueError,DataUseDeniedError) as error:raise HTTPException(status_code=409,detail=str(error)) from error
     if value is None:raise HTTPException(status_code=404,detail='Workflow Paper binding was not found')
     return {'command':value}

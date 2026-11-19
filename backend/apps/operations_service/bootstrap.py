@@ -173,6 +173,7 @@ class RuntimeOperations:
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null
                     and to_regclass('workflow.paper_binding_commands') is not null
+                    and to_regclass('workflow.paper_version_lineages') is not null and to_regclass('workflow.paper_version_commands') is not null
                     and exists(select 1 from information_schema.columns where table_schema='workflow' and table_name='paper_targets' and column_name='recorded_at')"""):
                 raise RuntimeSchemaMissing('Apply Workflow A Paper migrations')
         finally:
