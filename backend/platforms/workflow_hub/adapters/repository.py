@@ -147,12 +147,25 @@ class WorkflowRepository(DispatchRepository):
                     # Waiting receipts are not final accepted outputs and do not authorize transitions.
                     await connection.execute("update workflow.steps set state='WAITING' where step_id=$1::uuid",step_id)
                 else:
+                    refining=result.disposition in {'REFINE_FACTORS','REFINE_COMBINATION'}
+                    if refining:
+                        target=Stage.FACTOR_SEARCH if result.disposition=='REFINE_FACTORS' else Stage.COMBINATION
+                        plan=await connection.fetchrow('select * from workflow.refinement_plans where run_id=$1::uuid and generation=$2',run_id,row['generation']+1)
+                        request=WorkflowRequest.model_validate(decoded(row['request']))
+                        sealed=await connection.fetchval('select holdout_bundle_hash is not null from workflow.study_designs where run_id=$1::uuid',run_id)
+                        if (row['stage']!=Stage.ATTRIBUTION or row['generation']+1>=request.budget.max_generations or sealed
+                                or plan is None or plan['action']!=str(target) or canonical_hash(decoded(plan['body']))!=plan['body_hash']
+                                or result.references.get('refinement_plan_id')!=str(plan['plan_id'])
+                                or result.references.get('refinement_plan_hash')!=plan['body_hash']):
+                            raise WorkflowConflict('Refinement transition lacks fixed authority or budget')
                     await connection.execute("""update workflow.steps set state='SUCCEEDED',result=$2::jsonb,result_hash=$3,
                         completed_at=clock_timestamp() where step_id=$1::uuid""",step_id,json.dumps(raw),canonical_hash(raw))
-                    next_stage = successor(row['stage'],decoded(row['request'])['mode']) if result.disposition=='ADVANCE' else None
+                    next_stage = target if refining else successor(row['stage'],decoded(row['request'])['mode']) if result.disposition=='ADVANCE' else None
                     state = 'QUEUED' if next_stage else 'COMPLETED' if result.disposition=='ADVANCE' else 'NO_QUALIFIED_CANDIDATE'
                     if next_stage:
-                        await self._new_step(connection,run_id,row['generation'],next_stage,dispatch=not paused)
+                        generation=row['generation']+int(refining)
+                        if refining:await connection.execute('update workflow.runs set generation=$2 where run_id=$1::uuid',run_id,generation)
+                        await self._new_step(connection,run_id,generation,next_stage,dispatch=not paused)
                 if paused and state not in TERMINAL:
                     state = 'PAUSED'
                 await connection.execute('''update workflow.runs set state=$2,reason=$3,version=version+1,

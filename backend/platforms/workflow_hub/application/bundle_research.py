@@ -11,6 +11,7 @@ from platforms.workflow_hub.adapters.research_results import ResearchResults
 from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.application.combinations import CombinationService
 from platforms.workflow_hub.application.study import StudyDesignService
+from platforms.workflow_hub.application.refinement_plans import role_result
 from platforms.workflow_hub.domain.bundles import assemble
 from platforms.workflow_hub.domain.contracts import StageResult
 
@@ -50,7 +51,7 @@ class BundleResearchService:
 
     async def _assemble(self,context,design):
         combo=await self.combinations.get(context['run_id'],context['generation'])
-        roles=await self.results.get(context['run_id'],context['generation'],'ROLE_EVALUATION',include_series=True)
+        roles=await role_result(self.repository,self.results,context['run_id'],context['generation'])
         if combo is None or roles is None:raise WorkflowConflict('Bundle fixed dependencies are missing')
         assembled=assemble(combo['body'],roles['body'],design)
         async with (await self.repository.pool()).acquire() as connection,connection.transaction():

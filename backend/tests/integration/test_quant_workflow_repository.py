@@ -112,3 +112,16 @@ async def test_attempt_budget_is_not_reset_by_resume(fresh_database_url):
         assert (await repo.get_run(run['run_id']))['state']=='BUDGET_EXHAUSTED'
         assert (await repo.get_run(run['run_id']))['stage_attempts']==1
     finally:await repo.close()
+
+
+async def test_refinement_requires_scoped_parent_stage_and_fixed_plan(fresh_database_url):
+    repo=WorkflowRepository(fresh_database_url)
+    try:
+        run=await repo.create(plan(),'reject-fake-refinement')
+        current=await grant(repo,run['run_id']);await repo.begin(current)
+        with pytest.raises(WorkflowConflict,match='authority'):
+            await repo.complete(current,StageResult(disposition='REFINE_FACTORS',reason='CONTROLLED_REJECTION',references={
+                'refinement_plan_id':'00000000-0000-0000-0000-000000000000','refinement_plan_hash':'0'*64}))
+        assert (await repo.get_run(run['run_id']))['generation']==0
+        assert len(await repo.steps(run['run_id']))==1
+    finally:await repo.close()

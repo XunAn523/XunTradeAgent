@@ -60,6 +60,12 @@ class ProposalService:
             'minimum_close':str(min(closes)),'maximum_close':str(max(closes)),
             'mean_close':str(sum(closes)/len(closes)),
             'roles':design['plan']['roles'],'holdout_values':'NOT_PROVIDED','goal':'Generate testable causal hypotheses, not investment claims.'}
+        if context['generation']:
+            from platforms.workflow_hub.application.refinement_plans import get_plan
+            refinement=await get_plan(self.repository,context['run_id'],context['generation'])
+            if refinement is None or refinement['action']!='FACTOR_SEARCH':raise WorkflowConflict('No fixed factor refinement authority')
+            prompt['authorized_research_feedback']=refinement['body']['feedback']
+            prompt['fixed_other_roles']='Server retains other role formulas and mappings; propose changes to target_role only.'
         async with (await self.repository.pool()).acquire() as connection:
             async with connection.transaction():
                 run=await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid for update',context['run_id'])
@@ -88,7 +94,7 @@ class ProposalService:
         async with (await repo.pool()).acquire() as connection:
             async with connection.transaction():
                 await repo.fence(connection,str(grant['dispatch_id']),str(grant['lease_token']))
-                row=await connection.fetchrow('''select c.*,r.state as workflow_state from workflow.model_calls c
+                row=await connection.fetchrow('''select c.*,r.state as workflow_state,r.generation as workflow_generation,r.stage as workflow_stage from workflow.model_calls c
                     join workflow.runs r using(run_id) where call_id=$1::uuid for update of c,r''',identifier)
                 if row is None or str(row['dispatch_id'])!=str(grant['dispatch_id']):raise WorkflowConflict('Unknown model task')
                 if row['state']=='IN_FLIGHT':
@@ -96,8 +102,9 @@ class ProposalService:
                     return dict(row),False
                 if row['state']!='QUEUED':return dict(row),False
                 if row['workflow_state']=='PAUSED':return None,False
-                if row['workflow_state']=='CANCELLED':
-                    await connection.execute("update workflow.model_calls set state='CANCELLED' where call_id=$1::uuid",identifier)
+                if (row['workflow_state'] in {'CANCELLED','COMPLETED','NO_QUALIFIED_CANDIDATE','FAILED','BUDGET_EXHAUSTED'}
+                        or row['workflow_generation']!=row['generation'] or row['workflow_stage']!='FACTOR_SEARCH'):
+                    await connection.execute("update workflow.model_calls set state='CANCELLED',error_code='WORKFLOW_NO_LONGER_ACCEPTS_CALL',completed_at=clock_timestamp() where call_id=$1::uuid",identifier)
                     await connection.execute('update workflow.model_grants set reserved_cny=reserved_cny-$2 where grant_id=$1',row['grant_id'],row['reservation_cny'])
                     return dict(row),False
                 if self.provider.configuration_hash!=row['configuration_hash'] or self.provider.origin!=row['origin']:

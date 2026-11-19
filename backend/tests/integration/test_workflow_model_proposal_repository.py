@@ -148,3 +148,11 @@ async def test_revocation_between_queue_and_call_prevents_paid_request(model_stu
     saved=await f.service.get(f.run['run_id'],0)
     assert saved['state']=='REJECTED' and saved['error_code']=='CURRENT_DATA_USE_DENIED' and f.provider.calls==0
     assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==0
+
+
+async def test_exhausted_parent_cannot_make_an_already_queued_paid_request(model_study):
+    f=model_study;call=await queue(f)
+    await (await f.repo.pool()).execute("update workflow.runs set state='BUDGET_EXHAUSTED' where run_id=$1::uuid",f.run['run_id'])
+    await f.service.execute(await claim(f,call))
+    assert (await f.service.get(f.run['run_id'],0))['state']=='CANCELLED' and f.provider.calls==0
+    assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==0

@@ -1,6 +1,7 @@
 """Owned synthetic technical inputs; never a fixture for real-market qualification."""
 from types import SimpleNamespace
 import asyncio
+from pathlib import Path
 
 import asyncpg
 
@@ -27,7 +28,7 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study'):
     repo=WorkflowRepository(database_url)
     try:
         history=HistoryRead(bars,{bar.open_time.isoformat():bar.revision for bar in bars},{'AVAILABLE':len(bars)},'CONTROLLED_OWNED_SYNTHETIC_FIXTURE')
-        from platforms.data_hub.domain.data_use import DataUseDeniedError
+        from platforms.data_hub.domain.data_use import DataUse,DataUseDeniedError
         for attempt in range(20):
             try:
                 snapshot=await snapshots.create(SnapshotRequest('parquet_replay','EQUITY:CN.SSE:600519',CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key=key,frozen_history=history)
@@ -40,12 +41,19 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study'):
         run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode='synthetic_paper'),key)
         handlers={Stage.DATA_CHECK:DataDeliveryService(repo,snapshots).execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
         for expected in ('RESEARCH_DESIGN','FACTOR_SEARCH'):
-            current=await grant(repo,run['run_id'])
-            assert current is not None,{key:(await repo.get_run(run['run_id']))[key] for key in ('stage','state','reason')}
-            await WorkflowWorker(repo,handlers).execute(current)
-            await repo.finish(str(current['dispatch_id']),str(current['lease_token']),completed=True)
-            after=await repo.get_run(run['run_id'])
-            assert after['stage']==expected,{key:after[key] for key in ('stage','state','reason')}
+            for attempt in range(20):
+                current=await grant(repo,run['run_id'])
+                assert current is not None,{key:(await repo.get_run(run['run_id']))[key] for key in ('stage','state','reason')}
+                await WorkflowWorker(repo,handlers).execute(current)
+                await repo.finish(str(current['dispatch_id']),str(current['lease_token']),completed=True)
+                after=await repo.get_run(run['run_id'])
+                if after['stage']==expected:break
+                assert after['reason']=='DATA_PERMISSION_DENIED' and attempt<19,{key:after[key] for key in ('stage','state','reason')}
+                await asyncio.sleep(.05)
+                try:await snapshots.authorize(snapshot['snapshot_id'],DataUse.FACTOR)
+                except DataUseDeniedError as error:
+                    if error.details.get('reason')!='PROFILE_EXPIRED_OR_NOT_EFFECTIVE':raise
+                await repo.control(run['run_id'],'resume')
         assert (await repo.get_run(run['run_id']))['stage']=='FACTOR_SEARCH'
         return SimpleNamespace(repo=repo,snapshots=snapshots,run=run,bars=bars)
     except BaseException:
@@ -70,3 +78,59 @@ class FixtureProposalProvider:
             {'role':role,'name':role+' momentum','hypothesis':'Controlled technical hypothesis','formula':formula}
             for role,formula in [('ENTRY','ctx.close(0) / ctx.sma(10) - 1'),('EXIT','ctx.close(0) / ctx.sma(5) - 1'),
                 ('TAKE_PROFIT','ctx.rsi(14) / 100'),('STOP_LOSS','ctx.atr(14) / ctx.close(0)')]]}
+
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def technical_pipeline(database_url,path,provider=None):
+    from platforms.workflow_hub.application.model_proposals import ProposalService
+    from platforms.workflow_hub.application.combinations import CombinationService
+    from platforms.workflow_hub.application.bundle_research import BundleResearchService
+    from platforms.workflow_hub.application.research_feedback import ResearchFeedbackService
+    from platforms.workflow_hub.application.dependencies import DependencyNotifications
+    from platforms.workflow_hub.adapters.research_results import ResearchResults
+    fixture=await synthetic_study(database_url,path/'snapshots')
+    fixture.provider=provider or FixtureProposalProvider()
+    fixture.proposals=ProposalService(fixture.repo,fixture.snapshots,fixture.provider)
+    fixture.combinations=CombinationService(fixture.repo,fixture.snapshots)
+    fixture.research=BundleResearchService(fixture.repo,fixture.snapshots)
+    fixture.feedback=ResearchFeedbackService(fixture.repo,fixture.snapshots)
+    fixture.results=ResearchResults(fixture.repo)
+    fixture.stage_handlers={Stage.FACTOR_SEARCH:fixture.proposals.stage,Stage.COMBINATION:fixture.combinations.execute,
+        Stage.ASSEMBLY_BACKTEST:fixture.research.execute,Stage.ATTRIBUTION:fixture.feedback.execute}
+    fixture.handlers={'workflow':WorkflowWorker(fixture.repo,fixture.stage_handlers).execute,
+        'model-proposal':fixture.proposals.execute,'projection':fixture.results.analytics.project,
+        'workflow-wake':DependencyNotifications(fixture.repo).execute}
+    try:
+        await fixture.proposals.authorize(fixture.run['run_id'],'USER_CONTROLLED_PIPELINE_BUDGET',10)
+        yield fixture
+    finally:
+        await fixture.results.close();await fixture.feedback.close();await fixture.research.close()
+        await fixture.combinations.close();await fixture.snapshots.close();await fixture.repo.close()
+
+
+async def pump_until(fixture,stage,*,generation=0,seconds=120):
+    """Controlled test driver, actual PG Outbox/Kafka and independently dispatched kinds."""
+    import traceback
+    from tests.integration.test_kafka_dispatch import kafka_delivery
+    loop=asyncio.get_running_loop();deadline=loop.time()+seconds
+    while loop.time()<deadline:
+        current=await fixture.repo.get_run(fixture.run['run_id'])
+        if current['stage']==stage and current['generation']==generation:return current
+        if current['state'] in {'NO_QUALIFIED_CANDIDATE','BUDGET_EXHAUSTED','CANCELLED','FAILED','COMPLETED'}:
+            raise AssertionError({key:current[key] for key in ('stage','state','reason','generation')})
+        row=await (await fixture.repo.pool()).fetchrow("""select * from core.dispatch_tasks where state in ('PENDING','WAITING')
+            and eligible_at<=clock_timestamp() and kind=any($1::text[]) order by created_at,dispatch_id limit 1""",list(fixture.handlers))
+        if row is None:await asyncio.sleep(.05);continue
+        errors=[]
+        async def guarded(grant):
+            try:return await fixture.handlers[row['kind']](grant)
+            except Exception as error:
+                errors.append({'class':type(error).__name__,'frames':[(Path(frame.filename).name,frame.lineno) for frame in traceback.extract_tb(error.__traceback__)]})
+                raise
+        worker,_=await kafka_delivery(fixture.repo.database_url,row['kind'],str(row['dispatch_id']),guarded)
+        await worker.repository.close()
+        assert not errors,errors
+    raise AssertionError('Controlled pipeline did not reach expected stage within its wall-clock budget')

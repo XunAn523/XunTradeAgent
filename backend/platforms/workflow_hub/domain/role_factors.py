@@ -75,12 +75,15 @@ def role_decision(rows,index,account,components,*,start=30,stop=None,disabled=No
         return default if role==disabled or component is None else score(component['values'][index],component['mapping'])
     entry=value('ENTRY',1. if momentum>0 else -1.)
     exit_=value('EXIT',-1. if momentum>0 else 1.)
+    if disabled=='ENTRY':entry=1.  # remove learned entry gate
+    if disabled=='EXIT':exit_=-1.  # retain hard protection, remove learned exit
     # Long-only, exit-first, fixed hard exposure and bounded price distances.
     target=0. if account.quantity and exit_>.5 else RISK['maximum_exposure'] if (account.quantity or entry>0) else 0.
     stop_fraction=max(RISK['minimum_stop_fraction'],min(RISK['maximum_stop_fraction'],.025+value('STOP_LOSS',0)*.0075))
+    if disabled=='STOP_LOSS':stop_fraction=RISK['maximum_stop_fraction']
     profit_fraction=max(RISK['minimum_profit_fraction'],min(RISK['maximum_profit_fraction'],.045+value('TAKE_PROFIT',0)*.015))
     return {'state':'SUCCEEDED','target_exposure':target,'order_type':'MARKET',
-            'stop_loss_price':close*(1-stop_fraction),'take_profit_price':close*(1+profit_fraction),
+            'stop_loss_price':close*(1-stop_fraction),'take_profit_price':None if disabled=='TAKE_PROFIT' else close*(1+profit_fraction),
             'reason':'FROZEN_ROLE_COMPOSITION','risk_contract':VERSION}
 
 

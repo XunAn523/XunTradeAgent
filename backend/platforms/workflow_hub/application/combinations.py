@@ -8,6 +8,8 @@ from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.domain.combinations import build_combinations
 from platforms.workflow_hub.domain.contracts import StageResult
+from platforms.workflow_hub.application.refinement_plans import get_plan,role_result
+from platforms.workflow_hub.domain.refinements import reweight_combination
 
 
 class CombinationService:
@@ -25,11 +27,16 @@ class CombinationService:
         design,_=await self.study.research_input(context['run_id'])
         saved=await self.get(context['run_id'],context['generation'])
         if saved is None:
-            roles=await self.results.get(context['run_id'],context['generation'],'ROLE_EVALUATION',include_series=True)
+            refinement=await get_plan(self.repository,context['run_id'],context['generation']) if context['generation'] else None
+            roles=await role_result(self.repository,self.results,context['run_id'],context['generation'])
             if roles is None:return StageResult(disposition='WAIT',reason='ROLE_RESULT_REQUIRED')
+            if refinement and refinement['action']=='COMBINATION':
+                if roles['result_hash']!=refinement['body']['source_role_result_hash']:raise WorkflowConflict('Combination refinement role source changed')
+                choices=[reweight_combination(refinement['body']['parent_combination'],refinement['body']['target_role'])]
+            else:choices=build_combinations(roles['body'],design['plan'],max_count=refinement['body']['maximum_new_combinations'] if refinement else 8)
             body={'version':'workflow-combination-set-v1','role_result_hash':roles['result_hash'],
                 'plan_hash':design['plan_hash'],'snapshot_hash':design['snapshot_hash'],
-                'combinations':build_combinations(roles['body'],design['plan']),
+                'combinations':choices,
                 'formal_components_qualified':False,'scope':'SYNTHETIC_TECHNICAL'}
             async with (await self.repository.pool()).acquire() as connection,connection.transaction():
                 await self.repository.fence(connection,context['_lease']['dispatch_id'],context['_lease']['token'])

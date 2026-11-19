@@ -5,7 +5,7 @@ from platforms.workflow_hub.domain.role_factors import ROLES,RISK,compile_factor
 VERSION='workflow-candidate-combination-v1'
 
 
-def build_combinations(role_body,plan):
+def build_combinations(role_body,plan,*,max_count=8):
     if role_body['plan_hash']!=canonical_hash(plan):raise ValueError('COMBINATION_STUDY_IDENTITY_INVALID')
     if set(role_body['covered_roles'])!=set(ROLES):raise ValueError('FOUR_ROLE_COVERAGE_REQUIRED')
     by_role={role:sorted([item for item in role_body['candidates'] if item['role']==role],
@@ -28,7 +28,7 @@ def build_combinations(role_body,plan):
         if checksum in seen:continue
         seen.add(checksum)
         output.append({'combination_hash':checksum,'policy':policy,'descriptor':descriptor})
-        if len(output)>=min(8,plan['limits']['combinations']):break
+        if len(output)>=min(max_count,8,plan['limits']['combinations']):break
     return output
 
 

@@ -61,7 +61,7 @@ class WorkflowRequest(Contract):
 
 
 class StageResult(Contract):
-    disposition: Literal['ADVANCE', 'WAIT', 'NO_QUALIFIED_CANDIDATE', 'OBSERVE']
+    disposition: Literal['ADVANCE', 'WAIT', 'NO_QUALIFIED_CANDIDATE', 'OBSERVE','REFINE_FACTORS','REFINE_COMBINATION']
     reason: str = Field(min_length=1, max_length=120, pattern=r'^[A-Z][A-Z0-9_]*$')
     references: dict[str, str] = Field(default_factory=dict, max_length=32)
 

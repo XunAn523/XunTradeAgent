@@ -35,6 +35,10 @@ async def main():
         bundles=BundleResearchService(repository,snapshots.snapshots)
         resources.push_async_callback(bundles.close)
         handlers[Stage.ASSEMBLY_BACKTEST]=bundles.execute
+        from platforms.workflow_hub.application.research_feedback import ResearchFeedbackService
+        feedback=ResearchFeedbackService(repository,snapshots.snapshots)
+        resources.push_async_callback(feedback.close)
+        handlers[Stage.ATTRIBUTION]=feedback.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService
