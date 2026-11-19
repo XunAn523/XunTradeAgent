@@ -34,7 +34,7 @@ async def attributions(repo=Depends(repository)):
 @router.get('/capabilities')
 async def capabilities(request: Request):
     return {'contract_version':'quant-workflow-v1','enabled':request.app.state.workflow_repository is not None,
-            'stages':list(Stage),'implemented_stage_handlers':['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH'], 'end_to_end_qualified':False,
+            'stages':list(Stage),'implemented_stage_handlers':['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH','COMBINATION'], 'end_to_end_qualified':False,
             'backtest_attribution':'DESCRIPTIVE_ONLY_REQUIRES_SCOPE_REVIEW',
             'source':'QUANT_STRATEGY','modes':['research','synthetic_paper'],'live_supported':False}
 
@@ -58,9 +58,11 @@ async def get(run_id: UUID,repo=Depends(repository)):
     if value is None:
         raise HTTPException(status_code=404,detail='Workflow was not found')
     try:
+        from platforms.workflow_hub.application.combinations import CombinationService
         return {'run':value,'steps':await repo.steps(str(run_id)),
                 'data_requirement':await DataDeliveryService(repo,None).get(str(run_id)),
-                'study_design':await StudyDesignService(repo,None).get(str(run_id))}
+                'study_design':await StudyDesignService(repo,None).get(str(run_id)),
+                'combination_set':await CombinationService(repo,None).get(str(run_id),value['generation'])}
     except WorkflowConflict as error:
         raise HTTPException(status_code=409,detail=str(error)) from error
 

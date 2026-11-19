@@ -49,6 +49,20 @@ async def test_roles_wait_for_real_ch_and_kafka_notification_then_advance(dispat
         assert len(verified['metadata']['candidates'])==4 and provider.calls==1
         assert not any('series' in key for key in verified['metadata'])
         assert await pool.fetchval('select count(*) from trading.orders')==0
+        from platforms.workflow_hub.application.combinations import CombinationService
+        combinations=CombinationService(f.repo,f.snapshots)
+        try:
+            before=await f.repo.get_run(identifier)
+            handler=WorkflowWorker(f.repo,{Stage.COMBINATION:combinations.execute})
+            await deliver('workflow',(await f.repo.steps(identifier))[-1]['dispatch_id'],handler.execute)
+            combo=await combinations.get(identifier,0)
+            assert (await f.repo.get_run(identifier))['stage']=='ASSEMBLY_BACKTEST'
+            assert len(combo['body']['combinations'])==1  # exactly one candidate per role
+            assert combo['body']['role_result_hash']==verified['result_hash']
+            assert await pool.fetchval('select count(*) from trading.versioned_backtest_runs')==0
+            with pytest.raises(Exception,match='immutable'):
+                await pool.execute("update workflow.combination_sets set body='{}' where set_id=$1::uuid",combo['set_id'])
+        finally:await combinations.close()
         with pytest.raises(Exception,match='immutable'):
             await pool.execute("update workflow.research_results set metadata='{}' where result_id=$1::uuid",saved['result_id'])
         # A new repository recovers manifests and the same verified CH content.

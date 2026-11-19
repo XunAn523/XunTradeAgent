@@ -12,6 +12,8 @@
 
 `0051_workflow_research_results.sql` 保存不可变研究清单与 ClickHouse 投影引用。序列和逐笔回放进入不可变归档及 CH，PG 保存摘要/版本/哈希；未完成投影核对时不能推进。应用回退保留新清单和归档。
 
+`0052_workflow_combinations.sql` 冻结候选组合集合和角色结果引用。它与正式 F3 发布独立，不生成正式组件资格；旧正式发布和报告保留。
+
 迁移按文件名顺序幂等执行：
 
 ```powershell

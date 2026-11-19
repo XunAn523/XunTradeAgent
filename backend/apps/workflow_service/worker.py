@@ -27,6 +27,10 @@ async def main():
         delivery=DataDeliveryService(repository,snapshots.snapshots,market.collector)
         study=StudyDesignService(repository,snapshots.snapshots)
         handlers={Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:study.execute}
+        from platforms.workflow_hub.application.combinations import CombinationService
+        combinations=CombinationService(repository,snapshots.snapshots)
+        resources.push_async_callback(combinations.close)
+        handlers[Stage.COMBINATION]=combinations.execute
         if model_enabled():
             from platforms.workflow_hub.adapters.model_provider import ProposalProvider
             from platforms.workflow_hub.application.model_proposals import ProposalService

@@ -1,0 +1,46 @@
+import json
+
+from platforms.factor_hub.domain.mining_contracts import canonical_hash
+from platforms.shared.adapters.postgres.dispatch_repository import decoded
+from platforms.shared.kernel.ids import new_uuid7
+from platforms.workflow_hub.adapters.research_results import ResearchResults
+from platforms.workflow_hub.adapters.repository import WorkflowConflict
+from platforms.workflow_hub.application.study import StudyDesignService
+from platforms.workflow_hub.domain.combinations import build_combinations
+from platforms.workflow_hub.domain.contracts import StageResult
+
+
+class CombinationService:
+    def __init__(self,repository,snapshots):
+        self.repository,self.study,self.results=repository,StudyDesignService(repository,snapshots),ResearchResults(repository)
+
+    async def get(self,run_id,generation):
+        row=await (await self.repository.pool()).fetchrow('select * from workflow.combination_sets where run_id=$1::uuid and generation=$2',run_id,generation)
+        if row is None:return None
+        body=decoded(row['body'])
+        if canonical_hash(body)!=row['body_hash']:raise WorkflowConflict('Combination set integrity check failed')
+        return {**dict(row),'set_id':str(row['set_id']),'role_result_id':str(row['role_result_id']),'body':body}
+
+    async def execute(self,context):
+        design,_=await self.study.research_input(context['run_id'])
+        saved=await self.get(context['run_id'],context['generation'])
+        if saved is None:
+            roles=await self.results.get(context['run_id'],context['generation'],'ROLE_EVALUATION',include_series=True)
+            if roles is None:return StageResult(disposition='WAIT',reason='ROLE_RESULT_REQUIRED')
+            body={'version':'workflow-combination-set-v1','role_result_hash':roles['result_hash'],
+                'plan_hash':design['plan_hash'],'snapshot_hash':design['snapshot_hash'],
+                'combinations':build_combinations(roles['body'],design['plan']),
+                'formal_components_qualified':False,'scope':'SYNTHETIC_TECHNICAL'}
+            async with (await self.repository.pool()).acquire() as connection,connection.transaction():
+                await self.repository.fence(connection,context['_lease']['dispatch_id'],context['_lease']['token'])
+                run=await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid for update',context['run_id'])
+                if (run['generation']!=context['generation'] or str(run['current_step_id'])!=context['step_id']
+                        or run['state'] not in {'RUNNING','PAUSED'}):raise WorkflowConflict('Combination stage no longer current')
+                await connection.execute('''insert into workflow.combination_sets(set_id,run_id,generation,role_result_id,body,body_hash)
+                    values($1::uuid,$2::uuid,$3,$4::uuid,$5::jsonb,$6)''',new_uuid7(),context['run_id'],context['generation'],roles['result_id'],json.dumps(body),canonical_hash(body))
+            saved=await self.get(context['run_id'],context['generation'])
+        return StageResult(disposition='ADVANCE' if saved['body']['combinations'] else 'NO_QUALIFIED_CANDIDATE',
+            reason='COMBINATIONS_FROZEN' if saved['body']['combinations'] else 'NO_VALID_COMBINATION',
+            references={'combination_set_id':saved['set_id'],'combination_set_hash':saved['body_hash']})
+
+    async def close(self):await self.results.close()

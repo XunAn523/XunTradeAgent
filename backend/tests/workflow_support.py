@@ -39,10 +39,13 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study'):
                 await asyncio.sleep(.05)
         run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode='synthetic_paper'),key)
         handlers={Stage.DATA_CHECK:DataDeliveryService(repo,snapshots).execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
-        for _ in range(2):
+        for expected in ('RESEARCH_DESIGN','FACTOR_SEARCH'):
             current=await grant(repo,run['run_id'])
+            assert current is not None,{key:(await repo.get_run(run['run_id']))[key] for key in ('stage','state','reason')}
             await WorkflowWorker(repo,handlers).execute(current)
             await repo.finish(str(current['dispatch_id']),str(current['lease_token']),completed=True)
+            after=await repo.get_run(run['run_id'])
+            assert after['stage']==expected,{key:after[key] for key in ('stage','state','reason')}
         assert (await repo.get_run(run['run_id']))['stage']=='FACTOR_SEARCH'
         return SimpleNamespace(repo=repo,snapshots=snapshots,run=run,bars=bars)
     except BaseException:
