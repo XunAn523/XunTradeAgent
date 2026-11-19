@@ -14,6 +14,7 @@ from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.domain.contracts import StageResult
 from platforms.workflow_hub.domain.model_proposals import request_reservation
 from platforms.workflow_hub.domain.refinements import route,POLICY
+from platforms.workflow_hub.application.campaign_budget import budget_for
 
 
 class ResearchFeedbackService:
@@ -46,8 +47,10 @@ class ResearchFeedbackService:
         if (context['generation']>=1 or context['generation']+1>=context['request'].budget.max_generations or consumed+3>24):
             return None
         if decision['action']=='FACTOR_SEARCH':
-            budget=await pool.fetchrow('select * from workflow.model_grants where run_id=$1::uuid',context['run_id'])
-            if budget is None or budget['committed_cny']+budget['reserved_cny']+request_reservation()>budget['authorized_cny']:
+            async with pool.acquire() as connection:budget=await budget_for(connection,context['run_id'])
+            calls=await pool.fetchval('select count(*) from workflow.model_calls where grant_id=$1',budget['grant_id']) if budget else 0
+            if (budget is None or calls>=budget['max_model_requests']
+                    or budget['committed_cny']+budget['reserved_cny']+request_reservation()>budget['authorized_cny']):
                 return StageResult(disposition='WAIT',reason='REFINEMENT_MODEL_BUDGET_REQUIRED')
         body={'version':'workflow-refinement-plan-v1','action':decision['action'],'target_role':decision['target_role'],
             'parent_generation':context['generation'],'generation':context['generation']+1,'role_source_generation':roles['generation'],

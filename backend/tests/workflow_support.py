@@ -21,13 +21,13 @@ from tests.integration.test_quant_workflow_repository import grant
 async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='synthetic_paper'):
     connection=await asyncpg.connect(database_url)
     try:
-        await initialize(connection)
         # Match the existing F1 fixture's explicit, stable test authorization.
         # This owned test DB is not historical PIT or elapsed Paper evidence.
         from platforms.data_hub.application.data_policy import resolve_profile
         async with connection.transaction():
             profile=await resolve_profile(connection,'parquet_replay','EQUITY')
             await connection.execute("update market.data_profiles set effective_from='2025-01-01T00:00:00+00:00' where data_profile_id=$1::uuid",profile['data_profile_id'])
+        await initialize(connection)
         bars=closed_bars(await connection.fetchval('select clock_timestamp()'))[-300:]
     finally:await connection.close()
     snapshots=DatasetSnapshotService(database_url=database_url,artifact_store=FilesystemArtifactStore(path),query_bars=None,history_reader=None)

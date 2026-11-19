@@ -14,6 +14,7 @@ from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.application.refinement_plans import role_result
 from platforms.workflow_hub.domain.bundles import assemble
 from platforms.workflow_hub.domain.contracts import StageResult
+from platforms.workflow_hub.application.campaign_budget import budget_for
 
 
 async def admit_backtests(repository,context,kind,count,input_hash,plan):
@@ -30,6 +31,11 @@ async def admit_backtests(repository,context,kind,count,input_hash,plan):
         consumed=await connection.fetchval('select coalesce(sum(trial_count),0) from workflow.backtest_admissions where run_id=$1::uuid',context['run_id'])
         ceiling=min(24,decoded(frozen['plan'])['limits']['backtests'])-(0 if kind=='INDEPENDENT' else 1)
         if consumed+count>ceiling:return False
+        budget=await budget_for(connection,context['run_id'],lock=True)
+        if budget:
+            total=await connection.fetchval('''select coalesce(sum(a.trial_count),0) from workflow.backtest_admissions a
+                join workflow.campaign_members m using(run_id) where m.grant_id=$1''',budget['grant_id'])
+            if total+count>budget['max_backtests']:return False
         await connection.execute('''insert into workflow.backtest_admissions(admission_id,run_id,generation,kind,trial_count,input_hash)
             values($1::uuid,$2::uuid,$3,$4,$5,$6)''',new_uuid7(),context['run_id'],context['generation'],kind,count,input_hash)
         return True

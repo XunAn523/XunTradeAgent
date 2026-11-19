@@ -12,6 +12,7 @@ from platforms.workflow_hub.domain.contracts import StageResult
 from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY,ProposalBatch,request_reservation,usage_upper
 from platforms.data_hub.application.data_policy import resolve_profile
 from platforms.data_hub.domain.data_use import DataUse,DataUseDeniedError,require_data_use
+from platforms.workflow_hub.application.campaign_budget import budget_for
 
 
 class ProposalService:
@@ -25,7 +26,8 @@ class ProposalService:
         async with (await self.repository.pool()).acquire() as connection:
             async with connection.transaction():
                 await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','model-authority:'+authority_key)
-                previous=await connection.fetchrow('select * from workflow.model_grants where authority_key=$1 or run_id=$2::uuid',authority_key,run_id)
+                previous=await budget_for(connection,run_id)
+                if previous is None:previous=await connection.fetchrow('select * from workflow.model_grants where authority_key=$1 or run_id=$2::uuid',authority_key,run_id)
                 if previous:
                     if (str(previous['run_id'])!=run_id or previous['authorized_cny']!=amount or previous['provider_id']!=self.provider.provider_id):
                         raise WorkflowConflict('Existing model authority cannot be reassigned or reset')
@@ -72,11 +74,11 @@ class ProposalService:
                 if run['state']=='CANCELLED':return StageResult(disposition='WAIT',reason='WORKFLOW_CANCELLED')
                 if await connection.fetchval('select exists(select 1 from workflow.model_calls where run_id=$1::uuid and generation=$2)',context['run_id'],context['generation']):
                     return StageResult(disposition='WAIT',reason='MODEL_ALREADY_QUEUED')
-                budget=await connection.fetchrow('select * from workflow.model_grants where run_id=$1::uuid for update',context['run_id'])
+                budget=await budget_for(connection,context['run_id'],lock=True)
                 if budget is None:return StageResult(disposition='WAIT',reason='MODEL_BUDGET_REQUIRED')
-                count=await connection.fetchval('select count(*) from workflow.model_calls where run_id=$1::uuid',context['run_id'])
+                count=await connection.fetchval('select count(*) from workflow.model_calls where grant_id=$1',budget['grant_id'])
                 reservation=request_reservation()
-                if (count>=design['plan']['limits']['model_requests'] or budget['provider_id']!=self.provider.provider_id
+                if (count>=min(design['plan']['limits']['model_requests'],budget['max_model_requests']) or budget['provider_id']!=self.provider.provider_id
                         or budget['committed_cny']+budget['reserved_cny']+reservation>budget['authorized_cny']):
                     return StageResult(disposition='WAIT',reason='MODEL_BUDGET_EXHAUSTED')
                 identifier=new_uuid7()
@@ -101,6 +103,9 @@ class ProposalService:
                     await connection.execute("update workflow.model_calls set state='UNKNOWN',error_code='MODEL_RESULT_UNKNOWN' where call_id=$1::uuid",identifier)
                     return dict(row),False
                 if row['state']!='QUEUED':return dict(row),False
+                inherited=await budget_for(connection,str(row['run_id']))
+                if inherited is None or inherited['grant_id']!=row['grant_id']:
+                    raise WorkflowConflict('Model task differs from its campaign authority')
                 if row['workflow_state']=='PAUSED':return None,False
                 if (row['workflow_state'] in {'CANCELLED','COMPLETED','NO_QUALIFIED_CANDIDATE','FAILED','BUDGET_EXHAUSTED'}
                         or row['workflow_generation']!=row['generation'] or row['workflow_stage']!='FACTOR_SEARCH'):

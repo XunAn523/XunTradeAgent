@@ -156,7 +156,7 @@ class RuntimeOperations:
             if self.stack.unified and not await connection.fetchval("select to_regclass('core.dispatch_tasks') is not null and to_regclass('core.analytics_projections') is not null and to_regclass('core.dispatch_attempts') is not null and to_regclass('core.collection_redrives') is not null"):
                 raise RuntimeSchemaMissing('Apply unified runtime migrations')
             if self.workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
-                array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants',
+                array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants','workflow.model_campaigns','workflow.campaign_members',
                 'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow A migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
