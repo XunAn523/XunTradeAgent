@@ -101,6 +101,13 @@ class PostgresPaperLedger:
             return self._replay(previous,bar,bar_hash)
         if row['status'] not in {'ACCEPTED','PARTIALLY_FILLED'}:
             return {'replayed':False,'receipt':None,'reason':'ORDER_TERMINAL'}
+        if row['broker_id']=='workflow_bundle_paper_v1':
+            from platforms.data_hub.application.data_policy import resolve_profile
+            await resolve_profile(connection,context['provider_id'],'EQUITY')
+            marker=context['workflow_bundle_target']
+            bundle=await connection.fetchval('select bundle_id from workflow.paper_bindings where binding_id=$1::uuid',marker['binding_id'])
+            if bundle is None:raise ValueError('WORKFLOW_PAPER_BINDING_NOT_FOUND')
+            await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','workflow-bundle-authority:'+str(bundle))
         session=await paper_session(connection,bar,context)
         account_row=await connection.fetchrow("select state,base_currency from trading.accounts where account_id=$1::uuid and tenant_id=$2::uuid for update",row['account_id'],LOCAL_TENANT_ID)
         if account_row is None or account_row['state']!='ACTIVE' or account_row['base_currency']!='CNY':

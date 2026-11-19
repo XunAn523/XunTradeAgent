@@ -19,8 +19,12 @@ async def broker():
     if not address:
         pytest.skip('requires the dedicated isolated Kafka validation service')
     from tests.local_pipeline_guard import local_manifest,PORTS
-    local=local_manifest()
-    assert os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')=='1' and address in ({f'127.0.0.1:{PORTS["kafka"]}'} if local else {'127.0.0.1:19094','localhost:19094'})
+    if os.getenv('XUNTRADE_TEST_STACK_MANIFEST'):
+        from tests.stack_runtime import owned_stack
+        lab=owned_stack();addresses={f'127.0.0.1:{lab["ports"]["kafka"]}'}
+    else:
+        local=local_manifest();addresses={f'127.0.0.1:{PORTS["kafka"]}'} if local else {'127.0.0.1:19094','localhost:19094'}
+    assert os.getenv('XUNTRADE_TEST_KAFKA_ISOLATED')=='1' and address in addresses
     pytest.importorskip('aiokafka')
     from aiokafka.admin import AIOKafkaAdminClient,NewTopic
     from aiokafka.errors import TopicAlreadyExistsError

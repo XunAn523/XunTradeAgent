@@ -72,7 +72,7 @@ async def main():
         cleanup.push_async_callback(repository.close)
         cleanup.push_async_callback(consumer.stop)
         health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'paper-matching',scope_name=group_id,
-            capabilities={'paper_strategy_routing':routing is not None}))
+            capabilities={'paper_strategy_routing':bool(routing and routing.classic),'workflow_bundle_routing':bool(routing and routing.bundle)}))
         await asyncio.wait_for(consumer.start(),timeout=15)
         health.mark('READY')
         async for message in consumer:

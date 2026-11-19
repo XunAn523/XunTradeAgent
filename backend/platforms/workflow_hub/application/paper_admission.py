@@ -59,6 +59,13 @@ class BundlePaperAdmission:
             'execution_config':configuration,'source_proof':snapshot['provenance'],'seed_snapshot_hash':snapshot['snapshot_hash']}
         async with (await self.repository.pool()).acquire() as connection,connection.transaction():
             await self.repository.fence(connection,context['_lease']['dispatch_id'],context['_lease']['token'])
+            from platforms.data_hub.application.data_policy import resolve_profile
+            from platforms.data_hub.domain.data_use import require_data_use
+            profile=await resolve_profile(connection,snapshot['provenance']['provider_id'],'EQUITY')
+            for use in (DataUse.FACTOR,DataUse.PAPER,DataUse.ORDER_INTENT):
+                require_data_use(snapshot['provenance']['provider_id'],use,profile=profile,frozen=snapshot['provenance']['data_use'])
+            await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))',
+                'workflow-paper-series:'+snapshot['provenance']['provider_id']+':'+context['request'].instrument_id+':1d')
             await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','workflow-bundle-authority:'+selected['bundle_id'])
             run=await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid for update',context['run_id'])
             if (run['generation']!=context['generation'] or str(run['current_step_id'])!=context['step_id']
@@ -80,6 +87,9 @@ class BundlePaperAdmission:
             if previous:
                 if previous['body_hash']!=canonical_hash(body):raise WorkflowConflict('Existing Paper admission cannot be reconfigured')
             else:
+                if await connection.fetchval("select count(*) from workflow.paper_bindings where provider_id=$1 and instrument_id=$2 and timeframe='1d' and state<>'REVOKED'",
+                        snapshot['provenance']['provider_id'],context['request'].instrument_id)>=10:
+                    return StageResult(disposition='WAIT',reason='PAPER_SERIES_ACCOUNT_CAPACITY_REACHED')
                 account_id,binding_id=new_uuid7(),new_uuid7()
                 created=await connection.execute('''insert into trading.accounts(account_id,tenant_id,principal_id,broker_id,account_label,base_currency,state)
                     select $1::uuid,a.tenant_id,a.principal_id,'paper_simulator',$2,'CNY','ACTIVE' from trading.accounts a

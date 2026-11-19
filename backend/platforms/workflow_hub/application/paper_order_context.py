@@ -8,7 +8,7 @@ from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.trading_hub.application.paper_execution_context import freeze_paper_context,paper_session
-from platforms.trading_hub.application.paper_strategy_router import history_bar
+from platforms.data_hub.application.seeded_history import canonical_bar_from_row
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig,execution_hash
 from platforms.workflow_hub.domain.paper_admission import qualification_for_paper
 from platforms.workflow_hub.domain.paper_targets import BUNDLE_PAPER_BROKER,execution_plan,validate_target
@@ -47,7 +47,7 @@ async def scheduled_proof(connection,*,account_id,target_id,binding_id,execution
         and timeframe=$3 and open_time=$4''',row['provider_id'],row['instrument_id'],row['timeframe'],opened)
     if fact is None or fact['bar_hash']!=bar_hash or fact['close_time']>current['checked_at']:
         raise ValueError('WORKFLOW_EXACT_CLOSED_EXECUTION_FACT_REQUIRED')
-    bar=history_bar(decoded(fact['bar']))
+    bar=canonical_bar_from_row(decoded(fact['bar']))
     if (execution_hash(bar.to_dict())!=bar_hash or not bar.is_closed or bar.quality_status.value!='AVAILABLE'
             or binding['source_proof']['source_versions']!=[bar.to_dict()['source']]):
         raise ValueError('WORKFLOW_EXECUTION_FACT_HASH_OR_SOURCE_INVALID')

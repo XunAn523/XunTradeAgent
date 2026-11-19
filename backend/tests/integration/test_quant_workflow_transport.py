@@ -48,3 +48,31 @@ async def test_http_commands_cannot_supply_stage_results_or_permissions(fresh_da
             assert (await client.post(f'/v1/quant-workflows/{run_id}/cancel')).json()['run']['state']=='CANCELLED'
             assert (await client.get(f'/v1/quant-workflows/{run_id}')).status_code==200
     finally:await repo.close()
+
+
+async def test_projection_notification_resumes_observation_and_preserves_pause(dispatch_environment):
+    from platforms.workflow_hub.application.dependencies import DependencyNotifications
+    from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+    from platforms.shared.kernel.ids import new_uuid7
+    repo=WorkflowRepository(dispatch_environment)
+    async def observe(context):return StageResult(disposition='OBSERVE',reason='CONTROLLED_OBSERVATION')
+    handler=WorkflowWorker(repo,{Stage.DATA_CHECK:observe})
+    try:
+        run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519'),'observation-wake')
+        step=(await repo.steps(run['run_id']))[0]
+        worker,_=await kafka_delivery(dispatch_environment,'workflow',step['dispatch_id'],handler.execute)
+        await worker.repository.close()
+        assert (await repo.get_run(run['run_id']))['state']=='OBSERVING'
+        pool=await repo.pool();projection=new_uuid7()
+        # Controlled READY manifest tests notification control only, not projection.
+        await pool.execute("insert into core.analytics_projections(projection_id,tenant_id,kind,aggregate_id,source_identity,source_ref,state) values($1::uuid,$2::uuid,'controlled-ready','wake',$3,'{}','READY')",projection,LOCAL_TENANT_ID,'a'*64)
+        async with pool.acquire() as c,c.transaction():
+            identifier=await repo.enqueue_in(c,'workflow-wake',run['run_id'],'controlled-observation-wake',{'run_id':run['run_id'],'generation':0,'stage':'DATA_CHECK','projection_id':projection})
+        worker,record=await kafka_delivery(dispatch_environment,'workflow-wake',identifier,DependencyNotifications(repo).execute)
+        try:await worker.process(record)
+        finally:await worker.repository.close()
+        awake=await repo.get_run(run['run_id'])
+        assert awake['state']=='QUEUED' and awake['stage_attempts']==1
+        await repo.control(run['run_id'],'pause')
+        assert (await repo.control(run['run_id'],'resume',expected_wait=(0,'DATA_CHECK')))['state']=='PAUSED'
+    finally:await repo.close()

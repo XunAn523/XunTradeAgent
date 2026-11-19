@@ -120,6 +120,14 @@ class AnalyticsStore:
             return json.loads(raw)
         kind,identifier,reference=row['kind'],row['aggregate_id'],decoded(row['source_ref'])
         pool=await self.repository.pool()
+        if kind=='workflow-paper-session':
+            stored=await pool.fetchrow('select receipt,receipt_hash from workflow.paper_sessions where session_id=$1::uuid',identifier)
+            if stored is None:raise ValueError('Workflow Paper session is missing')
+            from platforms.factor_hub.domain.mining_contracts import canonical_hash
+            receipt=decoded(stored['receipt'])
+            if canonical_hash(receipt)!=stored['receipt_hash'] or stored['receipt_hash']!=reference['receipt_hash']:
+                raise ValueError('Workflow Paper session checksum mismatch')
+            return {'receipt_hash':stored['receipt_hash'],'series':{'sessions':[receipt]}}
         if kind in {'legacy','agent-input'}:
             artifact=await self.artifacts.find(reference['artifact_id'])
             if artifact is None or artifact.sha256!=reference['sha256']:raise ValueError('Legacy archive identity differs')
@@ -189,7 +197,7 @@ class AnalyticsStore:
 
     @staticmethod
     def series(kind,body):
-        if kind=='workflow-research':return body['series']
+        if kind in {'workflow-research','workflow-paper-session'}:return body['series']
         if kind=='agent-input':return {'bars':body['bars']}
         if kind=='legacy':
             # Historical zero-cost reports retain their own semantics and original archive.

@@ -38,10 +38,10 @@ async def main(once=False):
                 row=await repository.get_request(grant['aggregate_id'])
                 return row['state'] not in {'QUEUED','RUNNING'}
             await KafkaDispatchWorker(database_url,('replay',),handle,scope_name=repository.consumer_name,
-                capabilities={'paper_strategy_routing':routing is not None}).run(once=once)
+                capabilities={'paper_strategy_routing':bool(routing and routing.classic),'workflow_bundle_routing':bool(routing and routing.bundle)}).run(once=once)
             return
         health=await cleanup.enter_async_context(WorkerHeartbeat(database_url,'consumer-replay',scope_name=repository.consumer_name,
-            capabilities={'paper_strategy_routing':routing is not None}))
+            capabilities={'paper_strategy_routing':bool(routing and routing.classic),'workflow_bundle_routing':bool(routing and routing.bundle)}))
         health.mark('READY')
         while True:
             try:

@@ -89,7 +89,7 @@ class RuntimeOperations:
         async with self._lock:
             identity={'contract':'runtime-status-compatible-v2','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
                       'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow,'workflow_model':self.workflow_model,'workflow_paper':self.workflow_paper}
-            if self._status_cache is not None:
+            if self._status_cache is not None and self.cache_seconds>0:
                 cached=await self._status_cache.get(identity)
                 if cached is not None:return cached
             elif self._cached is not None and time.monotonic()-self._cached_at<self.cache_seconds:
@@ -116,7 +116,8 @@ class RuntimeOperations:
                 row=next((item for item in statistics['workers'] if item['component']==component and item['scope_name']==scope),None) if statistics else None
                 fresh=bool(row and row['fresh_ready'])
                 mismatch=bool(fresh and component in {'paper-matching','consumer-replay'} and
-                    (row['fresh_routing_ready']!=row['fresh_ready'] if self.routing else row['fresh_routing_ready']!=0))
+                    ((row['fresh_routing_ready']!=row['fresh_ready'] if self.routing else row['fresh_routing_ready']!=0)
+                     or (row.get('fresh_bundle_routing_ready',0)!=row['fresh_ready'] if self.workflow_paper else row.get('fresh_bundle_routing_ready',0)!=0)))
                 if mismatch:fresh=False
                 state='READY' if fresh else ('STALE' if row['age_seconds']>20 else row['latest_state']) if row else 'UNKNOWN' if self.pg and statistics is None else 'MISSING'
                 if mismatch:state='CONFIGURATION_MISMATCH'
@@ -136,8 +137,8 @@ class RuntimeOperations:
                 result['streams']=[row for row in result['streams'] or [] if row['component'] in {'flink-normalizer','paper-matching'}] if result['streams'] is not None else None
                 try:result['dispatch']=await self.repository.dispatch_snapshot()
                 except Exception:result['dispatch']=None;result['status']='not_ready'
-            if self._status_cache is not None:await self._status_cache.set(identity,result,self.cache_seconds)
-            else:self._cached,self._cached_at=result,time.monotonic()
+            if self._status_cache is not None and self.cache_seconds>0:await self._status_cache.set(identity,result,self.cache_seconds)
+            elif self._status_cache is None and self.cache_seconds>0:self._cached,self._cached_at=result,time.monotonic()
             return deepcopy(result)
 
     async def _postgres(self):
@@ -158,7 +159,9 @@ class RuntimeOperations:
                 array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants',
                 'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow A migrations')
-            if self.workflow_paper and not await connection.fetchval("select to_regclass('workflow.paper_bindings') is not null and to_regclass('workflow.paper_targets') is not null and to_regclass('workflow.paper_sessions') is not null"):
+            if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
+                    and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null
+                    and exists(select 1 from information_schema.columns where table_schema='workflow' and table_name='paper_targets' and column_name='recorded_at')"""):
                 raise RuntimeSchemaMissing('Apply Workflow A Paper migrations')
         finally:
             await connection.close()

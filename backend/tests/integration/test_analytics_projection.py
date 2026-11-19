@@ -219,7 +219,7 @@ async def test_long_monthly_history_respects_default_clickhouse_partition_limit(
         assert (await store.read_series(identifier))['bars']==bars
         client=await store.facts._get_client()
         from uuid import UUID,uuid5
-        events=[uuid5(UUID(identifier),'quality:'+str(index)) for index in range(len(bars))]
+        events=[str(uuid5(UUID(identifier),'quality:'+str(index))) for index in range(len(bars))]
         rows=await asyncio.to_thread(client.query,'select count() from market_data.market_quality_facts_logical_v1 where event_id in {events:Array(UUID)}',parameters={'events':events})
         assert rows.result_rows[0][0]==240
     finally:await store.close()

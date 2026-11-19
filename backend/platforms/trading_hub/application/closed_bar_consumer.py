@@ -106,6 +106,7 @@ class ClosedBarConsumer:
                 raise ValueError('event profile does not match its authorized source')
             count=await self.matcher.match_closed_bar(bar,connection=connection)
             routed=await self.router.route(connection,prepared,bar) if self.router is not None else None
+            if routed is not None:count+=routed.get('additional_matched_count',0)
             frozen_bar=bar.to_dict()
             return {'matched_count':count,'bar_revision':bar.revision,'bar_hash':digest(frozen_bar),
                     'bar':frozen_bar,'data_use':profile_proof(profile),**({'strategy_signal':routed} if self.router is not None else {})}

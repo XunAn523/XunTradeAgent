@@ -76,7 +76,7 @@ class WorkflowRepository(DispatchRepository):
                 row = await connection.fetchrow('select * from workflow.runs where tenant_id=$1::uuid and run_id=$2::uuid for update',LOCAL_TENANT_ID,run_id)
                 if row is None:
                     return None
-                if expected_wait is not None and (row['state']!='WAITING' or
+                if expected_wait is not None and (row['state'] not in {'WAITING','OBSERVING'} or
                         (row['generation'],row['stage'])!=expected_wait):
                     return self.public(row)
                 if row['state'] in TERMINAL:

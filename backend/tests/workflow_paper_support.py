@@ -16,12 +16,26 @@ from platforms.workflow_hub.domain.paper_admission import PAPER_TARGET_POLICY
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig
 
 
-async def financial_account(f1_fixture):
+async def financial_account(f1_fixture,*,numeric_bundle=False):
     repo=WorkflowRepository(f1_fixture.snapshots._database_url);pool=await repo.pool()
     run=await repo.create(WorkflowRequest(instrument_id=f1_fixture.bars[0].instrument_id,snapshot_id=f1_fixture.snapshot['snapshot_id'],mode='synthetic_paper'),'controlled-financial-prerequisite')
     projection,result,combination,bundle,qualification,account,binding=[new_uuid7() for _ in range(7)]
     marker={'fixture':'CONTROLLED_FINANCIAL_PREREQUISITE_NOT_RESEARCH_OR_WALL_CLOCK_ACCEPTANCE'}
-    config=ExecutionConfig().model_dump(mode='json');bundle_body={**marker,'execution':config};bundle_hash=canonical_hash(bundle_body)
+    config=ExecutionConfig().model_dump(mode='json');bundle_body={**marker,'execution':config}
+    if numeric_bundle:
+        from platforms.workflow_hub.domain.role_factors import ROLES,compile_factor,RISK
+        from platforms.workflow_hub.domain.combinations import VERSION
+        candidates=[];roles={}
+        # Frozen compiled IR exercises the real consumer calculation; qualification
+        # and fitted constants remain explicit controlled financial prerequisites.
+        for role in ROLES:
+            ir=compile_factor('ctx.close');checksum=canonical_hash({'role':role,'ir':ir})
+            mapping={'mean':10000. if role=='EXIT' else 0.,'scale':1.,'direction':1}
+            candidates.append({'role':role,'formula':'ctx.close','ir':ir,'candidate_hash':checksum,'mapping':mapping})
+            roles[role]=[{'candidate_hash':checksum,'ir_hash':canonical_hash(ir),'mapping':mapping,'weight':1.}]
+        descriptor={'version':VERSION,'roles':roles,'risk':RISK}
+        bundle_body.update(candidates=candidates,combination={'descriptor':descriptor,'combination_hash':canonical_hash(descriptor)})
+    bundle_hash=canonical_hash(bundle_body)
     seed=f1_fixture.bars[-1];effective=seed.close_time+timedelta(seconds=1)
     body={'version':'workflow-paper-binding-v1','policy':PAPER_TARGET_POLICY,'bundle_hash':bundle_hash,
         'execution_config':config,'source_proof':f1_fixture.snapshot['provenance'],'clock_evidence':'CONTROLLED_HISTORICAL_FIXTURE'}
