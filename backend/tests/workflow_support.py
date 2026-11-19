@@ -29,7 +29,7 @@ class DiagnosedFixtureDelivery(DataDeliveryService):
             raise
 
 
-async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='synthetic_paper'):
+async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='synthetic_paper',instrument_id='EQUITY:CN.SSE:600519'):
     connection=await asyncpg.connect(database_url)
     try:
         # Match the existing F1 fixture's explicit, stable test authorization.
@@ -39,13 +39,16 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
             profile=await resolve_profile(connection,'parquet_replay','EQUITY')
             await connection.execute("update market.data_profiles set effective_from='2025-01-01T00:00:00+00:00' where data_profile_id=$1::uuid",profile['data_profile_id'])
         await initialize(connection)
+        if instrument_id!='EQUITY:CN.SSE:600519':
+            from platforms.data_hub.application.owned_synthetic_history import ensure_metadata
+            await ensure_metadata(connection,instrument_id)
         # Like the F1/profile fixtures, this owned historical fixture has an
         # explicit stable business-effective boundary. This is not registration
         # time, PIT proof, or an elapsed Paper observation. Production registration
         # continues to use its actual clock without this test-only assignment.
         await connection.execute("""update market.instrument_trading_specs set effective_from='2025-01-01T00:00:00+00:00'
-            where instrument_id='EQUITY:CN.SSE:600519' and spec_version like 'sse-ordinary-daily-v1:%'""")
-        bars=closed_bars(await connection.fetchval('select clock_timestamp()'))[-300:]
+            where instrument_id=$1 and spec_version like 'sse-ordinary-daily-v1:%'""",instrument_id)
+        bars=closed_bars(await connection.fetchval('select clock_timestamp()'),instrument_id=instrument_id)[-300:]
     finally:await connection.close()
     snapshots=DatasetSnapshotService(database_url=database_url,artifact_store=FilesystemArtifactStore(path),query_bars=None,history_reader=None)
     repo=WorkflowRepository(database_url)
@@ -54,7 +57,7 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
         from platforms.data_hub.domain.data_use import DataUse,DataUseDeniedError
         for attempt in range(20):
             try:
-                snapshot=await snapshots.create(SnapshotRequest('parquet_replay','EQUITY:CN.SSE:600519',CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key=key,frozen_history=history)
+                snapshot=await snapshots.create(SnapshotRequest('parquet_replay',instrument_id,CanonicalTimeframe.D1,min_bars=300,max_bars=300),idempotency_key=key,frozen_history=history)
                 assert snapshot['provenance']['calendar'].get('spec_version','').startswith('sse-ordinary-daily-v1:'),{
                     'calendar':snapshot['provenance']['calendar'],
                     'current_specs':[dict(row) for row in await (await repo.pool()).fetch('''select spec_version,effective_from,
@@ -66,7 +69,7 @@ async def synthetic_study(database_url,path,*,key='owned-technical-study',mode='
                 # A newly created owned profile may precede a coarser lab clock.
                 # Wait for real authority time; retain all normal permission checks.
                 await asyncio.sleep(.05)
-        run=await repo.create(WorkflowRequest(instrument_id='EQUITY:CN.SSE:600519',snapshot_id=snapshot['snapshot_id'],mode=mode),key)
+        run=await repo.create(WorkflowRequest(instrument_id=instrument_id,snapshot_id=snapshot['snapshot_id'],mode=mode),key)
         delivery=DiagnosedFixtureDelivery(repo,snapshots)
         handlers={Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:StudyDesignService(repo,snapshots).execute}
         for expected in ('RESEARCH_DESIGN','FACTOR_SEARCH'):
@@ -114,7 +117,7 @@ from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
-async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_paper'):
+async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_paper',instrument_id='EQUITY:CN.SSE:600519'):
     from platforms.workflow_hub.application.model_proposals import ProposalService
     from platforms.workflow_hub.application.combinations import CombinationService
     from platforms.workflow_hub.application.bundle_research import BundleResearchService
@@ -124,7 +127,7 @@ async def technical_pipeline(database_url,path,provider=None,*,mode='synthetic_p
     from platforms.workflow_hub.application.independent_validation import IndependentValidationService
     from platforms.workflow_hub.application.paper_admission import BundlePaperAdmission
     from platforms.workflow_hub.application.paper_runtime import BundlePaperRuntime
-    fixture=await synthetic_study(database_url,path/'snapshots',mode=mode)
+    fixture=await synthetic_study(database_url,path/'snapshots',mode=mode,instrument_id=instrument_id)
     fixture.provider=provider or FixtureProposalProvider()
     fixture.proposals=ProposalService(fixture.repo,fixture.snapshots,fixture.provider)
     fixture.combinations=CombinationService(fixture.repo,fixture.snapshots)
@@ -162,6 +165,7 @@ async def pump_until(fixture,stage,*,generation=0,seconds=120):
         if current['stage']==stage and current['generation']==generation:return current
         if current['state'] in {'NO_QUALIFIED_CANDIDATE','BUDGET_EXHAUSTED','CANCELLED','FAILED','COMPLETED'}:
             raise AssertionError({key:current[key] for key in ('stage','state','reason','generation')})
+        await fixture.repo.recover_due()
         row=await (await fixture.repo.pool()).fetchrow("""select * from core.dispatch_tasks where state in ('PENDING','WAITING')
             and eligible_at<=clock_timestamp() and kind=any($1::text[]) order by created_at,dispatch_id limit 1""",list(fixture.handlers))
         if row is None:await asyncio.sleep(.05);continue
@@ -174,4 +178,7 @@ async def pump_until(fixture,stage,*,generation=0,seconds=120):
         worker,_=await kafka_delivery(fixture.repo.database_url,row['kind'],str(row['dispatch_id']),guarded)
         await worker.repository.close()
         assert not errors,errors
-    raise AssertionError('Controlled pipeline did not reach expected stage within its wall-clock budget')
+    current=await fixture.repo.get_run(fixture.run['run_id'])
+    queues=await (await fixture.repo.pool()).fetch('select kind,state,count(*) as count from core.dispatch_tasks group by kind,state')
+    raise AssertionError({'reason':'CONTROLLED_PIPELINE_WALL_CLOCK_BUDGET',
+        'run':{key:current[key] for key in ('stage','state','reason','generation','stage_attempts')},'queues':[dict(row) for row in queues]})

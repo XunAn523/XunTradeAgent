@@ -47,8 +47,14 @@ def closed_bars(now,*,instrument_id=INSTRUMENT):
     if now >= reference['effective_to']:
         raise ValueError('Reviewed calendar expired; register a reviewed new version before continuing')
     rows = [row for row in reference['rows'] if row[4]]
+    return generate_history(now,[(row[2],row[3]) for row in rows],instrument_id=instrument_id)
+
+
+def generate_history(now,sessions,*,instrument_id=INSTRUMENT):
+    """Deterministic recipe; callers must supply separately reviewed sessions."""
+    if now.tzinfo is None or instrument_id not in SYNTHETIC_STREAMS:raise ValueError('Declared aware synthetic source required')
     bars = []
-    for index, (_, _, opened, ended, _, _) in enumerate(rows):
+    for index, (opened, ended) in enumerate(sessions):
         if ended > now:
             break
         # Preserve the original stream's exact arithmetic and values. The second

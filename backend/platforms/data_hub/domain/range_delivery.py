@@ -64,8 +64,15 @@ class RangeRequest:
         return cls(**raw)
 
 
+def validate_sessions(sessions):
+    for row in sessions:
+        if row['is_trading_day'] and (any(not isinstance(row[name],datetime) or row[name].tzinfo is None for name in ('open_at','close_at'))
+                or row['close_at']<=row['open_at']):raise ValueError('RANGE_CALENDAR_SESSIONS_INVALID')
+
+
 def range_plan(request,sessions,as_of,calendar):
     if as_of.tzinfo is None:raise ValueError('RANGE_PLAN_AUTHORITY_TIME_REQUIRED')
+    validate_sessions(sessions)
     effective_from=datetime.fromisoformat(calendar['effective_from']) if calendar.get('effective_from') else None
     effective_to=datetime.fromisoformat(calendar['effective_to']) if calendar.get('effective_to') else None
     if ((effective_from and (as_of<effective_from or (request.start_at and request.start_at<effective_from)))
@@ -91,6 +98,7 @@ def range_plan(request,sessions,as_of,calendar):
 
 def verify_range(request,plan,bars,sessions,*,now):
     if now.tzinfo is None:raise ValueError('RANGE_VERIFICATION_AUTHORITY_TIME_REQUIRED')
+    validate_sessions(sessions)
     if not bars:raise ValueError('RANGE_CLICKHOUSE_NOT_VISIBLE')
     rows=tuple(sorted(bars,key=lambda row:row.open_time))
     if len(rows)<request.min_bars or len(rows)>request.max_bars:raise ValueError('RANGE_RETURNED_COUNT_INSUFFICIENT')

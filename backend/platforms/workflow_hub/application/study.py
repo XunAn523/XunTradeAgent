@@ -39,6 +39,7 @@ class StudyDesignService:
             if successor else study_plan(len(rows)))
         except ValueError:
             return StageResult(disposition='WAIT',reason='STUDY_EFFECTIVE_SAMPLES_INSUFFICIENT')
+        if successor:plan['future_holdout']['clock_evidence']=successor['body'].get('clock_evidence','WALL_CLOCK_ONLY')
         scope='SYNTHETIC_TECHNICAL' if delivery['delivery']['data_origin']=='OWNED_SYNTHETIC' else 'UNSEEN_HOLDOUT_REQUIRED'
         async with (await self.repository.pool()).acquire() as connection:
             async with connection.transaction():

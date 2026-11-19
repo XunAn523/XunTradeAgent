@@ -95,9 +95,9 @@ class RangeDeliveryService:
                 bars=history.bars;batch=None;origin='REUSED_VERIFIED_CH_RANGE'
             except ValueError:
                 if request.provider_id=='parquet_replay':
-                    from scripts.synthetic_paper_feed import closed_bars
+                    from platforms.data_hub.application.owned_synthetic_history import registered_history
                     cutoff=max(datetime.fromisoformat(plan['as_of']),datetime.fromisoformat(plan['last_required_close']))
-                    raw=closed_bars(cutoff,instrument_id=request.instrument_id)
+                    raw=registered_history(cutoff,sessions,calendar,instrument_id=request.instrument_id)
                 else:
                     if self.history_collector is None:
                         await repo.status(grant,'WAITING_METADATA','RANGE_KAFKA_HISTORY_COLLECTOR_REQUIRED');return True

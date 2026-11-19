@@ -28,10 +28,10 @@ async def admit_backtests(repository,context,kind,count,input_hash,plan):
                 or run['state'] not in {'RUNNING','PAUSED'}):raise WorkflowConflict('Backtest admission stage no longer current')
         frozen=await connection.fetchrow('select plan,plan_hash from workflow.study_designs where run_id=$1::uuid',context['run_id'])
         if frozen is None or frozen['plan_hash']!=canonical_hash(plan):raise WorkflowConflict('Backtest budget differs from frozen design')
-        if kind=='RUNTIME':
-            prior=await connection.fetchrow("select trial_count from workflow.backtest_admissions where run_id=$1::uuid and generation=$2 and kind='RUNTIME' and input_hash=$3",context['run_id'],context['generation'],input_hash)
+        if kind in {'RUNTIME','INDEPENDENT'}:
+            prior=await connection.fetchrow("select trial_count from workflow.backtest_admissions where run_id=$1::uuid and generation=$2 and kind=$3 and input_hash=$4",context['run_id'],context['generation'],kind,input_hash)
             if prior:
-                if prior['trial_count']!=count:raise WorkflowConflict('Runtime contrast admission count changed')
+                if prior['trial_count']!=count:raise WorkflowConflict('Backtest admission count changed')
                 return True
         consumed=await connection.fetchval('select coalesce(sum(trial_count),0) from workflow.backtest_admissions where run_id=$1::uuid',context['run_id'])
         ceiling=min(24,decoded(frozen['plan'])['limits']['backtests'])-(0 if kind in {'INDEPENDENT','RUNTIME'} else 1)

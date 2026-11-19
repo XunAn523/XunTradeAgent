@@ -41,22 +41,32 @@ class BundlePaperAdmission:
         if (design['scope']!='SYNTHETIC_TECHNICAL' or design['holdout_bundle_hash']!=selected['bundle_hash']
                 or delivery['delivery']['data_origin']!='OWNED_SYNTHETIC'):
             return StageResult(disposition='WAIT',reason='OWNED_SYNTHETIC_BUNDLE_REQUIRED')
+        seed_id,seed_hash=design['snapshot_id'],design['snapshot_hash']
+        future=None
+        if design['plan'].get('future_holdout'):
+            future=await self.independent.future.get(context['run_id'])
+            if future is None or future['snapshot_id'] is None:return StageResult(disposition='WAIT',reason='FUTURE_INDEPENDENT_INPUT_REQUIRED')
+            seed_id,seed_hash=future['snapshot_id'],future['snapshot_hash']
         try:
-            snapshot,rows=await self.snapshots.read_rows(design['snapshot_id'],DataUse.PAPER)
-            await self.snapshots.authorize(design['snapshot_id'],DataUse.FACTOR)
-            await self.snapshots.authorize(design['snapshot_id'],DataUse.ORDER_INTENT)
+            snapshot,rows=await self.snapshots.read_rows(seed_id,DataUse.PAPER)
+            await self.snapshots.authorize(seed_id,DataUse.FACTOR)
+            await self.snapshots.authorize(seed_id,DataUse.ORDER_INTENT)
         except DataUseDeniedError:return StageResult(disposition='WAIT',reason='PAPER_SOURCE_USE_DENIED')
-        if snapshot['snapshot_hash']!=design['snapshot_hash'] or rows[-1]['source']!={
+        if snapshot['snapshot_hash']!=seed_hash or rows[-1]['source']!={
                 'provider_id':'parquet_replay','provider_schema_version':'SYNTHETIC_PAPER_V1',
                 'mapping_version':'synthetic-daily-v1','transformer_version':'synthetic-daily-v1'}:
             raise WorkflowConflict('Paper seed source differs from its owned synthetic proof')
         verified=await self.results.get(context['run_id'],context['generation'],'INDEPENDENT_BUNDLE',include_series=True)
         if verified['result_hash']!=qualification['independent_result_hash'] or not verified['metadata']['qualification']['passed']:
             raise WorkflowConflict('Paper qualification report differs from the fixed result')
+        if future and (verified['metadata'].get('input_snapshot_hash')!=seed_hash
+                or verified['metadata'].get('future_input_manifest_hash')!=future['manifest_hash']):
+            raise WorkflowConflict('Paper future input differs from independent qualification')
         configuration=ExecutionConfig.model_validate(selected['body']['execution']).model_dump(mode='json')
         body={'version':'workflow-paper-binding-v1','policy':PAPER_TARGET_POLICY,'bundle_hash':selected['bundle_hash'],
             'qualification_id':qualification['qualification_id'],'independent_result_hash':verified['result_hash'],
             'execution_config':configuration,'source_proof':snapshot['provenance'],'seed_snapshot_hash':snapshot['snapshot_hash']}
+        if future and future['manifest']['clock_evidence']!='WALL_CLOCK_ONLY':body['clock_evidence']=future['manifest']['clock_evidence']
         async with (await self.repository.pool()).acquire() as connection,connection.transaction():
             await self.repository.fence(connection,context['_lease']['dispatch_id'],context['_lease']['token'])
             from platforms.data_hub.application.data_policy import resolve_profile
@@ -106,7 +116,7 @@ class BundlePaperAdmission:
                 await connection.execute('''insert into workflow.paper_bindings(binding_id,run_id,qualification_id,bundle_id,account_id,
                     seed_snapshot_id,seed_snapshot_hash,provider_id,instrument_id,timeframe,body,body_hash,state)
                     values($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8,$9,'1d',$10::jsonb,$11,$12)''',binding_id,context['run_id'],
-                    qualification['qualification_id'],selected['bundle_id'],account_id,design['snapshot_id'],snapshot['snapshot_hash'],
+                    qualification['qualification_id'],selected['bundle_id'],account_id,seed_id,snapshot['snapshot_hash'],
                     snapshot['provenance']['provider_id'],context['request'].instrument_id,json.dumps(body),canonical_hash(body),'PAUSED' if run['state']=='PAUSED' else 'ACTIVE')
         binding=await self.get(context['run_id'])
         return StageResult(disposition='ADVANCE',reason='DEDICATED_SYNTHETIC_PAPER_ACCOUNT_BOUND',references={
