@@ -6,6 +6,7 @@ from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
 from platforms.workflow_hub.application.worker import WorkflowWorker
 from platforms.workflow_hub.application.attribution import BacktestAttributionService
 from platforms.workflow_hub.application.data_delivery import DataDeliveryService
+from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.domain.contracts import Stage
 
 
@@ -24,7 +25,8 @@ async def main():
         snapshots=build_snapshot_services(market)
         resources.push_async_callback(snapshots.close)
         delivery=DataDeliveryService(repository,snapshots.snapshots,market.collector)
-        handler = WorkflowWorker(repository, {Stage.DATA_CHECK:delivery.execute})
+        study=StudyDesignService(repository,snapshots.snapshots)
+        handler = WorkflowWorker(repository, {Stage.DATA_CHECK:delivery.execute,Stage.RESEARCH_DESIGN:study.execute})
         async def execute(grant):
             return await (attribution.execute(grant) if grant['kind']=='attribution' else handler.execute(grant))
         await KafkaDispatchWorker(repository.database_url,('workflow','attribution'),execute).run()

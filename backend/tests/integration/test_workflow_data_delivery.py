@@ -139,5 +139,21 @@ async def test_owned_synthetic_provenance_is_accepted_without_real_market_claims
         await WorkflowWorker(repo,{Stage.DATA_CHECK:service.execute}).execute(await grant(repo,run['run_id']))
         assert (await service.get(run['run_id']))['delivery']['data_origin']=='OWNED_SYNTHETIC'
         assert (await repo.get_run(run['run_id']))['stage']=='RESEARCH_DESIGN'
+        from platforms.workflow_hub.application.study import StudyDesignService
+        study=StudyDesignService(repo,snapshots)
+        await WorkflowWorker(repo,{Stage.RESEARCH_DESIGN:study.execute}).execute(await grant(repo,run['run_id']))
+        assert (await repo.get_run(run['run_id']))['stage']=='FACTOR_SEARCH'
+        design,model_rows=await study.model_input(run['run_id'])
+        assert len(model_rows)==design['plan']['segments']['train']['stop']
+        assert model_rows[-1]['close_time']<bars[design['plan']['segments']['selection']['start']].close_time.isoformat()
+        _,research_rows=await study.research_input(run['run_id'])
+        assert len(research_rows)<design['plan']['segments']['holdout']['start']
+        with pytest.raises(Exception,match='immutable'):
+            await (await repo.pool()).execute("update workflow.study_designs set plan='{}' where run_id=$1::uuid",run['run_id'])
+        await (await repo.pool()).execute("update workflow.study_designs set holdout_bundle_hash=$2,holdout_started_at=clock_timestamp() where run_id=$1::uuid",run['run_id'],'1'*64)
+        with pytest.raises(ValueError,match='grant'):
+            await study.model_input(run['run_id'])
+        with pytest.raises(Exception,match='immutable'):
+            await (await repo.pool()).execute("update workflow.study_designs set holdout_bundle_hash=$2 where run_id=$1::uuid",run['run_id'],'2'*64)
     finally:
         await snapshots.close();await repo.close()
