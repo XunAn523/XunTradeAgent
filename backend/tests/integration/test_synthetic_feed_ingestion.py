@@ -30,3 +30,19 @@ async def test_seed_replay_keeps_original_batch_and_follow_waits_for_real_close(
         assert await connection.fetchval('select count(*) from core.outbox_events') == 300
     finally:
         await writer.close(); await connection.close()
+
+
+async def test_second_registered_stream_retains_marker_and_has_its_own_watermark(fresh_database_url):
+    connection=await asyncpg.connect(fresh_database_url);writer=PostgresMarketIngestionRepository(fresh_database_url)
+    try:
+        marker=dict(await initialize(connection))
+        one=await emit(connection,writer,seed=True)
+        two=await emit(connection,writer,seed=True,instrument_id='EQUITY:CN.SSE:600036',registered_calendar=True)
+        again=await emit(connection,writer,seed=True,instrument_id='EQUITY:CN.SSE:600036',registered_calendar=True)
+        assert marker==dict(await connection.fetchrow('select * from core.synthetic_paper_trial where singleton'))
+        assert two['batch_id']==again['batch_id'] and one['batch_id']!=two['batch_id']
+        assert await connection.fetchval('select count(*) from market.ingestion_watermarks')==2
+        assert await connection.fetchval('select count(*) from market.ingestion_batch_events')==600
+        assert (await emit(connection,writer,instrument_id='EQUITY:CN.SSE:600036',registered_calendar=True))['emitted_bars']==0
+        assert await connection.fetchval('select count(*) from trading.orders')==0
+    finally:await writer.close();await connection.close()

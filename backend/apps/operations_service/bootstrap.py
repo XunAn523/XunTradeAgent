@@ -159,12 +159,17 @@ class RuntimeOperations:
             await connection.fetchval('select 1')
             if self.stack.unified and not await connection.fetchval("select to_regclass('core.dispatch_tasks') is not null and to_regclass('core.analytics_projections') is not null and to_regclass('core.dispatch_attempts') is not null and to_regclass('core.collection_redrives') is not null"):
                 raise RuntimeSchemaMissing('Apply unified runtime migrations')
+            if self.market.market_ingestion_backend=='postgres' and not await connection.fetchval("select to_regclass('market.ingestion_batch_events') is not null"):
+                raise RuntimeSchemaMissing('Apply source batch lineage migrations')
             if self.workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
                 array['workflow.runs','workflow.data_requirements','workflow.study_designs','workflow.model_grants','workflow.model_campaigns','workflow.campaign_members',
                 'workflow.research_results','workflow.strategy_bundles','workflow.refinement_plans','workflow.bundle_qualifications',
                 'market.synthetic_streams','market.range_deliveries','market.range_captures','market.range_consumers',
                 'workflow.runtime_feedback_plans','workflow.runtime_successors','workflow.future_inputs']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow A migrations')
+            if self.workflow and not await connection.fetchval("""select exists(select 1 from information_schema.columns
+                where table_schema='market' and table_name='range_deliveries' and column_name='last_request_dispatch_id')"""):
+                raise RuntimeSchemaMissing('Apply range recovery migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null
                     and to_regclass('workflow.paper_binding_commands') is not null

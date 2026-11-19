@@ -16,7 +16,7 @@ class RangeDeliveryRepository(DispatchRepository):
         for field in ('request','plan','manifest'):
             body=decoded(row[field]);result[field]=body
             if body is not None and identity(body)!=row[field+'_hash']:raise ValueError('DATA_RANGE_'+field.upper()+'_IDENTITY_CHANGED')
-        for field in ('delivery_id','dispatch_id','batch_id','snapshot_id','projection_id'):
+        for field in ('delivery_id','dispatch_id','batch_id','snapshot_id','projection_id','last_request_dispatch_id'):
             if result[field] is not None:result[field]=str(result[field])
         return result
 
@@ -40,18 +40,21 @@ class RangeDeliveryRepository(DispatchRepository):
                     and request->>'provider_id'=$2 and request->>'instrument_id'=$3 and state not in ('READY','FAILED')""",LOCAL_TENANT_ID,request.provider_id,request.instrument_id)
                 if active>=100:raise ValueError('DATA_RANGE_SERIES_CAPACITY_EXCEEDED')
                 identifier=new_uuid7()
-                await c.execute('''insert into market.range_deliveries(delivery_id,tenant_id,request_key,request,request_hash,state)
-                    values($1::uuid,$2::uuid,$3,$4::jsonb,$5,'REQUESTED')''',identifier,LOCAL_TENANT_ID,key,json.dumps(body),checksum)
+                await c.execute('''insert into market.range_deliveries(delivery_id,tenant_id,request_key,request,request_hash,state,last_request_dispatch_id)
+                    values($1::uuid,$2::uuid,$3,$4::jsonb,$5,'REQUESTED',$6::uuid)''',identifier,LOCAL_TENANT_ID,key,json.dumps(body),checksum,context['_lease']['dispatch_id'])
                 dispatch=await self.enqueue_in(c,'market-background',identifier,'data-range:'+identifier+':0',{
                     'kind':'workflow-range','delivery_id':identifier,'generation':0})
                 await c.execute('update market.range_deliveries set dispatch_id=$2::uuid where delivery_id=$1::uuid',identifier,dispatch)
-            if row and row['state']=='WAITING_METADATA':
+            if (row and row['state'] not in {'READY','FAILED','WAITING_WINDOW'}
+                    and str(row['last_request_dispatch_id'])!=context['_lease']['dispatch_id']):
                 task=await c.fetchrow('select state from core.dispatch_tasks where dispatch_id=$1',row['dispatch_id'])
-                if task and task['state'] in {'SUCCEEDED','DEAD'} and row['generation']<3:
+                if task and (task['state']=='DEAD' or (task['state']=='SUCCEEDED' and row['state']=='WAITING_METADATA')) and row['generation']<3:
                     generation=row['generation']+1
                     dispatch=await self.enqueue_in(c,'market-background',identifier,'data-range:'+identifier+':'+str(generation),{
                         'kind':'workflow-range','delivery_id':identifier,'generation':generation})
-                    await c.execute("update market.range_deliveries set generation=$2,dispatch_id=$3::uuid,state='REQUESTED',reason=null,updated_at=clock_timestamp() where delivery_id=$1::uuid",identifier,generation,dispatch)
+                    await c.execute("update market.range_deliveries set generation=$2,dispatch_id=$3::uuid,last_request_dispatch_id=$4::uuid,state='REQUESTED',reason=null,updated_at=clock_timestamp() where delivery_id=$1::uuid",identifier,generation,dispatch,context['_lease']['dispatch_id'])
+                elif task and task['state']=='DEAD' and row['generation']>=3:
+                    await c.execute("update market.range_deliveries set state='FAILED',reason='RANGE_REOPEN_LIMIT_REACHED',updated_at=clock_timestamp() where delivery_id=$1::uuid",identifier)
             await c.execute('''insert into market.range_consumers(delivery_id,run_id,generation,stage) values($1::uuid,$2::uuid,$3,$4)
                 on conflict do nothing''',identifier,context['run_id'],context['generation'],str(context['stage']))
         return await self.get(identifier)

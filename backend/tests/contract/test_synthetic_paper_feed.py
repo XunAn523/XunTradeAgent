@@ -40,3 +40,10 @@ def test_predeclared_second_stream_preserves_original_exact_values():
         assert new.instrument_id=='EQUITY:CN.SSE:600036'
     with pytest.raises(ValueError,match='predeclared'):
         closed_bars(now,instrument_id='EQUITY:CN.SSE:600000')
+
+
+def test_workflow_lab_url_needs_explicit_opt_in_and_stays_loopback():
+    url='postgresql://127.0.0.1/xuntradeagent_test_'+'a'*32
+    with pytest.raises(ValueError):validate_target(url)
+    assert validate_target(url,allow_workflow=True)=='xuntradeagent_test_'+'a'*32
+    with pytest.raises(ValueError):validate_target(url.replace('127.0.0.1','remote.invalid'),allow_workflow=True)

@@ -31,10 +31,11 @@ SYNTHETIC_STREAMS={INSTRUMENT:{'version':'owned-daily-600519-v1','base':'10','ph
     'EQUITY:CN.SSE:600036':{'version':'owned-daily-600036-v1','base':'11.37','phase':'2'}}
 
 
-def validate_target(url):
+def validate_target(url,*,allow_workflow=False):
     parsed = urlsplit(url)
-    if parsed.hostname not in {'localhost', '127.0.0.1'} or not re.fullmatch(
-            r'/xuntradeagent_paper_synthetic_[0-9a-f]{12}', parsed.path):
+    named=bool(re.fullmatch(r'/xuntradeagent_paper_synthetic_[0-9a-f]{12}',parsed.path))
+    workflow=allow_workflow and bool(re.fullmatch(r'/xuntradeagent_test_[0-9a-f]{32}',parsed.path))
+    if parsed.hostname not in {'localhost', '127.0.0.1'} or not (named or workflow):
         raise ValueError('Synthetic feed requires an explicit isolated loopback Paper database')
     return parsed.path[1:]
 
@@ -93,23 +94,38 @@ async def initialize(connection):
         return await connection.fetchrow('select * from core.synthetic_paper_trial where singleton')
 
 
-async def emit(connection, writer, *, seed=False):
+async def emit(connection, writer, *, seed=False,instrument_id=INSTRUMENT,registered_calendar=False):
     marker = await connection.fetchrow('select * from core.synthetic_paper_trial where singleton')
     if (not marker or marker['database_name'] != await connection.fetchval('select current_database()')
             or marker['data_label'] != LABEL or marker['calendar_version'] != reference_calendar()['version']):
         raise ValueError('Trial identity or reviewed calendar changed')
     now = await connection.fetchval('select clock_timestamp()')
-    bars = closed_bars(now)
+    if instrument_id not in SYNTHETIC_STREAMS:raise ValueError('Unknown predeclared owned synthetic stream')
+    if registered_calendar or instrument_id!=INSTRUMENT:
+        from platforms.data_hub.application.owned_synthetic_history import ensure_metadata,registered_history
+        await ensure_metadata(connection,instrument_id)
+    if registered_calendar:
+        reference=await connection.fetchrow('''select c.* from market.instrument_trading_specs s join market.market_calendars c
+            on c.calendar_id=s.market_calendar_id and c.version=s.market_calendar_version where s.instrument_id=$1
+            and s.effective_from<=clock_timestamp() and (s.effective_to is null or s.effective_to>clock_timestamp())
+            order by s.effective_from desc limit 1''',instrument_id)
+        if reference is None:raise ValueError('Reviewed registered calendar required')
+        sessions=await connection.fetch('''select open_at,close_at,is_trading_day from market.market_calendar_sessions
+            where calendar_id=$1 and calendar_version=$2 order by trading_date,session_no limit 10001''',reference['calendar_id'],reference['version'])
+        if len(sessions)>10000:raise ValueError('Registered calendar exceeds bounded history')
+        calendar={'timezone':reference['timezone'],'effective_to':reference['effective_to'].isoformat() if reference['effective_to'] else None}
+        bars=registered_history(now,sessions,calendar,instrument_id=instrument_id)
+    else:bars = closed_bars(now,instrument_id=instrument_id)
     if seed:
         selected = tuple(bar for bar in bars if bar.close_time <= marker['seed_end'])[-300:]
     else:
         latest = await connection.fetchval("""select last_open_time from market.ingestion_watermarks
-            where provider_id='parquet_replay' and instrument_id=$1 and timeframe='1d'""", INSTRUMENT)
+            where provider_id='parquet_replay' and instrument_id=$1 and timeframe='1d'""", instrument_id)
         if latest is None:
             raise ValueError('Seed must finish before follow mode')
         selected = tuple(bar for bar in bars if bar.close_time > marker['seed_end'] and bar.open_time > latest)[:1]
     batch = await writer.record_bars(asset_class=AssetClass.EQUITY, bars=selected)
-    return {'data_label': LABEL, 'checked_at': now.isoformat(), 'trial_started_at': marker['started_at'].isoformat(),
+    return {'data_label': LABEL,'instrument_id':instrument_id, 'checked_at': now.isoformat(), 'trial_started_at': marker['started_at'].isoformat(),
         'seed': seed, 'emitted_bars': len(selected), 'batch_id': batch,
         'last_close': selected[-1].close_time.isoformat() if selected else None,
         'state': 'EMITTED' if selected else 'WAITING_FOR_REAL_SESSION_CLOSE'}
@@ -121,8 +137,11 @@ async def main():
     action.add_argument('--initialize', action='store_true')
     action.add_argument('--seed', action='store_true')
     action.add_argument('--follow', action='store_true')
+    parser.add_argument('--instruments',nargs='+',choices=tuple(SYNTHETIC_STREAMS),default=[INSTRUMENT])
+    parser.add_argument('--registered-calendar',action='store_true')
+    parser.add_argument('--owned-workflow',action='store_true',help='Allow the explicitly owned, marked loopback workflow lab')
     args = parser.parse_args()
-    url = resolve_database_url(); validate_target(url)
+    url = resolve_database_url(); validate_target(url,allow_workflow=args.owned_workflow)
     connection = await asyncpg.connect(url, command_timeout=10)
     writer = PostgresMarketIngestionRepository(url)
     try:
@@ -132,8 +151,9 @@ async def main():
             return
         while True:
             try:
-                result = await emit(connection, writer, seed=args.seed)
-                print(json.dumps(result, ensure_ascii=False), flush=True)
+                for instrument_id in dict.fromkeys(args.instruments):
+                    result = await emit(connection, writer, seed=args.seed,instrument_id=instrument_id,registered_calendar=args.registered_calendar)
+                    print(json.dumps(result, ensure_ascii=False), flush=True)
             except Exception as error:
                 # Do not print connection strings, market bodies, or exception messages.
                 print(json.dumps({'state': 'FAILED', 'data_label': LABEL, 'error_class': type(error).__name__,

@@ -70,11 +70,12 @@ class PostgresMarketIngestionRepository:
                     external_batch_key,
                 )
                 if existing is not None:
-                    return str(existing)
+                    linked=await connection.fetchval('select count(*) from market.ingestion_batch_events where batch_id=$1::uuid',existing)
+                    if linked==len(bars):return str(existing)
 
-                batch_id = new_uuid7()
+                batch_id = str(existing) if existing else new_uuid7()
                 now = datetime.now(timezone.utc)
-                await connection.execute(
+                if existing is None:await connection.execute(
                     """
                     insert into market.ingestion_batches (
                         batch_id, provider_id, external_batch_key, state, schema_version,
@@ -87,7 +88,7 @@ class PostgresMarketIngestionRepository:
                     len(bars),
                     now,
                 )
-                for bar in bars:
+                for ordinal,bar in enumerate(bars):
                     bar_hash = self._bar_hash(bar)
                     payload = {
                         "ingestion_batch_id": batch_id,
@@ -115,6 +116,14 @@ class PostgresMarketIngestionRepository:
                         aggregate_id=f"{bar.instrument_id}:{bar.timeframe.value}",
                         connection=connection,
                     )
+                    stored=await connection.fetchrow('''select event_id,payload from core.outbox_events where tenant_id=$1::uuid
+                        and aggregate_type='market_bar' and aggregate_id=$2 and event_type='market.raw.normalized.v1' and dedup_key=$3''',
+                        LOCAL_TENANT_ID,f'{bar.instrument_id}:{bar.timeframe.value}',dedup_key)
+                    original=stored['payload'] if isinstance(stored['payload'],dict) else json.loads(stored['payload'])
+                    checksum=hashlib.sha256(json.dumps(original['bar'],ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+                    if checksum!=bar_hash or original['asset_class']!=asset_class.value:raise ValueError('DURABLE_SOURCE_EVENT_CONTENT_DIFFERS')
+                    await connection.execute('''insert into market.ingestion_batch_events(batch_id,ordinal,event_id,bar_hash)
+                        values($1::uuid,$2,$3,$4) on conflict do nothing''',batch_id,ordinal,stored['event_id'],bar_hash)
                     await connection.execute(
                         """
                         insert into market.ingestion_watermarks (
@@ -138,7 +147,7 @@ class PostgresMarketIngestionRepository:
                         bar.open_time,
                         bar.revision,
                     )
-                await connection.execute(
+                if existing is None:await connection.execute(
                     """
                     insert into market.data_quality_reports (
                         report_id, batch_id, instrument_id, timeframe, quality_status
@@ -150,7 +159,7 @@ class PostgresMarketIngestionRepository:
                     bars[-1].timeframe.value,
                     self._quality_status(bars),
                 )
-                await connection.execute(
+                if existing is None:await connection.execute(
                     "update market.ingestion_batches set state = 'SUCCEEDED' where batch_id = $1::uuid",
                     batch_id,
                 )
