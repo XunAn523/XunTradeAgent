@@ -12,6 +12,7 @@ from platforms.data_hub.application.seeded_history import canonical_bar_from_row
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig,execution_hash
 from platforms.workflow_hub.domain.paper_admission import qualification_for_paper
 from platforms.workflow_hub.domain.paper_targets import BUNDLE_PAPER_BROKER,execution_plan,validate_target
+from platforms.workflow_hub.application.paper_controls import execution_control
 
 
 async def scheduled_proof(connection,*,account_id,target_id,binding_id,execution_open,bar_hash):
@@ -43,6 +44,8 @@ async def scheduled_proof(connection,*,account_id,target_id,binding_id,execution
     if (opened.tzinfo is None or not target['accepted_at']<opened or not target['recorded_at']<opened or not target['decision_close']<opened
             or target['accepted_at']<row['effective_from'] or target['accepted_at']<current['valid_from']
             or target['accepted_at']>=current['valid_to']):raise ValueError('WORKFLOW_TARGET_NOT_ACCEPTED_BEFORE_EXECUTION')
+    permitted,_=await execution_control(connection,row['binding_id'],target,opened)
+    if not permitted:raise ValueError('WORKFLOW_EXECUTION_OPEN_WAS_PAUSED')
     fact=await connection.fetchrow('''select * from trading.paper_market_bars where provider_id=$1 and instrument_id=$2
         and timeframe=$3 and open_time=$4''',row['provider_id'],row['instrument_id'],row['timeframe'],opened)
     if fact is None or fact['bar_hash']!=bar_hash or fact['close_time']>current['checked_at']:
@@ -84,7 +87,8 @@ async def freeze_bundle_order(connection,intent,*,account_id,source_type,source_
     previous_open=await connection.fetchval('''select open_at from market.market_calendar_sessions where calendar_id=$1
         and calendar_version=$2 and is_trading_day and trading_date<$3::date order by trading_date desc,session_no desc limit 1''',
         frozen['context']['calendar_id'],frozen['context']['calendar_version'],datetime.fromisoformat(session).date())
-    allow_target=previous_open==target['decision_open']
+    _,fresh=await execution_control(connection,binding['binding_id'],target,bar.open_time)
+    allow_target=previous_open==target['decision_open'] and fresh
     config=ExecutionConfig.model_validate(frozen['configuration'])
     if verify_quantity:
         account,_,_=await ledger.load_account(connection,account_id,bar.instrument_id,session,config)
@@ -107,10 +111,12 @@ async def validate_bundle_fill(connection,row,bar,account,config):
     context=decoded(row['execution_context']);marker=context['workflow_bundle_target']
     if marker['execution_open']!=bar.open_time.isoformat() or marker['execution_bar_hash']!=execution_hash(bar.to_dict()):
         raise ValueError('WORKFLOW_FILL_EXECUTION_SCOPE_CHANGED')
-    _,target,_,exact=await scheduled_proof(connection,account_id=str(row['account_id']),target_id=row['source_id'],
+    binding,target,_,exact=await scheduled_proof(connection,account_id=str(row['account_id']),target_id=row['source_id'],
         binding_id=marker['binding_id'],execution_open=bar.open_time,bar_hash=execution_hash(bar.to_dict()))
     if exact.to_dict()!=bar.to_dict() or target['body_hash']!=marker['target_hash']:
         raise ValueError('WORKFLOW_FILL_TARGET_OR_FACT_CHANGED')
+    _,fresh=await execution_control(connection,binding['binding_id'],target,bar.open_time)
+    if marker['allow_target'] and not fresh:raise ValueError('WORKFLOW_FILL_TARGET_CONTROL_CHANGED')
     plan=execution_plan(account,bar.to_dict(),target,config,allow_target=marker['allow_target'])
     if (plan['state']!='ORDER' or plan['source_type']!=row['source_type'] or plan['side']!=row['side']
             or Decimal(plan['quantity'])!=row['quantity']):raise ValueError('WORKFLOW_FILL_PLAN_CHANGED')

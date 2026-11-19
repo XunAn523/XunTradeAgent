@@ -19,6 +19,7 @@ from platforms.workflow_hub.domain.combinations import components
 from platforms.workflow_hub.domain.paper_admission import qualification_for_paper,PaperAdmissionDenied
 from platforms.workflow_hub.domain.paper_targets import execution_plan,validate_target,BUNDLE_PAPER_BROKER
 from platforms.workflow_hub.domain.role_factors import role_decision
+from platforms.workflow_hub.application.paper_controls import execution_control
 
 
 class BundlePaperRouter:
@@ -110,7 +111,9 @@ class BundlePaperRouter:
             calendar=binding['body']['source_proof']['calendar']
             expected=await connection.fetchval('''select open_at from market.market_calendar_sessions where calendar_id=$1 and calendar_version=$2
                 and is_trading_day and open_at<$3 order by open_at desc limit 1''',calendar['market_calendar_id'],calendar['version'],bar.open_time)
-            plan=execution_plan(account,bar.to_dict(),dict(target),config,allow_target=expected==target['decision_open'])
+            permitted,fresh=await execution_control(connection,binding['binding_id'],target,bar.open_time)
+            plan=execution_plan(account,bar.to_dict(),dict(target),config,allow_target=expected==target['decision_open'] and fresh) if permitted else {
+                'state':'NO_ACTION','reason':'EXECUTION_OPEN_WAS_PAUSED'}
             if plan['state']=='ORDER':
                 quote=decoded(target['body'])['quote']
                 intent=OrderIntent(bar.instrument_id,AssetClass.EQUITY,OrderSide(plan['side']),OrderType.MARKET,Decimal(plan['quantity']),None,None,None,
@@ -168,8 +171,9 @@ class BundlePaperRouter:
             'bar_hash':prepared['bar_hash'],'account':account,'execution':execution,'target':target,'decision_source':'QUANT_STRATEGY',
             'clock_evidence':binding['body'].get('clock_evidence','WALL_CLOCK_ONLY'),'real_alpha_qualified':False,'live_qualified':False,
             'source_event_id':prepared.get('source_event_id'),'correlation_id':prepared.get('correlation_id')}
-        receipt['eligible_runtime_session']=(receipt['clock_evidence']=='WALL_CLOCK_ONLY' and bar.close_time>binding['created_at']
-            and target.get('state') in {'ACCEPTED','RECORDED'} and execution['state']!='BLOCKED')
+        receipt['eligible_runtime_session']=(receipt['clock_evidence']=='WALL_CLOCK_ONLY' and bar.open_time>=binding['created_at']
+            and target.get('state') in {'ACCEPTED','RECORDED'} and execution['state']!='BLOCKED'
+            and execution.get('reason')!='EXECUTION_OPEN_WAS_PAUSED')
         identifier=new_uuid7();checksum=canonical_hash(receipt)
         await connection.execute('''insert into workflow.paper_sessions(session_id,binding_id,open_time,close_time,bar_hash,receipt,receipt_hash)
             values($1::uuid,$2,$3,$4,$5,$6::jsonb,$7)''',identifier,binding['binding_id'],bar.open_time,bar.close_time,prepared['bar_hash'],json.dumps(receipt),checksum)

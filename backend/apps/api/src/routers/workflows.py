@@ -89,6 +89,16 @@ async def get_attribution(run_id: UUID,identifier: UUID,service=Depends(attribut
     return {'attribution':value}
 
 
+@router.post('/{run_id}/paper/{action}')
+async def paper_control(run_id: UUID,action: str,key: str=Header(alias='Idempotency-Key',min_length=8,max_length=160),repo=Depends(repository)):
+    from platforms.workflow_hub.application.paper_controls import BundlePaperControls
+    from platforms.data_hub.domain.data_use import DataUseDeniedError
+    try:value=await BundlePaperControls(repo).execute(str(run_id),action,key)
+    except (ValueError,DataUseDeniedError) as error:raise HTTPException(status_code=409,detail=str(error)) from error
+    if value is None:raise HTTPException(status_code=404,detail='Workflow Paper binding was not found')
+    return {'command':value}
+
+
 @router.post('/{run_id}/{action}')
 async def control(run_id: UUID,action: str,repo=Depends(repository)):
     try:
