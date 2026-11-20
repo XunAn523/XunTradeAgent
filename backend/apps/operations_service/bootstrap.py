@@ -174,7 +174,7 @@ class RuntimeOperations:
                 where table_schema='market' and table_name='range_deliveries' and column_name='last_request_dispatch_id')"""):
                 raise RuntimeSchemaMissing('Apply range recovery migrations')
             if self.pa_workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
-                    array['pa.data_requests','pa.account_bindings','pa.runs','pa.plan_versions','pa.approvals','pa.model_authorizations','pa.model_calls','pa.stage_results']) name"""):
+                    array['pa.data_requests','pa.account_bindings','pa.runs','pa.plan_versions','pa.approvals','pa.model_authorizations','pa.model_calls','pa.stage_results','pa.executions','pa.reconciliations','pa.controls','pa.provisioning']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow B migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null

@@ -74,6 +74,13 @@ class PostgresOutboxRepository:
         if connection is not None and os.getenv('XUNTRADE_STACK_PROFILE','').casefold()=='unified' and event.event_type=='trading.order.changed.v1':
             from platforms.shared.adapters.analytics import AnalyticsStore
             await AnalyticsStore.enqueue_ref(connection,'order',str(event.payload['order_id']),{'event':event.to_dict()})
+            if await connection.fetchval("select to_regclass('pa.reconciliations') is not null"):
+                run_id=await connection.fetchval('''select i.execution_context->'pa_plan'->>'run_id' from trading.orders o
+                    join trading.order_intents i using(order_intent_id) where o.order_id=$1::uuid''',str(event.payload['order_id']))
+                if run_id:
+                    from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository
+                    await DispatchRepository.enqueue_in(connection,'pa-workflow',run_id,'pa-reconcile:'+str(event.event_id),
+                        {'request_id':run_id,'phase':'RECONCILIATION','cause_key':'order:'+str(event.payload['order_id'])+':'+str(event.payload['sequence'])})
 
     async def lease_batch(self, *, worker_id: str,limit: int = 100,lease_seconds: int = 30,max_retries: int=10) -> list[LeasedOutboxEvent]:
         self._limits(lease_seconds,max_retries)

@@ -47,6 +47,8 @@ class PAPlans(DispatchRepository):
                 values($1::uuid,$2::uuid,0,'PA_ORIGINAL',$3::jsonb,$4,$5) returning *''',identifier,run_id,json.dumps(body),plan.identity(),analysis_evidence_hash)
             await c.execute('''update pa.runs set current_plan_id=$2::uuid,state=$3,reason=$4,updated_at=clock_timestamp() where run_id=$1::uuid''',
                 run_id,identifier,'STOPPED' if plan.action=='NO_TRADE' else 'WAITING_APPROVAL','PA_NO_TRADE' if plan.action=='NO_TRADE' else 'PA_CONFIRMATION_REQUIRED')
+            if plan.action=='NO_TRADE':
+                await self.enqueue_in(c,'pa-workflow',run_id,'pa-reconcile-plan:'+identifier,{'request_id':run_id,'phase':'RECONCILIATION','cause_key':'plan:'+identifier})
             return dict(row)
 
     @staticmethod

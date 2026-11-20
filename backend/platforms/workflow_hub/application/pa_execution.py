@@ -46,4 +46,6 @@ class PAExecution:
             receipt|={'plan_id':plan_id,'plan_hash':plan.identity(),'approval_id':str(row['approval_id']),'approval_mode':row['mode'],'data_label':'模拟数据 · 自有合成行情','live_qualified':False}
             await c.execute('insert into pa.executions(plan_id,approval_id,order_id,receipt,receipt_hash) values($1::uuid,$2,$3::uuid,$4::jsonb,$5)',plan_id,row['approval_id'],receipt['order_id'],json.dumps(receipt),canonical_hash(receipt))
             await c.execute("update pa.runs set state='EXECUTING',reason='PA_ORDER_ACCEPTED',updated_at=clock_timestamp() where run_id=$1::uuid",identifier)
+            if plan.action=='CANCEL_ORDER':
+                await repo.enqueue_in(c,'pa-workflow',identifier,'pa-reconcile-cancel:'+plan_id,{'request_id':identifier,'phase':'RECONCILIATION','cause_key':'cancel:'+plan_id})
         return True
