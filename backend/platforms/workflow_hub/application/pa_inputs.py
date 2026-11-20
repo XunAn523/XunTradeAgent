@@ -33,9 +33,9 @@ class PAStart(Contract):
 def wire(value):return json.loads(json.dumps(value,default=str))
 
 
-async def account_context(c,account_id,instrument_id):
-    account=await c.fetchrow('''select a.state,b.available_cash,b.reserved_cash from trading.accounts a join trading.account_balances b using(account_id)
-        where a.account_id=$1::uuid and a.tenant_id=$2::uuid and b.currency='CNY' for update of a,b''',account_id,LOCAL_TENANT_ID)
+async def account_context(c,account_id,instrument_id,*,lock=True):
+    account=await c.fetchrow("""select a.state,b.available_cash,b.reserved_cash from trading.accounts a join trading.account_balances b using(account_id)
+        where a.account_id=$1::uuid and a.tenant_id=$2::uuid and b.currency='CNY'"""+(' for update of a,b' if lock else ''),account_id,LOCAL_TENANT_ID)
     if account is None or account['state']!='ACTIVE':raise ValueError('PA_ACCOUNT_NOT_ACTIVE')
     position=await c.fetchrow('select net_quantity,average_open_price,realized_pnl from trading.positions where account_id=$1::uuid and instrument_id=$2',account_id,instrument_id)
     pending=await c.fetch('''select o.order_id,o.status,i.instrument_id,i.quantity,coalesce(p.filled_quantity,0) as filled_quantity,i.request_hash from trading.orders o join trading.order_intents i using(order_intent_id)

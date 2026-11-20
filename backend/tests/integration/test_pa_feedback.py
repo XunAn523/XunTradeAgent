@@ -9,15 +9,15 @@ from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from tests.integration.test_pa_execution import execution_case,controlled_accept
 from tests.integration.test_kafka_dispatch import dispatch_environment,kafka_delivery
 
-async def audit(f,identifier):
+async def audit(f,identifier,*,cause='CONTROLLED_AUDIT'):
     feedback=PAFeedback(f.pa,f.analytics,f.execution.writer.ledger)
-    task=await f.pa.enqueue('pa-workflow',identifier,'explicit-audit:'+identifier,{'request_id':identifier,'phase':'RECONCILIATION','cause_key':'CONTROLLED_AUDIT'})
+    task=await f.pa.enqueue('pa-workflow',identifier,'explicit-audit:'+identifier+':'+cause,{'request_id':identifier,'phase':'RECONCILIATION','cause_key':cause})
     handlers={'pa-workflow':feedback.execute,'projection':f.analytics.project};errors=[]
     deadline=asyncio.get_running_loop().time()+60
     while asyncio.get_running_loop().time()<deadline:
         if (await f.pa.get(identifier))['state']=='FAILED':raise AssertionError('Unexpected failed run')
         if (await f.pool.fetchval('select state from core.dispatch_tasks where dispatch_id=$1::uuid',task))=='SUCCEEDED':
-            return await f.pool.fetchrow('select * from pa.reconciliations where run_id=$1::uuid and cause_key=$2',identifier,'CONTROLLED_AUDIT')
+            return await f.pool.fetchrow('select * from pa.reconciliations where run_id=$1::uuid and cause_key=$2',identifier,cause)
         await f.pa.recover_due()
         row=await f.pool.fetchrow("select * from core.dispatch_tasks where kind=any($1::text[]) and state in ('PENDING','WAITING') and eligible_at<=clock_timestamp() and (kind='projection' or payload->>'phase'='RECONCILIATION') order by created_at limit 1",list(handlers))
         if row is None:await asyncio.sleep(.05);continue

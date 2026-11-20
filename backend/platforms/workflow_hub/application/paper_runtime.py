@@ -38,16 +38,17 @@ class BundlePaperRuntime:
             fresh=await self.router.authority(c,binding['binding_id'])
             await self.router.write_target(c,fresh,snapshot,rows,values,bar,origin='BOOTSTRAP_SEED_NOT_RUNTIME_SESSION')
 
-    async def reconcile(self,run_id):
+    async def reconcile(self,run_id,*,read_only=False):
         pool=await self.repository.pool()
-        async with pool.acquire() as c,c.transaction():
+        async with pool.acquire() as c,c.transaction(isolation='repeatable_read' if read_only else 'read_committed',readonly=read_only):
             identifier=await c.fetchval('select binding_id from workflow.paper_bindings where run_id=$1::uuid',run_id)
             if identifier is None:return None
             initial=await self.router._binding(c,str(identifier))
-            await resolve_profile(c,initial['provider_id'],'EQUITY')
-            await c.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','workflow-bundle-authority:'+str(initial['bundle_id']))
-            binding=await self.router._binding(c,str(identifier),lock=True)
-            account=await c.fetchrow('select state,base_currency from trading.accounts where account_id=$1 for update',binding['account_id'])
+            if not read_only:
+                await resolve_profile(c,initial['provider_id'],'EQUITY')
+                await c.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','workflow-bundle-authority:'+str(initial['bundle_id']))
+            binding=await self.router._binding(c,str(identifier),lock=not read_only)
+            account=await c.fetchrow('select state,base_currency from trading.accounts where account_id=$1'+(' for update' if not read_only else ''),binding['account_id'])
             if account['state']!='ACTIVE' or account['base_currency']!='CNY':raise ValueError('PAPER_RECONCILIATION_ACCOUNT_INVALID')
             config=ExecutionConfig.model_validate(binding['body']['execution_config'])
             orders=await c.fetch('''select o.order_id,o.broker_id,o.status,o.submitted_at,o.broker_order_id,i.*

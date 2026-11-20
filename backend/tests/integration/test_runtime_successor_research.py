@@ -1,5 +1,6 @@
 """Controlled successor prerequisites exercise research, not elapsed runtime admission."""
 import json
+import asyncio
 from datetime import datetime,timezone
 
 import pytest
@@ -99,6 +100,11 @@ async def test_child_research_retains_formulas_refits_new_train_and_never_reuses
         assert await pool.fetchval('select count(*) from workflow.model_grants')==1
         assert await pool.fetchval('select count(*) from trading.orders')==0
         assert (await f.repo.get_run(original['run_id']))['stage']=='PAPER_RUNNING'
+        await pump_until(f,'ATTRIBUTION')
+        backtest=await f.results.get(child['run_id'],0,'BUNDLE_BACKTEST',include_series=True)
+        assert backtest['projection_state']=='READY' and backtest['body']['series']
+        assert await pool.fetchval("select sum(trial_count) from workflow.backtest_admissions where run_id=$1::uuid and kind='RESEARCH'",child['run_id'])==2
+        assert await pool.fetchval("select count(*) from workflow.backtest_admissions where run_id=$1::uuid and kind='INDEPENDENT'",child['run_id'])==0
 
 
 async def test_controlled_history_cannot_create_runtime_successor(fresh_database_url):
@@ -124,6 +130,12 @@ async def test_successor_transaction_is_idempotent_after_explicit_controlled_evi
     async with technical_pipeline(dispatch_environment,tmp_path) as f:
         await pump_until(f,'PAPER_RUNNING');pool=await f.repo.pool()
         binding=await f.admission.get(f.run['run_id'])
+        # Fresh lab clocks can briefly straddle the immutable qualification's
+        # real valid_from. Wait for authority time; never move its boundary.
+        for attempt in range(40):
+            if await pool.fetchval("select clock_timestamp()>=valid_from+interval '200 milliseconds' and clock_timestamp()<valid_to from workflow.bundle_qualifications where run_id=$1::uuid",f.run['run_id']):break
+            await asyncio.sleep(.05)
+        else:raise AssertionError('CONTROLLED_FIXTURE_CURRENT_QUALIFICATION_REQUIRED')
         selected=await f.independent.selection(f.run['run_id'])
         design=await StudyDesignService(f.repo,f.snapshots).get(f.run['run_id'])
         before=await pool.fetchrow('select * from workflow.model_grants')

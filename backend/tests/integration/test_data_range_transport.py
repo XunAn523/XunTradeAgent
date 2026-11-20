@@ -34,7 +34,8 @@ from apps.operations_service.kafka_observation import observe_kafka
 
 def require_flink():
     root=Path(__file__).resolve().parents[2]
-    path=root/'var/validation/workflow-a-20261119/flink/manifest.json'
+    path=Path(os.getenv('XUNTRADE_TEST_WORKFLOW_FLINK_MANIFEST',str(root/'var/validation/workflow-a-20261119/flink/manifest.json'))).resolve()
+    assert path.is_relative_to((root/'var/validation').resolve())
     if not path.exists():pytest.skip('Requires the separately owned Workflow A Flink lab')
     lab=owned_stack();data=json.loads(path.read_text(encoding='utf-8'))
     assert data['parent_token']==lab['token'] and data['network']==lab['network']
@@ -42,6 +43,10 @@ def require_flink():
         row=json.loads(subprocess.check_output(['docker','inspect',identifier],text=True))[0]
         assert row['Config']['Labels']['xuntrade.workflow-a-flink']==data['token'] and row['State']['Running']
     assert hashlib.sha256((root/'jobs/flink/normalize-bars/target/normalize-bars.jar').read_bytes()).hexdigest()==data['jar_sha256']
+    import httpx
+    with httpx.Client(trust_env=False,timeout=5) as client:
+        response=client.get('http://127.0.0.1:'+str(data['port'])+'/jobs/'+data['job_id'])
+        assert response.status_code==200 and response.json()['state']=='RUNNING','Owned Flink fixture job must be RUNNING before transport acceptance'
     return data
 
 

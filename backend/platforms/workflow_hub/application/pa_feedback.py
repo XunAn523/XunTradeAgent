@@ -7,17 +7,24 @@ from platforms.workflow_hub.domain.paper_reconciliation import financial_replay
 from platforms.workflow_hub.application.pa_inputs import account_context,wire
 from platforms.workflow_hub.application.pa_plans import checked
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
+from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.trading_hub.domain.execution_contracts import ExecutionConfig,execution_hash
 
 class PAFeedback:
     def __init__(self,inputs,analytics,ledger):self.inputs,self.analytics,self.ledger=inputs,analytics,ledger
 
-    async def collect(self,run_id,grant):
+    async def collect(self,run_id,grant=None,*,read_only=False):
         repo=self.inputs
-        async with (await repo.pool()).acquire() as c,c.transaction():
-            await repo.fence(c,str(grant['dispatch_id']),str(grant['lease_token']))
-            run=await repo._run(c,run_id);request=checked(run,'request','request_hash')
-            ctx=await account_context(c,str(run['account_id']),request['instrument_id'])
+        if (read_only and grant is not None) or (not read_only and grant is None):raise ValueError('PA_RECONCILIATION_MODE')
+        async with (await repo.pool()).acquire() as c,c.transaction(isolation='repeatable_read' if read_only else 'read_committed',readonly=read_only):
+            if read_only:
+                run=await c.fetchrow('select * from pa.runs where run_id=$1::uuid and tenant_id=$2::uuid',run_id,LOCAL_TENANT_ID)
+                if run is None:raise ValueError('PA_RUN_NOT_FOUND')
+            else:
+                await repo.fence(c,str(grant['dispatch_id']),str(grant['lease_token']))
+                run=await repo._run(c,run_id)
+            request=checked(run,'request','request_hash')
+            ctx=await account_context(c,str(run['account_id']),request['instrument_id'],lock=not read_only)
             rules=await c.fetchval("select rules from trading.paper_execution_profiles where account_id=$1 and state='ACTIVE'",run['account_id'])
             config=ExecutionConfig.model_validate(decoded(rules))
             orders=await c.fetch('''select o.order_id,o.broker_id,o.status,o.submitted_at,o.broker_order_id,i.* from trading.orders o

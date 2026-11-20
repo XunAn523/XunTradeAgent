@@ -136,6 +136,5 @@ async def test_controlled_future_range_waits_for_ch_preserves_prefix_and_seeds_n
                 await pool.execute('delete from workflow.future_inputs where run_id=$1::uuid',child['run_id'])
         finally:
             observer.cancel()
-            try:await observer
-            except asyncio.CancelledError:pass
+            await asyncio.gather(observer,return_exceptions=True)
             await publisher.close();await delivery.close();await ranges.close();await reader.close()

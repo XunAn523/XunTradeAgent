@@ -108,12 +108,13 @@ class PostgresPaperLedger:
             bundle=await connection.fetchval('select bundle_id from workflow.paper_bindings where binding_id=$1::uuid',marker['binding_id'])
             if bundle is None:raise ValueError('WORKFLOW_PAPER_BINDING_NOT_FOUND')
             await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','workflow-bundle-authority:'+str(bundle))
+        session=await paper_session(connection,bar,context)
         if context.get('pa_plan') and row['source_type']!='PROTECTION':
             # Execution/revocation take policy before account/order locks. Keep
             # matching in the same order, including cancellation FK checks.
+            # Source profile comes first, as in the closed-bar dispatcher.
             from platforms.workflow_hub.application.pa_order_context import lock_policy
             await lock_policy(connection,context['pa_plan']['plan_id'])
-        session=await paper_session(connection,bar,context)
         account_row=await connection.fetchrow("select state,base_currency from trading.accounts where account_id=$1::uuid and tenant_id=$2::uuid for update",row['account_id'],LOCAL_TENANT_ID)
         if account_row is None or account_row['state']!='ACTIVE' or account_row['base_currency']!='CNY':
             raise ValueError('PAPER_ACCOUNT_NOT_ACTIVE')

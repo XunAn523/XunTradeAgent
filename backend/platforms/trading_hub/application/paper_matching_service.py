@@ -80,6 +80,17 @@ class PostgresPaperMatchingService:
         count=0
         for account in accounts:
             account_id=account['account_id']
+            # Source-profile authority is already held for this transaction.
+            # Native PA acceptance takes that same lock, so its frozen policy
+            # set cannot grow while we acquire policies before the account.
+            # This also protects the outer _protect -> ordinary-fill path.
+            pending=await connection.fetch('''select i.execution_context from trading.order_intents i join trading.orders o using(order_intent_id)
+                where i.account_id=$1 and i.source_type='AGENT' and o.status in ('ACCEPTED','PARTIALLY_FILLED') limit 10001''',account_id)
+            if len(pending)>10000:raise ValueError('PAPER_MATCHING_ORDER_RESOURCE_LIMIT')
+            plans=[decoded(row['execution_context'])['pa_plan']['plan_id'] for row in pending if decoded(row['execution_context']).get('pa_plan')]
+            if plans:
+                policies=await connection.fetch('select distinct policy_id from pa.approvals where plan_id=any($1::uuid[]) and policy_id is not null order by policy_id',plans)
+                for policy in policies:await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','pa-policy:'+str(policy['policy_id']))
             await connection.fetchrow('select account_id from trading.accounts where account_id=$1::uuid and tenant_id=$2::uuid for update',account_id,LOCAL_TENANT_ID)
             fills,protected=await self._protect(connection,account_id,bar,previous_close)
             count+=fills

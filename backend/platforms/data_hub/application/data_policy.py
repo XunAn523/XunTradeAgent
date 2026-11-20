@@ -5,6 +5,17 @@ from platforms.data_hub.domain.data_use import DataUse, POLICY_VERSION, source_p
 from platforms.shared.kernel.ids import new_uuid7
 
 
+async def read_profile(connection: Any, provider_id: str, asset_class: str) -> dict | None:
+    row = await connection.fetchrow("""
+        select dp.*, pd.state as provider_state,clock_timestamp() as authorization_checked_at from market.data_profiles dp
+        join market.provider_definitions pd using (provider_id)
+        where dp.provider_id=$1 and dp.asset_class=$2
+          and dp.effective_from <= now() and (dp.effective_to is null or dp.effective_to > now())
+        order by effective_from desc, profile_version desc limit 1
+    """, provider_id, asset_class)
+    return dict(row) if row is not None else None
+
+
 async def resolve_profile(connection: Any, provider_id: str, asset_class: str) -> dict:
     policy = source_policy(provider_id)
     await connection.execute("""
@@ -13,13 +24,7 @@ async def resolve_profile(connection: Any, provider_id: str, asset_class: str) -
     """, provider_id, "REPLAY" if provider_id == "parquet_replay" else "PUBLIC", policy.quality_tier)
     # Serialize default creation; the database unique key also protects concurrency.
     await connection.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", f"profile:{provider_id}:{asset_class}")
-    row = await connection.fetchrow("""
-        select dp.*, pd.state as provider_state,clock_timestamp() as authorization_checked_at from market.data_profiles dp
-        join market.provider_definitions pd using (provider_id)
-        where dp.provider_id=$1 and dp.asset_class=$2
-          and dp.effective_from <= now() and (dp.effective_to is null or dp.effective_to > now())
-        order by effective_from desc, profile_version desc limit 1
-    """, provider_id, asset_class)
+    row = await read_profile(connection, provider_id, asset_class)
     if row is not None:
         return dict(row)
     await connection.execute("""

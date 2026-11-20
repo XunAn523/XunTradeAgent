@@ -16,6 +16,8 @@ async def test_reconciliation_replays_actual_ledger_and_excludes_fixture_dates(b
     try:
         for index in range(3):assert (await process(f,index))['state']=='SUCCEEDED'
         report=await service.reconcile(f.run_id)
+        readonly=await service.reconcile(f.run_id,read_only=True)
+        assert readonly['financial']==report['financial'] and readonly['sessions']==report['sessions']
         assert len(report['financial']['points'])==3 and report['financial']['fill_count']>=1
         assert Decimal(report['financial']['cash'])==await f.pool.fetchval('select available_cash from trading.account_balances where account_id=$1::uuid',f.account_id)
         result=await service.execute({'run_id':f.run_id,'generation':0})
