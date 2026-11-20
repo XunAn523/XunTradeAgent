@@ -89,7 +89,8 @@ class ProposalService:
                     return StageResult(disposition='WAIT',reason='MODEL_ALREADY_QUEUED')
                 budget=await budget_for(connection,context['run_id'],lock=True)
                 if budget is None:return StageResult(disposition='WAIT',reason='MODEL_BUDGET_REQUIRED')
-                count=await connection.fetchval('select count(*) from workflow.model_calls where grant_id=$1',budget['grant_id'])
+                from platforms.workflow_hub.application.campaign_budget import model_request_count
+                count=await model_request_count(connection,budget['grant_id'])
                 reservation=request_reservation()
                 if (count>=min(design['plan']['limits']['model_requests'],budget['max_model_requests']) or budget['provider_id']!=self.provider.provider_id
                         or budget['committed_cny']+budget['reserved_cny']+reservation>budget['authorized_cny']):

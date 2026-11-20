@@ -25,6 +25,14 @@ class WorkflowEvidence:
                     where m.grant_id=g.grant_id) as backtests
                 from workflow.campaign_members m join workflow.model_grants g using(grant_id)
                 join workflow.model_campaigns p using(grant_id) where m.run_id=$1::uuid''',run_id)
+            if budget:
+                budget=dict(budget)
+                if await c.fetchval("select to_regclass('pa.model_authorizations') is not null"):
+                    extra=await c.fetchrow('''select count(*) as activities,(select count(*) from pa.model_calls where grant_id=m.grant_id) as calls
+                        from workflow.campaign_members m join pa.model_authorizations p using(grant_id) where m.run_id=$1::uuid group by m.grant_id''',run_id)
+                    budget['pa_activities']=extra['activities'] if extra else 0
+                    budget['pa_model_calls']=extra['calls'] if extra else 0
+                    budget['activities']+=budget['pa_activities'];budget['model_calls']+=budget['pa_model_calls']
             calls=await c.fetch('''select call_id,generation,provider_id,model,origin,state,cost_upper_cny,usage,error_code,created_at
                 from workflow.model_calls where run_id=$1::uuid order by generation''',run_id)
             results=await c.fetch('''select r.result_id,r.generation,r.kind,r.metadata,r.metadata_hash,r.result_hash,p.state as projection_state

@@ -54,11 +54,13 @@ def validate_decision(
     snapshot: AnalysisSnapshot,
     diagnosis: dict[str, Any],
     payload: dict[str, Any],
+    *,account_context:dict|None=None,
 ) -> dict[str, object]:
     """Enforce PA-style price, stop, target, risk/reward and trace invariants."""
     errors: list[str] = []
     action = payload.get("trade_action")
-    if action not in _ACTIONS:
+    managed={'REDUCE_LONG','EXIT_LONG','CANCEL_ORDER'} if account_context is not None else set()
+    if action not in _ACTIONS|managed:
         errors.append("trade_action is invalid")
     if payload.get("order_kind") not in _ORDER_KINDS:
         errors.append("order_kind is invalid")
@@ -101,6 +103,14 @@ def validate_decision(
             errors.append("NO_TRADE requires null entry/stop and no take-profit prices")
         if protection_mode != "NO_STOP":
             errors.append("NO_TRADE requires protection_mode=NO_STOP")
+    elif action in managed:
+        quantity=_decimal(account_context.get('quantity'))
+        if action=='CANCEL_ORDER':
+            pending={item['order_id'] for item in account_context.get('pending_orders',[])}
+            if payload.get('cancel_order_id') not in pending or entry is not None:errors.append('cancel requires an owned pending order and null entry')
+        elif quantity is None or quantity<=0 or payload.get('side')!='SELL' or entry is None:
+            errors.append('long exit requires an owned long position, SELL and entry reference')
+        if stop is not None or take_profits or protection_mode!='NO_STOP':errors.append('position management cannot open short protection')
     elif entry is None:
         errors.append("a trading action requires entry_price")
     else:

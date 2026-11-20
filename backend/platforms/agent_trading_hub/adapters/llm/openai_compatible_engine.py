@@ -184,11 +184,15 @@ class OpenAICompatibleTwoStageEngine:
                 ],
             },
         }
+        if context.account_context is not None:
+            system+=' This is an owned long-only Paper account. Never propose ENTER_SHORT. Existing protection is managed by the server. Use REDUCE_LONG or EXIT_LONG only for an existing long position; CANCEL_ORDER must reference an existing pending order. All results remain candidates requiring server approval.'
+            request['required_json'].update(trade_action='NO_TRADE|ENTER_LONG|REDUCE_LONG|EXIT_LONG|CANCEL_ORDER',
+                order_kind='NO_TRADE|LIMIT|MARKET',cancel_order_id='owned pending order id|null',position_effect='OPEN|REDUCE|CLOSE|NONE')
         return await self._run_stage(
             stage="stage2",
             system=system,
             request=request,
-            validator=lambda payload: validate_decision(snapshot, diagnosis, payload),
+            validator=lambda payload: validate_decision(snapshot, diagnosis, payload,account_context=context.account_context),
             on_progress=on_progress,
         )
 

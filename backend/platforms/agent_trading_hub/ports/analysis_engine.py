@@ -26,6 +26,7 @@ class IncrementalAnalysisContext:
     strategy_context: tuple[str, ...] = ()
     strategy_definitions: tuple[dict[str, Any], ...] = ()
     experience_entries: tuple[dict[str, Any], ...] = ()
+    account_context: dict[str,Any]|None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -36,6 +37,7 @@ class IncrementalAnalysisContext:
             "strategy_context": list(self.strategy_context),
             "strategy_definitions": list(self.strategy_definitions),
             "experience_entry_count": len(self.experience_entries),
+            **({'account_context':self.account_context} if self.account_context is not None else {}),
         }
 
 
