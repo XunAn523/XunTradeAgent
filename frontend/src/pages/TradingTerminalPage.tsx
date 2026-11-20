@@ -29,6 +29,7 @@ import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentA
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import { useRequestScope } from '../hooks/useRequestScope';
 import { useSerialPolling } from '../hooks/useSerialPolling';
+import PAWorkflowPanel from '../components/PAWorkflowPanel';
 
 const timeframeOptions: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
 
@@ -609,6 +610,7 @@ export default function TradingTerminalPage() {
 
   return <section className="terminal-page">
     <header className="route-title"><h2>交易终端</h2></header>
+    <PAWorkflowPanel compact />
     <div className="terminal-toolbar">
       <div className="terminal-toolbar__group terminal-toolbar__group--search">
         <MarketInstrumentAutocomplete

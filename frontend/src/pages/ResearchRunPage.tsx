@@ -40,6 +40,7 @@ import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisp
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import { useRequestScope } from '../hooks/useRequestScope';
 import { terminalRunStates, useAgentRunWatcher } from '../hooks/useAgentRunWatcher';
+import PAWorkflowPanel from '../components/PAWorkflowPanel';
 
 type StageKey = 'diagnosis' | 'decision';
 type LiveTurnTab = 'progress' | 'output' | 'evidence';
@@ -549,6 +550,7 @@ export default function ResearchRunPage() {
       </div>
 
       {replaySelection && <p className="research-replay-banner" data-testid="research-replay-banner" role="status">模拟数据 · 内置 600519 回放，仅用于研究功能验证。</p>}
+      <PAWorkflowPanel />
       <div className="research-layout research-layout--workbench">
         <main className="research-analysis-pane">
           <header className="research-analysis-pane__header">

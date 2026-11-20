@@ -3,7 +3,7 @@ from datetime import datetime
 import json
 from typing import Literal
 from uuid import UUID
-from pydantic import Field
+from pydantic import Field,model_validator
 from platforms.factor_hub.domain.mining_contracts import Contract,canonical_hash
 from platforms.data_hub.domain.data_use import DataUse
 from platforms.data_hub.domain.range_delivery import RangeRequest
@@ -23,6 +23,11 @@ class PAStart(Contract):
     quantity:int=Field(default=100,ge=100,le=10000,strict=True)
     approval_mode:Literal['HUMAN_CONFIRMED','AUTO']='HUMAN_CONFIRMED'
     policy_id:UUID|None=None
+
+    @model_validator(mode='after')
+    def ordinary_lot(self):
+        if self.quantity%100:raise ValueError('PA_REQUEST_LOT_REQUIRED')
+        return self
 
 
 def wire(value):return json.loads(json.dumps(value,default=str))
@@ -65,6 +70,16 @@ class PAInputs(PAPlans):
                 return dict(old)
             binding=await c.fetchrow('select * from pa.account_bindings where account_id=$1::uuid and tenant_id=$2::uuid',str(request.account_id),LOCAL_TENANT_ID)
             if binding is None or binding['state']!='ACTIVE' or binding['instrument_id']!=request.instrument_id or binding['provider_id']!='parquet_replay':raise ValueError('PA_EXPLICIT_ACCOUNT_SCOPE_REQUIRED')
+            if request.policy_id:
+                from platforms.workflow_hub.domain.pa_plans import PAAutoPolicy
+                policy=await c.fetchrow('select * from pa.auto_policies where policy_id=$1 and account_id=$2::uuid',request.policy_id,str(request.account_id))
+                if policy is None:raise ValueError('PA_AUTO_POLICY_UNAVAILABLE')
+                scope=PAAutoPolicy.model_validate(checked(policy,'body','policy_hash'));proof=checked(policy,'qualification','qualification_hash')
+                if (await c.fetchval('select exists(select 1 from pa.policy_revocations where policy_id=$1)',request.policy_id)
+                        or scope.valid_until<=await c.fetchval('select clock_timestamp()') or scope.instrument_id!=request.instrument_id
+                        or scope.model_configuration_hash!=model['configuration_hash'] or scope.prompt_version!=model['prompt_version']
+                        or proof.get('scope')!='SYNTHETIC_PAPER_ONLY' or proof.get('passed') is not True or proof.get('live_qualified') is not False):raise ValueError('PA_AUTO_POLICY_SCOPE_OR_QUALIFICATION')
+                if await c.fetchval('select count(*) from pa.approvals where policy_id=$1',request.policy_id)>=scope.maximum_plans:raise ValueError('PA_AUTO_POLICY_QUOTA')
             identifier=new_uuid7()
             await c.execute('''insert into pa.data_requests(request_id,tenant_id,idempotency_key,request,request_hash,account_id,state)
                 values($1::uuid,$2::uuid,$3,$4::jsonb,$5,$6::uuid,'QUEUED')''',identifier,LOCAL_TENANT_ID,key,json.dumps(body),checksum,str(request.account_id))
@@ -127,9 +142,11 @@ class PAInputs(PAPlans):
                 and d.is_trading_day and d.close_at<=clock_timestamp()''',run['request']['instrument_id'])
             if latest is None or latest!=datetime.fromisoformat(rows[-1]['close_time']):raise ValueError('PA_D0_LATEST_CLOSED_SESSION_REQUIRED')
         bars=tuple(canonical_bar_from_row(row) for row in rows)
-        now=await (await self.pool()).fetchval('select clock_timestamp()')
+        # The model request is immutable across a charged-stage replay. Current
+        # wall-clock freshness is checked above, outside this frozen timestamp.
+        observed=run['created_at']
         profile=AnalysisSourceProfile('parquet_replay','REPLAY_DECISION',AnalysisMode.REPLAY_DECISION,Replayability.REPLAYABLE,
             frozenset({RunMode.PAPER}),False,False,True)
         return run,AnalysisSnapshot(str(run['snapshot_id']),run['snapshot_hash'],canonical_hash(rows),profile,bars[-1].instrument_id,
-            'EQUITY','CN.SSE','1d',bars[-1].close_time,now,'FROZEN_D0','AVAILABLE',bars[-1].source.mapping_version,bars[-1].source.transformer_version,bars,
+            'EQUITY','CN.SSE','1d',bars[-1].close_time,observed,'FROZEN_D0','AVAILABLE',bars[-1].source.mapping_version,bars[-1].source.transformer_version,bars,
             fixture_version='OWNED_SYNTHETIC_D0_PA_V1',artifact_sha256=run['snapshot_hash'])

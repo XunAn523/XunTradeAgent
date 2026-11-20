@@ -67,7 +67,7 @@ async def test_pa_data_to_two_stage_plan_via_actual_kafka(dispatch_environment,t
             try:await worker.process(record)
             finally:await worker.repository.close()
             assert not errors,errors
-        else:raise AssertionError([dict(r) for r in await pool.fetch('select kind,state,last_failure_class from core.dispatch_tasks')])
+        else:raise AssertionError([dict(r) for r in await pool.fetch('select kind,state,last_error from core.dispatch_tasks')])
         assert run['state']==('STOPPED' if action=='NO_TRADE' else 'WAITING_APPROVAL')
         assert provider.calls==['DIAGNOSIS','DECISION']
         assert await pool.fetchval('select count(*) from pa.stage_results')==2
