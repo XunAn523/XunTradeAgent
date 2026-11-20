@@ -89,9 +89,9 @@ async def test_pa_execution_rechecks_current_authority(execution_case,reason,mon
     with pytest.raises(ValueError):await f.execution.execute(grant)
     assert await f.pool.fetchval('select count(*) from trading.orders')==0
 
-async def controlled_accept(f,*,action='ENTER_LONG',quantity='200',bar=None,cancel_order_id=None,stop_distance='1'):
+async def controlled_accept(f,*,action='ENTER_LONG',quantity='200',bar=None,cancel_order_id=None,stop_distance='1',policy_id=None):
     bar=bar or f.bars[-3];identifier,plan,plan_id=await f.create(bar=bar,action=action,quantity=quantity,cancel_order_id=cancel_order_id,stop_distance=stop_distance)
-    await f.pa.approve(identifier,plan.identity(),'controlled-accept:'+plan_id)
+    await f.pa.approve(identifier,plan.identity(),'controlled-accept:'+plan_id,policy_id=policy_id)
     quote=QuoteSnapshot('parquet_replay',bar.instrument_id,bar.timeframe,bar.close,bar.close_time,canonical_hash(bar.to_dict()))
     intent=OrderIntent(bar.instrument_id,AssetClass.EQUITY,OrderSide.BUY if action=='ENTER_LONG' else OrderSide.SELL,OrderType.MARKET,plan.quantity,None,plan.stop_loss_price,plan.take_profit_price,TimeInForce.GTC,quote,'pa-plan:'+plan_id)
     async with f.pool.acquire() as c,c.transaction():

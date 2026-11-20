@@ -212,6 +212,12 @@ class PostgresPaperLedger:
         if row['side']=='BUY' and (suppress_buy or await connection.fetchval("select exists(select 1 from trading.protective_exit_rules where account_id=$1::uuid and instrument_id=$2 and state='EXIT_PENDING')",row['account_id'],bar.instrument_id)):
             price_reason='PROTECTION_EXIT_PRIORITY' if suppress_buy else 'PROTECTION_EXIT_PENDING'
             price=None
+        risk_check=None;risk_denial=None
+        if price is not None and context.get('pa_plan') and row['source_type']=='AGENT' and row['side']=='BUY':
+            from platforms.workflow_hub.application.pa_order_context import check_fill_risk
+            risk_check=await check_fill_risk(connection,row,price,fee_state,filled,config)
+            if risk_check and not risk_check['allowed']:
+                risk_denial=risk_check['reason'];price_reason=risk_denial;price=None
         if price is not None:
             quantity=affordable_buy(account.cash,desired,price,config,progress=fee_state) if row['side']=='BUY' else sellable_quantity(desired,account,config)
             if not quantity:
@@ -228,6 +234,7 @@ class PostgresPaperLedger:
             'session':session,'requested_remaining':str(wanted),'quantity':'0','fees':'0','reason':price_reason,
             'execution_at':bar.open_time.isoformat() if timing=='OPEN' else None,'timing':timing,
             'previous_close':str(previous_close) if previous_close is not None else None}
+        if risk_check is not None:receipt['pa_risk_check']=risk_check
         next_account=account
         updated_fee=fee_state
         fill_id=None
@@ -250,10 +257,10 @@ class PostgresPaperLedger:
         if fill_id:
             await self._change(connection,order_id,state,'order.filled' if state=='FILLED' else 'order.partially_filled',
                 {'fill_id':fill_id,**receipt},bar.close_time)
-        cancel=(row['time_in_force']=='DAY' or (row['side']=='SELL' and next_account.quantity==0)) and filled<number(row['quantity'])
+        cancel=(bool(risk_denial) or row['time_in_force']=='DAY' or (row['side']=='SELL' and next_account.quantity==0)) and filled<number(row['quantity'])
         if cancel:
             state='CANCELLED'
-            await self._change(connection,order_id,state,'order.cancelled',{'reason':'DAY_REMAINDER' if row['time_in_force']=='DAY' else 'POSITION_EXHAUSTED',
+            await self._change(connection,order_id,state,'order.cancelled',{'reason':risk_denial or ('DAY_REMAINDER' if row['time_in_force']=='DAY' else 'POSITION_EXHAUSTED'),
                 'unfilled_quantity':str(number(row['quantity'])-filled)},bar.close_time)
         if row['side']=='SELL' and quantity:
             await self._sync_protection(connection,row,bar)

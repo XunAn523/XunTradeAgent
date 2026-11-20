@@ -8,6 +8,15 @@ from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
 from platforms.trading_hub.application.paper_execution_context import freeze_paper_context
 from platforms.trading_hub.domain.execution_contracts import execution_hash
+from platforms.workflow_hub.domain.pa_execution_risk import HARD_NOTIONAL,HARD_STOP_RISK,entry_risk
+
+async def risk_limits(c,row,plan):
+    notional,loss=HARD_NOTIONAL,HARD_STOP_RISK
+    if row['policy_id']:
+        stored=await c.fetchrow('select * from pa.auto_policies where policy_id=$1',row['policy_id'])
+        policy=PAAutoPolicy.model_validate(checked(stored,'body','policy_hash'))
+        notional=min(notional,policy.maximum_notional);loss=min(loss,policy.maximum_loss)
+    return {'version':'pa-risk-authority-v1','maximum_notional':str(notional),'maximum_loss':str(loss),'approved_quantity':str(plan.quantity)}
 
 async def authority(c,plan_id):
     row=await c.fetchrow('''select p.*,r.account_id,r.current_plan_id,r.state as run_state,r.account_context,r.account_context_hash,
@@ -47,6 +56,7 @@ async def freeze_pa_order(c,intent,*,account_id,source_type,source_id,request):
         raise ValueError('PA_ORDER_DIFFERS_FROM_APPROVED_PLAN')
     frozen['context']['pa_plan']={'version':'pa-approved-order-v1','run_id':str(row['run_id']),'plan_id':str(row['plan_id']),
         'plan_hash':row['plan_hash'],'approval_id':str(row['approval_id']),'mode':row['mode']}
+    frozen['context']['pa_plan']['risk_authority']=await risk_limits(c,row,plan)
     frozen['context_hash']=execution_hash(frozen['context'])
     return frozen
 
@@ -62,3 +72,15 @@ async def fill_denial(c,row,bar):
         if bar.open<=plan.stop_loss_price:return 'PA_ENTRY_ALREADY_BELOW_STOP'
         if plan.order_type=='MARKET' and abs(bar.open/plan.reference_price-1)>Decimal('.005'):return 'PA_ENTRY_PRICE_DRIFT_RECONFIRM'
     return None
+
+async def check_fill_risk(c,row,price,progress,filled,config):
+    marker=decoded(row['execution_context']).get('pa_plan')
+    if not marker or row['source_type']!='AGENT' or row['side']!='BUY':return None
+    approved,plan=await authority(c,marker['plan_id'])
+    if plan.action!='ENTER_LONG' or row['quantity']!=plan.quantity or row['stop_loss_price']!=plan.stop_loss_price:raise ValueError('PA_FILL_RISK_PLAN_CHANGED')
+    limits=await risk_limits(c,approved,plan)
+    # Old accepted orders inherit the immutable approval's stricter limits;
+    # their frozen execution context is never rewritten by this upgrade.
+    if marker.get('risk_authority') is not None and marker['risk_authority']!=limits:raise ValueError('PA_FILL_RISK_AUTHORITY_CHANGED')
+    return entry_risk(quantity=plan.quantity,filled_quantity=filled,price=price,stop=plan.stop_loss_price,progress=progress,config=config,
+        maximum_notional=limits['maximum_notional'],maximum_loss=limits['maximum_loss'])
