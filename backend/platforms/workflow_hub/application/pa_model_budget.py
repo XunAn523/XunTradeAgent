@@ -4,7 +4,7 @@ from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.adapters.postgres.dispatch_repository import DispatchRepository,decoded
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY,request_reservation,usage_upper
-from platforms.workflow_hub.application.campaign_budget import budget_for
+from platforms.workflow_hub.application.campaign_budget import budget_for,activity_count,model_request_count
 from platforms.workflow_hub.application.pa_plans import checked
 from platforms.agent_trading_hub.adapters.llm.http_transport import decode_json_object
 
@@ -27,7 +27,7 @@ class PAModelBudget(DispatchRepository):
         if old:
             if old['grant_id']!=budget['grant_id'] or old['authority_hash']!=proof:raise ValueError('PA_MODEL_AUTHORITY_CANNOT_RESET')
             return str(old['grant_id'])
-        count=await c.fetchval('select (select count(*) from workflow.campaign_members where grant_id=$1)+(select count(*) from pa.model_authorizations where grant_id=$1)',budget['grant_id'])
+        count=await activity_count(c,budget['grant_id'])
         limit=budget['max_runs']
         if await c.fetchval("select to_regclass('pa.activity_extensions') is not null"):limit=await c.fetchval('select pa.activity_limit($1)',budget['grant_id'])
         if count>=limit:raise ValueError('PA_CAMPAIGN_ACTIVITY_LIMIT')
@@ -61,7 +61,7 @@ class PAModelBudget(DispatchRepository):
                 if previous['state']=='IN_FLIGHT':await c.execute("update pa.model_calls set state='UNKNOWN',error_code='PA_INTERRUPTED_UNKNOWN',completed_at=clock_timestamp() where call_id=$1",previous['call_id'])
                 denied=True
             else:
-                count=await c.fetchval('select (select count(*) from workflow.model_calls where grant_id=$1)+(select count(*) from pa.model_calls where grant_id=$1)',authority['grant_id'])
+                count=await model_request_count(c,authority['grant_id'])
                 reserve=request_reservation()
                 if count>=authority['max_model_requests'] or authority['committed_cny']+authority['reserved_cny']+reserve>authority['authorized_cny']:raise ValueError('PA_MODEL_BUDGET_EXHAUSTED')
                 call_id=new_uuid7()

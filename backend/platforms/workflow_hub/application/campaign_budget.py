@@ -16,6 +16,13 @@ async def model_request_count(connection,grant_id):
     return count
 
 
+async def activity_count(connection,grant_id):
+    count=await connection.fetchval('select count(*) from workflow.campaign_members where grant_id=$1',grant_id)
+    if await connection.fetchval("select to_regclass('pa.model_authorizations') is not null"):
+        count+=await connection.fetchval('select count(*) from pa.model_authorizations where grant_id=$1',grant_id)
+    return count
+
+
 class CampaignBudget:
     def __init__(self,repository):self.repository=repository
 
@@ -60,9 +67,8 @@ class CampaignBudget:
                     or metadata.get('real_alpha_qualified') is not False or metadata.get('live_qualified') is not False):
                 raise WorkflowConflict('Reconciled actual runtime evidence is required')
         sequence=await c.fetchval('select coalesce(max(sequence),-1)+1 from workflow.campaign_members where grant_id=$1',grant_id)
-        pa_count=(await c.fetchval('select count(*) from pa.model_authorizations where grant_id=$1',grant_id)
-            if await c.fetchval("select to_regclass('pa.model_authorizations') is not null") else 0)
-        if sequence+pa_count>=campaign['max_runs']:raise WorkflowConflict('Campaign activity limit exhausted')
+        if sequence>=campaign['max_runs'] or await activity_count(c,grant_id)>=campaign['max_runs']:
+            raise WorkflowConflict('Campaign activity limit exhausted')
         try:
             row=await c.fetchrow('''insert into workflow.campaign_members(run_id,grant_id,parent_run_id,sequence,purpose,evidence_hash,feedback_result_id)
                 values($1::uuid,$2,$3::uuid,$4,$5,$6,$7::uuid) returning *''',run_id,grant_id,parent_run_id,sequence,purpose,evidence_hash,feedback_result_id)

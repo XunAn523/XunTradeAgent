@@ -5,7 +5,7 @@ from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
 from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.adapters.research_results import ResearchResults
-from platforms.workflow_hub.application.campaign_budget import CampaignBudget,budget_for
+from platforms.workflow_hub.application.campaign_budget import CampaignBudget,budget_for,activity_count,model_request_count
 from platforms.workflow_hub.application.refinement_plans import role_result
 from platforms.workflow_hub.domain.contracts import WorkflowRequest
 from platforms.workflow_hub.domain.model_proposals import request_reservation
@@ -71,10 +71,10 @@ class RuntimeSuccessors:
                 return str(previous['child_run_id']),None
             budget=await budget_for(c,context['run_id'],lock=True)
             if budget is None:return None,'RUNTIME_SUCCESSOR_MODEL_AUTHORITY_REQUIRED'
-            count=await c.fetchval('select count(*) from workflow.campaign_members where grant_id=$1',budget['grant_id'])
+            count=await activity_count(c,budget['grant_id'])
             if count>=budget['max_runs']:return None,'RUNTIME_SUCCESSOR_ACTIVITY_LIMIT'
             if action['action']=='FACTOR_SEARCH':
-                calls=await c.fetchval('select count(*) from workflow.model_calls where grant_id=$1',budget['grant_id'])
+                calls=await model_request_count(c,budget['grant_id'])
                 if (calls>=budget['max_model_requests'] or budget['committed_cny']+budget['reserved_cny']+request_reservation()>budget['authorized_cny']):
                     return None,'RUNTIME_SUCCESSOR_MODEL_BUDGET_EXHAUSTED'
             child=await repo.create_in(c,WorkflowRequest(instrument_id=context['request'].instrument_id,mode='synthetic_paper',

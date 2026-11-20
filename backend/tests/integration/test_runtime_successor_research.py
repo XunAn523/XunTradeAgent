@@ -112,7 +112,8 @@ async def test_controlled_history_cannot_create_runtime_successor(fresh_database
     finally:await service.close();await repo.close()
 
 
-async def test_successor_transaction_is_idempotent_after_explicit_controlled_evidence_prerequisite(dispatch_environment,tmp_path,monkeypatch):
+@pytest.mark.parametrize('resource',['available','activities','requests'])
+async def test_successor_transaction_is_idempotent_after_explicit_controlled_evidence_prerequisite(dispatch_environment,tmp_path,monkeypatch,resource):
     """Substitute upstream proof only; this is not actual-date acceptance."""
     from platforms.workflow_hub.application.runtime_feedback import RuntimeFeedbackService
     from platforms.workflow_hub.domain.contracts import Stage
@@ -153,10 +154,54 @@ async def test_successor_transaction_is_idempotent_after_explicit_controlled_evi
         task=await pool.fetchval("select dispatch_id from core.dispatch_tasks where kind='projection' and aggregate_id=$1",contrast['projection_id'])
         worker,_=await kafka_delivery(dispatch_environment,'projection',str(task),f.results.analytics.project);await worker.repository.close()
         plan={**dict(await pool.fetchrow('select * from workflow.runtime_feedback_plans where run_id=$1::uuid',f.run['run_id'])),'body':plan_body}
+        if resource!='available':
+            from platforms.workflow_hub.application.pa_accounts import provision
+            from platforms.workflow_hub.application.pa_plans import PAPlans
+            from platforms.workflow_hub.application.pa_model_budget import PAModelBudget
+            from platforms.workflow_hub.application.pa_inputs import account_context
+            from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
+            from platforms.shared.kernel.ids import new_uuid7
+            from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY
+            pa=PAPlans(dispatch_environment)
+            try:
+                account=await provision(pa,'EQUITY:CN.SSE:600519','controlled-counter-only-pa')
+                async with pool.acquire() as c,c.transaction():ctx=await account_context(c,account,'EQUITY:CN.SSE:600519')
+                for index in range(2 if resource=='activities' else 1):
+                    identifier=new_uuid7();request={'fixture':'CONTROLLED_SHARED_COUNTER_NOT_EXECUTION'}
+                    await pool.execute('''insert into pa.runs(run_id,tenant_id,idempotency_key,request,request_hash,account_id,snapshot_id,snapshot_hash,
+                        account_context,account_context_hash,model_configuration_hash,prompt_version,state)
+                        values($1::uuid,$2::uuid,$1,$3::jsonb,$4,$5::uuid,$6::uuid,$7,$8::jsonb,$9,$10,'controlled-counter-v1','ANALYZING')''',
+                        identifier,LOCAL_TENANT_ID,json.dumps(request),canonical_hash(request),account,design['snapshot_id'],design['snapshot_hash'],json.dumps(ctx),canonical_hash(ctx),'f'*64)
+                    async with pool.acquire() as c,c.transaction():await PAModelBudget.authorize_in(c,identifier,f.run['run_id'],'USER_CONTROLLED_PIPELINE_BUDGET','controlled-fixture')
+                if resource=='requests':
+                    # Seven A counters plus one unresolved B call consume all
+                    # eight requests; no physical model network is contacted.
+                    for index in range(6):
+                        prompt={'fixture':'CONTROLLED_CANCELLED_COUNTER','index':index}
+                        await pool.execute('''insert into workflow.model_calls(call_id,run_id,grant_id,generation,provider_id,model,configuration_hash,
+                            price_policy,prompt,prompt_hash,origin,state,reservation_cny,cost_upper_cny)
+                            values($1::uuid,$2::uuid,$3,100+$4,'controlled-fixture','fixture-model',$5,$6::jsonb,$7::jsonb,$8,'DETERMINISTIC_FIXTURE','CANCELLED',2.02,0)''',
+                            new_uuid7(),f.run['run_id'],before['grant_id'],index,'f'*64,json.dumps(PRICE_POLICY),json.dumps(prompt),canonical_hash(prompt))
+                    async with pool.acquire() as c,c.transaction():
+                        await c.execute('update workflow.model_grants set reserved_cny=reserved_cny+2.02 where grant_id=$1',before['grant_id'])
+                        await c.execute('''insert into pa.model_calls(call_id,run_id,grant_id,stage,request_hash,origin,price_policy,state,reservation_cny,error_code)
+                            values($1::uuid,$2::uuid,$3,'DIAGNOSIS',$4,'DETERMINISTIC_FIXTURE',$5::jsonb,'UNKNOWN',2.02,'CONTROLLED_UNKNOWN_COUNTER')''',
+                            new_uuid7(),identifier,before['grant_id'],'b'*64,json.dumps(PRICE_POLICY))
+                before=await pool.fetchrow('select * from workflow.model_grants')
+            finally:await pa.close()
         service=RuntimeSuccessors(f.repo)
         try:
             child,reason=await service.spawn(context,plan,contrast)
             repeated,again=await service.spawn(context,plan,contrast)
+            if resource!='available':
+                expected='RUNTIME_SUCCESSOR_ACTIVITY_LIMIT' if resource=='activities' else 'RUNTIME_SUCCESSOR_MODEL_BUDGET_EXHAUSTED'
+                assert child is repeated is None and reason==again==expected
+                assert await pool.fetchval('select count(*) from workflow.runtime_successors')==0
+                assert await pool.fetchval('select count(*) from workflow.runs')==1
+                assert await pool.fetchval('select count(*) from workflow.campaign_members')==1
+                assert before==await pool.fetchrow('select * from workflow.model_grants')
+                if resource=='requests':assert await pool.fetchval("select count(*) from pa.model_calls where state='UNKNOWN'")==1
+                return
             assert child==repeated and reason is again is None
             assert await pool.fetchval('select count(*) from workflow.runtime_successors')==1
             assert await pool.fetchval('select count(*) from workflow.model_grants')==1
