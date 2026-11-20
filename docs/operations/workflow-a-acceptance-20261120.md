@@ -1,5 +1,7 @@
 # 第一工作流部署与验收结果
 
+后续固定部署已更新为 **8ca2a05 / schema 0073**。本文保留 A12b 的历史验收过程；当前闭环工程结果、自然运行 WAIT 条件和最新收据见 [A/PA 闭环联合验收](../development/loop-acceptance-20261120.md)。
+
 2026-11-20，时区 Asia/Shanghai。结论为 **工程开发与单次 E01 主路径通过，实际跨日 E09 等待收盘证据**。本次使用真实模型 API、自有合成行情、实际 PG/Kafka/Flink/ClickHouse/Redis 和独立 Worker；没有使用真实市场收益证明，也没有启用实盘。
 
 ## 当前入口与活动
