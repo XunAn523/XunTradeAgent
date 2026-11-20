@@ -107,7 +107,8 @@ class PAPlans(DispatchRepository):
             result=await c.fetchrow('''insert into pa.approvals(approval_id,run_id,plan_id,plan_hash,mode,principal_id,policy_id)
                 values($1::uuid,$2::uuid,$3,$4,$5,$6,$7::uuid) returning *''',new_uuid7(),run_id,row['plan_id'],plan_hash,
                 'AUTO' if policy_id else 'HUMAN_CONFIRMED',None if policy_id else principal,policy_id)
-            await c.execute("update pa.runs set state='APPROVED',reason='PA_EXECUTION_NOT_YET_DISPATCHED',updated_at=clock_timestamp() where run_id=$1::uuid",run_id)
+            await self.enqueue_in(c,'pa-workflow',run_id,str(row['plan_id'])+':EXECUTION',{'request_id':run_id,'phase':'EXECUTION','plan_id':str(row['plan_id'])})
+            await c.execute("update pa.runs set state='APPROVED',reason='PA_EXECUTION_QUEUED',updated_at=clock_timestamp() where run_id=$1::uuid",run_id)
             return await self._save_command(c,run_id,key,request,dict(result))
 
     async def _command(self,c,run_id,key,request):

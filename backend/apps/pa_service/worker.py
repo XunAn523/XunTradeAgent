@@ -5,6 +5,7 @@ from apps.snapshot_service.bootstrap import build_snapshot_services
 from apps.pa_service.bootstrap import enabled
 from platforms.workflow_hub.application.pa_inputs import PAInputs
 from platforms.workflow_hub.application.pa_analysis import PAAnalysis
+from platforms.workflow_hub.application.pa_execution import PAExecution
 from platforms.workflow_hub.adapters.pa_engine import PAEngineProvider
 from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
 
@@ -12,9 +13,11 @@ async def main():
     if not enabled():raise ValueError('WORKFLOW_B_ENABLED must be enabled')
     settings=MarketGatewaySettings.from_environment();market=build_services(settings);snapshots=build_snapshot_services(market)
     inputs=PAInputs(settings.database_url,snapshots.snapshots);analysis=PAAnalysis(inputs,PAEngineProvider())
+    execution=PAExecution(inputs,analysis.analytics.facts)
     async def execute(grant):
         try:
             if grant['payload']['phase']=='DATA':return await inputs.data(grant)
+            if grant['payload']['phase']=='EXECUTION':return await execution.execute(grant)
             return await analysis.execute(grant)
         except Exception as error:
             code=str(error) if isinstance(error,ValueError) and re.fullmatch('PA_[A-Z0-9_]+',str(error)) else 'PA_'+type(error).__name__.upper()[:80]
@@ -24,10 +27,10 @@ async def main():
                 if code=='PA_MODEL_BUDGET_REQUIRED':
                     await c.execute("update pa.runs set reason=$2 where run_id=$1::uuid and state='ANALYZING'",identifier,code)
                 else:
-                    await c.execute("update pa.runs set state='FAILED',reason=$2 where run_id=$1::uuid and state='ANALYZING'",identifier,code)
+                    await c.execute("update pa.runs set state='FAILED',reason=$2 where run_id=$1::uuid and state in ('ANALYZING','APPROVED')",identifier,code)
                     await c.execute("update pa.data_requests set state='FAILED',reason=$2 where request_id=$1::uuid and state not in ('PAUSED','CANCELLED')",identifier,code)
             return True
     try:await KafkaDispatchWorker(settings.database_url,('pa-workflow',),execute).run()
-    finally:await analysis.close();await inputs.close();await snapshots.close();await market.close()
+    finally:await execution.close();await analysis.close();await inputs.close();await snapshots.close();await market.close()
 
 if __name__=='__main__':asyncio.run(main())

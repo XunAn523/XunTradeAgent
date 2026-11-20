@@ -62,7 +62,10 @@ class PAAnalysis:
         identifier=grant['payload']['request_id'];phase=grant['payload']['phase'];repo=self.inputs
         if str(grant['aggregate_id'])!=identifier:raise ValueError('PA_DISPATCH_SCOPE')
         run=await repo.get(identifier)
-        if run is None or run['state']!='ANALYZING':return True
+        if run is None:return True
+        if run['state']=='WAITING_APPROVAL' and run['request'].get('approval_mode')=='AUTO':
+            await self.auto_approve(run);return True
+        if run['state']!='ANALYZING':return True
         if phase not in {'DIAGNOSIS','DECISION'}:raise ValueError('PA_ANALYSIS_PHASE')
         model=run['request']['model']
         if self.provider.metadata()!=model:raise ValueError('PA_MODEL_CONFIGURATION_CHANGED')
@@ -101,7 +104,12 @@ class PAAnalysis:
             return True
         plan=await self.compile_plan(run,saved['metadata']['payload'])
         await repo.install(identifier,plan,saved['result_hash'],lease=grant)
+        if run['request'].get('approval_mode')=='AUTO' and plan.action!='NO_TRADE':await self.auto_approve(await repo.get(identifier))
         return True
+
+    async def auto_approve(self,run):
+        row,plan=await self.inputs._plan(await self.inputs.pool(),run['current_plan_id'])
+        await self.inputs.approve(str(run['run_id']),plan.identity(),'automatic:'+str(row['plan_id']),policy_id=run['request']['policy_id'])
 
     async def compile_plan(self,run,payload):
         _,snapshot=await self.inputs.analysis_snapshot(str(run['run_id']));ctx=run['account_context']

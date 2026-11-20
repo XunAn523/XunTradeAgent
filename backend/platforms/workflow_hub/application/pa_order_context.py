@@ -1,0 +1,64 @@
+"""PA authority is checked by the shared Paper writer and matcher."""
+from datetime import datetime
+from decimal import Decimal
+from platforms.workflow_hub.application.pa_plans import PAPlans,checked
+from platforms.workflow_hub.application.pa_inputs import account_context
+from platforms.workflow_hub.domain.pa_plans import PAPlan,PAAutoPolicy,check_plan
+from platforms.factor_hub.domain.mining_contracts import canonical_hash
+from platforms.shared.adapters.postgres.dispatch_repository import decoded
+from platforms.trading_hub.application.paper_execution_context import freeze_paper_context
+from platforms.trading_hub.domain.execution_contracts import execution_hash
+
+async def authority(c,plan_id):
+    row=await c.fetchrow('''select p.*,r.account_id,r.current_plan_id,r.state as run_state,r.account_context,r.account_context_hash,
+        r.model_configuration_hash,r.prompt_version,a.approval_id,a.mode,a.policy_id
+        from pa.plan_versions p join pa.runs r using(run_id) join pa.approvals a using(plan_id)
+        where p.plan_id=$1::uuid and a.plan_hash=p.plan_hash''',plan_id)
+    if row is None:raise ValueError('PA_APPROVED_PLAN_REQUIRED')
+    if row['policy_id']:
+        await c.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','pa-policy:'+str(row['policy_id']))
+    binding=await c.fetchrow('select * from pa.account_bindings where account_id=$1 for share',row['account_id'])
+    if binding is None or binding['state']!='ACTIVE':raise ValueError('PA_ACCOUNT_PAUSED')
+    if row['current_plan_id']!=row['plan_id'] or row['run_state'] not in {'APPROVED','EXECUTING','OBSERVING'}:raise ValueError('PA_PLAN_NO_LONGER_CURRENT')
+    plan=PAPlan.model_validate(checked(row,'body','plan_hash'))
+    now=await c.fetchval('select clock_timestamp()')
+    if row['policy_id']:
+        policy=await c.fetchrow('select * from pa.auto_policies where policy_id=$1',row['policy_id'])
+        body=PAAutoPolicy.model_validate(checked(policy,'body','policy_hash'));proof=checked(policy,'qualification','qualification_hash')
+        if (await c.fetchval('select exists(select 1 from pa.policy_revocations where policy_id=$1)',row['policy_id'])
+                or body.valid_until<=now or body.model_configuration_hash!=row['model_configuration_hash'] or body.prompt_version!=row['prompt_version']
+                or body.instrument_id!=plan.instrument_id or plan.action not in body.actions or row['origin']!='PA_ORIGINAL'
+                or proof.get('passed') is not True or proof.get('scope')!='SYNTHETIC_PAPER_ONLY' or proof.get('live_qualified') is not False):raise ValueError('PA_AUTO_AUTHORITY_REVOKED_OR_EXPIRED')
+    if binding['instrument_id']!=plan.instrument_id or binding['provider_id']!='parquet_replay':raise ValueError('PA_ACCOUNT_SCOPE_CHANGED')
+    return row,plan
+
+async def freeze_pa_order(c,intent,*,account_id,source_type,source_id,request):
+    frozen=await freeze_paper_context(c,account_id,intent)
+    row,plan=await authority(c,request['plan_id'])
+    if source_type!='AGENT' or source_id!=str(row['plan_id']) or str(row['account_id'])!=account_id:raise ValueError('PA_ORDER_AUTHORITY_SCOPE')
+    if row['run_state']!='APPROVED':raise ValueError('PA_ORDER_ALREADY_SUBMITTED')
+    current=await account_context(c,account_id,plan.instrument_id);check_plan(plan,current,await c.fetchval('select clock_timestamp()'))
+    expected={'side':'BUY' if plan.action=='ENTER_LONG' else 'SELL','order_type':plan.order_type,'quantity':plan.quantity,
+        'limit_price':plan.limit_price,'stop_loss_price':plan.stop_loss_price,'take_profit_price':plan.take_profit_price}
+    if (plan.action not in {'ENTER_LONG','REDUCE_LONG','EXIT_LONG'} or intent.instrument_id!=plan.instrument_id
+            or any((getattr(intent,k).value if k in {'side','order_type'} else getattr(intent,k))!=v for k,v in expected.items())
+            or intent.client_order_id!='pa-plan:'+str(row['plan_id']) or intent.time_in_force.value!='GTC'
+            or intent.quote.price!=plan.reference_price or intent.quote.provider_id!='parquet_replay'):
+        raise ValueError('PA_ORDER_DIFFERS_FROM_APPROVED_PLAN')
+    frozen['context']['pa_plan']={'version':'pa-approved-order-v1','run_id':str(row['run_id']),'plan_id':str(row['plan_id']),
+        'plan_hash':row['plan_hash'],'approval_id':str(row['approval_id']),'mode':row['mode']}
+    frozen['context_hash']=execution_hash(frozen['context'])
+    return frozen
+
+async def fill_denial(c,row,bar):
+    marker=decoded(row['execution_context']).get('pa_plan')
+    if not marker or row['source_type']=='PROTECTION':return None
+    try:approved,plan=await authority(c,marker['plan_id'])
+    except ValueError as error:return str(error)
+    if (approved['plan_hash']!=marker['plan_hash'] or str(approved['approval_id'])!=marker['approval_id']
+            or row['source_id']!=marker['plan_id']):raise ValueError('PA_FILL_AUTHORITY_HASH_CHANGED')
+    if bar.open_time>=plan.valid_until:return 'PA_PLAN_EXPIRED_BEFORE_FILL'
+    if plan.action=='ENTER_LONG':
+        if bar.open<=plan.stop_loss_price:return 'PA_ENTRY_ALREADY_BELOW_STOP'
+        if plan.order_type=='MARKET' and abs(bar.open/plan.reference_price-1)>Decimal('.005'):return 'PA_ENTRY_PRICE_DRIFT_RECONFIRM'
+    return None

@@ -126,6 +126,12 @@ class PostgresPaperLedger:
         if row['status'] not in {'ACCEPTED','PARTIALLY_FILLED'}:
             return {'replayed':False,'receipt':None,'reason':'ORDER_TERMINAL'}
         policy=await connection.fetchval('select rules from trading.paper_execution_profiles where account_id=$1::uuid and revision=$2',row['account_id'],row['execution_profile_revision'])
+        if context.get('pa_plan') and row['source_type']!='PROTECTION':
+            from platforms.workflow_hub.application.pa_order_context import fill_denial
+            denial=await fill_denial(connection,row,bar)
+            if denial:
+                await self._change(connection,order_id,'CANCELLED','order.cancelled',{'reason':denial},bar.close_time)
+                return {'replayed':False,'receipt':None,'reason':denial}
         if policy is None or execution_hash(decoded(policy))!=row['execution_config_hash']:
             raise ValueError('PAPER_REGISTERED_PROFILE_CHANGED')
         clock=await connection.fetchrow('select * from trading.paper_position_clock where account_id=$1::uuid and instrument_id=$2',row['account_id'],bar.instrument_id)

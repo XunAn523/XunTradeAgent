@@ -35,9 +35,13 @@ class PaperOrderWriter:
         intent=replace(intent,client_order_id=key)
         identity=order_request_hash(intent,source_type=source_type,source_id=source_id)
         bundle_request=frozen.get('workflow_bundle_request') if frozen else None
+        pa_request=frozen.get('pa_order_request') if frozen else None
         # Resolve the policy advisory lock before account/key locks. Protection
         # inherits its origin's policy; the matcher already rechecks PAPER use.
-        if bundle_request:
+        if pa_request:
+            from platforms.workflow_hub.application.pa_order_context import freeze_pa_order
+            frozen=await freeze_pa_order(connection,intent,account_id=account_id,source_type=source_type,source_id=source_id,request=pa_request)
+        elif bundle_request:
             from platforms.workflow_hub.application.paper_order_context import freeze_bundle_order
             frozen=await freeze_bundle_order(connection,intent,account_id=account_id,source_type=source_type,
                 source_id=source_id,request=bundle_request,ledger=self.ledger)
@@ -52,7 +56,7 @@ class PaperOrderWriter:
         account=await connection.fetchrow("select state,base_currency from trading.accounts where account_id=$1::uuid and tenant_id=$2::uuid for update",account_id,LOCAL_TENANT_ID)
         if account is None or account['state']!='ACTIVE' or account['base_currency']!='CNY':
             raise TradingBrokerNotAvailableError('Paper account is not active in CNY')
-        if not bundle_request and source_type!='PROTECTION':
+        if not bundle_request and not pa_request and source_type!='PROTECTION':
             frozen=await freeze_paper_context(connection,account_id,intent)
         await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))',f'paper-order:{LOCAL_TENANT_ID}:{account_id}:{key}')
         previous=await connection.fetchrow("""select o.order_id,o.status,o.submitted_at,o.broker_order_id,i.* from trading.orders o
