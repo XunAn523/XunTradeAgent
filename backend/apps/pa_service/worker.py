@@ -8,6 +8,7 @@ from platforms.workflow_hub.application.pa_analysis import PAAnalysis
 from platforms.workflow_hub.application.pa_execution import PAExecution
 from platforms.workflow_hub.application.pa_feedback import PAFeedback
 from platforms.workflow_hub.application.pa_orders import PAOrders
+from platforms.workflow_hub.application.pa_management import PAManagement
 from platforms.workflow_hub.adapters.pa_engine import PAEngineProvider
 from platforms.shared.runtime.kafka_dispatch import KafkaDispatchWorker
 
@@ -18,7 +19,11 @@ async def main():
     execution=PAExecution(inputs,analysis.analytics.facts)
     feedback=PAFeedback(inputs,analysis.analytics,execution.writer.ledger)
     orders=PAOrders(inputs,execution.writer.ledger)
+    management=PAManagement(inputs)
     async def execute(grant):
+        if grant['payload']['phase']=='POLICY_EXPIRY':
+            identifier=grant['payload']['policy_id']
+            return bool(await management.revoke(identifier,'policy-expiry:'+identifier,'PA_POLICY_EXPIRED',lease=grant))
         try:
             if grant['payload']['phase']=='DATA':return await inputs.data(grant)
             if grant['payload']['phase']=='EXECUTION':return await execution.execute(grant)
@@ -42,7 +47,7 @@ async def main():
                     await c.execute("update pa.runs set state='FAILED',reason=$2 where run_id=$1::uuid and state in ('ANALYZING','APPROVED','EXECUTING','OBSERVING')",identifier,code)
                     await c.execute("update pa.data_requests set state='FAILED',reason=$2 where request_id=$1::uuid and state not in ('PAUSED','CANCELLED')",identifier,code)
             return True
-    try:await KafkaDispatchWorker(settings.database_url,('pa-workflow',),execute,capabilities={'pa_order_lifecycle':True}).run()
+    try:await KafkaDispatchWorker(settings.database_url,('pa-workflow',),execute,capabilities={'pa_order_lifecycle':True,'pa_management':True}).run()
     finally:await execution.close();await analysis.close();await inputs.close();await snapshots.close();await market.close()
 
 if __name__=='__main__':asyncio.run(main())

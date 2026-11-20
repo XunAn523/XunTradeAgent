@@ -3,7 +3,7 @@ export type PAPlan = { version: string; environment: 'PAPER'; source: string; ac
   snapshot_id: string; snapshot_hash: string; account_context_hash: string; action: string; quantity: string; order_type: string;
   reference_price: string; limit_price: string | null; stop_loss_price: string | null; take_profit_price: string | null; cancel_order_id: string | null; valid_until: string };
 export type PAAccount = { account_id: string; instrument_id: string; state: string; available_cash: string };
-export type PAPolicy = { policy_id: string; account_id: string; body: { valid_until: string; maximum_plans: number } };
+export type PAPolicy = { policy_id: string; account_id: string; used: number; body: { valid_until: string; maximum_plans: number; maximum_notional: string; maximum_loss: string; model_configuration_hash: string; prompt_version: string; instrument_id: string; actions: string[] } };
 export type PAItem = { request_id: string; state: string; reason: string | null; request: { instrument_id: string } };
 export type PADetail = { request: PAItem; run: { state: string; reason: string | null } | null;
   lifecycle: { state: string; plan_expired?: boolean; orders: Array<{ order_id: string; status: string; source_type: string; quantity: string; filled_quantity: string; remaining_quantity: string; fees: string; reason: string | null; can_cancel: boolean; cancel_pending: boolean }> };
@@ -25,3 +25,12 @@ export const paApprove = (id: string, hash: string) => commandJson(`${base}/${en
 export const paEdit = (id: string, plan: PAPlan) => commandJson(`${base}/${encodeURIComponent(id)}/edit`, plan);
 export const paControl = (id: string, action: string) => commandJson(`${base}/${encodeURIComponent(id)}/controls/${action}`, {});
 export const paCancelOrder = (id: string, order: string) => commandJson(`${base}/${encodeURIComponent(id)}/orders/${encodeURIComponent(order)}/cancel`, {});
+export type PAManagementData = { budgets: Array<{ grant_id: string; provider_id: string; authorized_cny: string; committed_cny: string; reserved_cny: string; remaining_cny: string; activities: number; activity_limit: number; base_activity_limit: number; model_calls: number; max_model_requests: number; unresolved_calls: number; revision: number }>;
+  requests: Array<{ request_id: string; kind: string; state: string; payload: { reason: string }; result: { reason: string } | null }>;
+  policies: Array<PAPolicy & { state: string; used: number; can_revoke: boolean; qualification_hash: string }>;
+  authorization: { grant_id: string | null; state: string; reason: string | null } | null };
+export const paManagement = (run: string, signal?: AbortSignal) => requestJson<PAManagementData>(`${base}/management${run?`?run_id=${encodeURIComponent(run)}`:''}`, { signal });
+export const paRequestLink = (grant: string, run: string, reason: string) => commandJson(`${base}/management/model-links`, { grant_id:grant,run_id:run,reason });
+export const paRequestExtension = (grant: string, revision: number, additional: number, reason: string) => commandJson(`${base}/management/activity-extensions`, { grant_id:grant,base_revision:revision,additional_activities:additional,reason });
+export const paRequestPolicy = (payload: { grant_id: string; account_id: string; actions: string[]; maximum_notional: string; maximum_loss: string; maximum_plans: number; valid_until: string; reason: string }) => commandJson(`${base}/management/auto-policies`,payload);
+export const paRevokePolicy = (id: string, reason: string) => commandJson(`${base}/policies/${encodeURIComponent(id)}/revoke`,{reason});

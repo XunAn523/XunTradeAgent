@@ -6,7 +6,7 @@ export type WorkflowRun = { run_id: string; state: string; stage: string; reason
 type Paper = { binding_id: string; account_id: string; state: string; available_cash: number; reserved_cash: number; orders: number; fills: number; recorded_sessions: number; clock_evidence: string };
 export type WorkflowEvidence = {
   observed_at: string;
-  budget: { authorized_cny: number; committed_cny: number; reserved_cny: number; activities: number; max_runs: number; model_calls: number; max_model_requests: number; backtests: number; max_backtests: number } | null;
+  budget: { authorized_cny: number; committed_cny: number; reserved_cny: number; activities: number; max_runs: number; base_max_runs?: number; pa_additional_activities?: number; model_calls: number; max_model_requests: number; backtests: number; max_backtests: number } | null;
   model_calls: Array<{ call_id: string; state: string; origin: string; model: string; cost_upper_cny: number | null; usage: Record<string, number> }>;
   reports: Array<{ result_id: string; generation: number; kind: string; result_hash: string; projection_state: string; summary: Record<string, unknown> }>;
   range_delivery: { state: string; reason: string | null; projection_state: string | null; manifest_hash: string | null } | null;

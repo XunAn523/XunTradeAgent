@@ -18,6 +18,10 @@ async def risk_limits(c,row,plan):
         notional=min(notional,policy.maximum_notional);loss=min(loss,policy.maximum_loss)
     return {'version':'pa-risk-authority-v1','maximum_notional':str(notional),'maximum_loss':str(loss),'approved_quantity':str(plan.quantity)}
 
+async def lock_policy(c,plan_id):
+    policy=await c.fetchval('select policy_id from pa.approvals where plan_id=$1::uuid',plan_id)
+    if policy:await c.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','pa-policy:'+str(policy))
+
 async def authority(c,plan_id):
     row=await c.fetchrow('''select p.*,r.account_id,r.current_plan_id,r.state as run_state,r.account_context,r.account_context_hash,
         r.model_configuration_hash,r.prompt_version,a.approval_id,a.mode,a.policy_id

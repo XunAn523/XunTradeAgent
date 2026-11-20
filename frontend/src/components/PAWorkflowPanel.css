@@ -16,4 +16,8 @@
 .pa-plan code { overflow-wrap:anywhere; }
 .pa-workflow-panel pre { max-height:300px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .pa-error { color:var(--color-loss); }
+.pa-management { margin:12px 0; padding:12px; border:1px solid var(--color-border-muted); border-radius:6px; }
+.pa-management details { margin:12px 0; }
+.pa-management input[type="checkbox"] { width:auto; min-height:0; }
+.pa-management input[type="datetime-local"] { width:210px; }
 @media(max-width:600px) { .pa-workflow-panel { padding:12px; } .pa-controls { align-items:stretch; } .pa-controls label { width:100%; } .pa-controls input,.pa-controls select { width:100%; box-sizing:border-box; } .pa-actions button { width:100%; } }

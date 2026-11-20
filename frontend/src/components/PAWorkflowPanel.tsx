@@ -3,6 +3,7 @@ import { useSerialPolling } from '../hooks/useSerialPolling';
 import { paCapabilities, paAccounts, paList, paDetail, paAccount, paStart, paApprove, paEdit, paControl, paCancelOrder,
   type PAAccount, type PAPolicy, type PAItem, type PADetail } from '../services/paWorkflowApi';
 import './PAWorkflowPanel.css';
+import PAManagementPanel from './PAManagementPanel';
 const states: Record<string,string> = { QUEUED:'等待派发', WAITING_DATA:'等待数据中台', ANALYZING:'两阶段分析中', WAITING_APPROVAL:'待人工确认',
   APPROVED:'已批准，等待执行', EXECUTING:'Paper 委托处理中', OBSERVING:'已对账，持续观察', STOPPED:'已停止／无交易', PAUSED:'已暂停', CANCELLED:'已取消', FAILED:'需要复查' };
 const actions: Record<string,string> = { ENTER_LONG:'做多开仓', REDUCE_LONG:'减仓', EXIT_LONG:'平仓', CANCEL_ORDER:'撤单', NO_TRADE:'不交易' };
@@ -21,6 +22,7 @@ export default function PAWorkflowPanel({compact=false}:{compact?:boolean}) {
   useEffect(()=>{const c=new AbortController();void paCapabilities(c.signal).then(async v=>{if(v.enabled&&!c.signal.aborted){setEnabled(true);await reload(c.signal);}}).catch(()=>{});return()=>c.abort();},[]);
   useEffect(()=>{if(!active&&items.length)setActive(items[0].request_id);},[active,items]);
   useEffect(()=>{setAccount(previous=>accounts.some(a=>a.account_id===previous&&a.instrument_id===instrument)?previous:accounts.find(a=>a.instrument_id===instrument&&a.state==='ACTIVE')?.account_id??'');},[instrument,accounts]);
+  useEffect(()=>{if(policy&&!policies.some(p=>p.policy_id===policy&&p.account_id===account))setPolicy('');},[account,policies,policy]);
   useEffect(()=>{const c=new AbortController();setDetail(null);if(active)void paDetail(active,c.signal).then(v=>{if(!c.signal.aborted)setDetail(v);}).catch((e:Error)=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[active]);
   useSerialPolling(enabled?`pa-panel:${active}`:null,async signal=>{const d=active?await paDetail(active,signal):null;if(signal.aborted)return;if(d)setDetail(d);await reload(signal);},()=>5000);
   async function command(work:()=>Promise<unknown>,message:string){if(busy)return;setBusy(true);setError('');setNotice('');try{await work();await reload();if(active)setDetail(await paDetail(active));setNotice(message);}catch(e){setError(e instanceof Error?e.message:'操作失败，可重试同一操作');}finally{setBusy(false);}}
@@ -37,13 +39,14 @@ export default function PAWorkflowPanel({compact=false}:{compact?:boolean}) {
       <button type="button" disabled={busy} onClick={()=>void command(async()=>{const a=await paAccount(instrument);await reload();setAccount(a.account_id);},'已创建独立 Paper 账户')}>创建模拟账户</button>
       <label>计划数量<input aria-label="PA 计划数量" type="number" min="100" max="10000" step="100" value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
       <label>审批方式<select aria-label="PA 审批方式" value={mode} onChange={e=>{setMode(e.target.value);setPolicy('');}}><option value="HUMAN_CONFIRMED">人工确认</option><option value="AUTO">已授权自动审批</option></select></label>
-      {mode==='AUTO'&&<label>已验收政策<select aria-label="PA 自动政策" value={policy} onChange={e=>setPolicy(e.target.value)}><option value="">请选择有效政策</option>{policies.filter(p=>p.account_id===account).map(p=><option key={p.policy_id} value={p.policy_id}>{p.policy_id.slice(-8)} · 最多 {p.body.maximum_plans} 次</option>)}</select></label>}
+      {mode==='AUTO'&&<label>已验收政策<select aria-label="PA 自动政策" value={policy} onChange={e=>setPolicy(e.target.value)}><option value="">请选择有效政策</option>{policies.filter(p=>p.account_id===account).map(p=><option key={p.policy_id} value={p.policy_id}>{p.policy_id.slice(-8)} · 已批准 {p.used}/{p.body.maximum_plans}</option>)}</select></label>}
     </div>
     <label className="pa-objective">分析目标<input aria-label="PA 分析目标" value={objective} maxLength={500} onChange={e=>setObjective(e.target.value)}/></label>
     <div className="pa-actions"><button type="button" className="primary-button" disabled={busy||!account||objective.trim().length<3||!Number.isInteger(Number(quantity))||Number(quantity)<100||Number(quantity)>10000||Number(quantity)%100!==0||(mode==='AUTO'&&!policy)} onClick={()=>void command(async()=>{
       const r=await paStart({account_id:account,instrument_id:instrument,quantity:Number(quantity),objective,approval_mode:mode,policy_id:mode==='AUTO'?policy:null});setActive(r.request.request_id);
     },'已提交数据检查；收费分析需关联原预算')}>启动 PA 工作流</button><small>沿用原累计预算；未知费用不自动重试。自动审批需已验收政策。</small></div>
     {error&&<p role="alert" className="pa-error">{reasons[error]??error}</p>}{notice&&<p role="status">{notice}</p>}
+    <PAManagementPanel runId={active} accountId={account} onChanged={()=>reload()}/>
     <div className="pa-controls"><label>最近活动<select aria-label="PA 活动" value={active} onChange={e=>setActive(e.target.value)}><option value="">尚无活动</option>{items.map(r=><option key={r.request_id} value={r.request_id}>{r.request.instrument_id.slice(-6)} · {states[r.state]??r.state} · {r.request_id.slice(-8)}</option>)}</select></label>{state&&<strong data-testid="pa-state">{states[state]??state}</strong>}{reason&&<span data-testid="pa-reason">{reasons[reason]??reason}</span>}</div>
     {detail?.range_delivery&&<p>数据中台：{detail.range_delivery.state} · 投影 {detail.range_delivery.projection_state??'等待'}{detail.range_delivery.reason?` · ${detail.range_delivery.reason}`:''}</p>}
     {plan&&current&&detail&&<article className="pa-plan" aria-label="PA 最终计划"><strong>{actions[plan.action]??plan.action} · 版本 {current.revision} · {current.origin==='HUMAN_EDIT'?'人工修改':'PA 原始计划'}</strong>

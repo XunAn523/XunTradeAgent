@@ -15,6 +15,8 @@ async def test_pa_readiness_requires_lifecycle_capability_in_worker_and_recovery
             selected=lambda s:[r for r in s['workers'] if r['component'] in {'pa-workflow','dispatch-recovery'}]
             assert all(r['error_class']=='PALifecycleConfigurationMismatch' for r in selected(await service.status()))
             for w in workers:w.capabilities={'pa_order_lifecycle':True};await w._touch()
+            assert all(r['error_class']=='PAManagementConfigurationMismatch' for r in selected(await service.status()))
+            for w in workers:w.capabilities={'pa_order_lifecycle':True,'pa_management':True};await w._touch()
             assert all(r['state']=='READY' for r in selected(await service.status()))
             async with WorkerHeartbeat(dispatch_environment,'pa-workflow') as old:
                 old.mark('READY');await old._touch()

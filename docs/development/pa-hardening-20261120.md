@@ -29,3 +29,60 @@
 首轮 **13 passed、1 failed，46.37 秒** 揭示第二账户的名称冲突，修复后生命周期/API/浏览器/对账联合 **12 passed、84.17 秒**。加入到期、取消活动、撤单与成交竞争后，与既有 PA 及全部合同联合 **638 passed、0 skipped，180.77 秒**；终态余单/撤单待回执视图复验 **8 passed、38.22 秒**；旧/新能力混合心跳与 A 采集就绪联合 **2 passed、11.73 秒**。各范围重叠，不相加。
 
 实际 API、PG、Kafka、CH、Edge 浏览器证明：修改/最终哈希和丢 ACK 审批仍有效；页面可从待成交发送人工撤单，刷新显示已撤销，原始 ACCEPTED 收据不改写。桌面/390px 截图已检查，原导航、深色布局与交易终端保留；生产构建通过。所有新增成交均为明确历史组件夹具，无模型收费请求；正式部署等待第三项一起切换。
+
+第 2 项已提交 `35045a4` 并 push。
+
+## 第 3 项实现和操作方式
+
+0073 增加不可变的管理申请、审核决定、命令回执、PA 活动追加记录和政策到期登记。页面仅提交申请；HTTP 没有批准端点，不接纳额外金额或客户端资格证明。审核使用原模型授权凭据，追加记录、模型关联及其 Kafka 派发、政策和资格哈希分别与审核决定在同一事务提交。重复审核返回同一决定，已拒绝申请不可翻转；并发追加必须重新读取版本，不能重复扩张。
+
+追加只扩大 PA 可用活动数，原 A 活动/后继轮次/回测合同不变。仍共享原金额与模型请求上限，UNKNOWN/IN_FLIGHT 费用不清除、不重试。管理面板展示活动的基础与有效上限、实际费用上界、在途预留、模型请求、未决调用及当前活动的授权状态。当前部署不会因升级自动产生追加或新的付费调用。
+
+AUTO 政策绑定专属合成 Paper 账户、标的、当前模型配置哈希与提示词版本、允许动作、金额/风险、次数和期限（最多 7 天）。本机审核工具验证本地验收文件 SHA-256、必须覆盖的风险/撤单/保护/审批竞争用例，拒绝任何失败、错误、跳过或缺项。通过的是工程技术资格，不是盈利或实盘资格。页面不能自行提供 passed=true。
+
+所属政策可以直接撤销。撤销事务与成交权限复核用同一政策锁，生效后拒绝新执行；普通未成交部分经 Kafka 撤销，已有成交、费用与保护规则保持。政策到期复用已有延迟 dispatch 与 Kafka 恢复，不引入另一套消息队列。PA 与恢复 worker 必须同时声明生命周期、管理能力；混入旧进程时就绪失败，不能在只迁移表结构后声称升级完成。
+
+### 操作步骤与验收
+
+| 步骤 | 操作 | 验收标准 |
+| --- | --- | --- |
+| 3.1 | 在研究页或交易终端展开 PA 的“预算与自动政策管理” | 金额/次数与 PG 一致，无原授权密钥；移动端无横向溢出 |
+| 3.2 | 选择原授权并填写原因，申请关联当前活动或追加 PA 次数 | 显示待审核，原额度不变；同键重试、相同申请不重复登记 |
+| 3.3 | 本机操作者核对申请，持原授权文件审核 | 错凭据拒绝；并发决定仅一个生效；金额、8 次请求上限、旧费用不改写 |
+| 3.4 | 申请 AUTO 政策，准备匹配该账户/模型的验收清单并本机审核 | 缺少资格文件、哈希变更、失败/跳过、版本或账户不匹配均拒绝；提交申请本身不启用 AUTO |
+| 3.5 | 撤销政策，或等待实际期限到达 | 新执行立即受限，普通余单经 Kafka 处理；部分持仓保护量和历史费用不变 |
+| 3.6 | 固定版本构建、备份验证、迁移 0072/0073、切换并检查 | 两个新能力心跳齐备；A/B 旧活动、预算和账本保持；备份在隔离只读副本恢复一致 |
+
+### 本机审核命令
+
+使用实际部署版本的 Python，在其 backend 目录执行。`--authority-file` 必须是本机私有 JSON，只包含 `grant_id` 和原 `authority_key`；不要将密钥写入命令参数、文档或 Git。`--profile-file` 指定保留部署的私有配置，工具只读取数据库地址与非敏感模型元信息，不加载供应商密钥。
+
+```powershell
+.venv/Scripts/python.exe -m scripts.pa_management review --request-id <申请UUID> --decision approve --authority-file <原授权私有文件> --profile-file <部署私有配置> --reason "原授权范围内审核通过"
+```
+
+拒绝使用 `--decision reject`。批准 AUTO 另加 `--qualification-manifest <本机验收清单>`。清单示例（路径相对清单所在目录，哈希使用实际验收文件）：
+
+```json
+{
+  "version": "pa-auto-qualification-v1",
+  "scope": "SYNTHETIC_PAPER_ONLY",
+  "passed": true,
+  "live_qualified": false,
+  "account_id": "<本政策账户UUID>",
+  "model_configuration_hash": "<当前配置SHA256>",
+  "prompt_version": "<当前提示词版本>",
+  "valid_until": "<含时区且覆盖政策期限的ISO时间>",
+  "artifacts": [{"path": "acceptance.xml", "sha256": "<该文件实际SHA256>"}]
+}
+```
+
+验收文件必须覆盖 `test_pa_fill_rejects_risk_before_posting_and_replays_same_receipt`、`test_pa_live_view_partial_then_manual_cancel_is_unique_and_keeps_protection`、`test_pa_protective_exit_cannot_be_manually_cancelled`、`test_human_auto_race_accepts_one_plan_approval_and_preserves_finances`、`test_pa_policy_revoke_races_partial_fill_without_lock_inversion`、`test_pa_policy_expiry_dispatches_cancel_but_retains_partial_protection`，且所引用文件全部用例通过、无跳过。原始文件留本机，数据库保存名称、哈希与测试统计。技术证明和原授权均需由操作者核验，不能仅复制示例中的 true 值完成审核。
+
+### 第 3 项验收记录
+
+首轮管理与既有模型预算联合 **12 passed、39.10 秒**。补充真实 HTTP/PG/Kafka 政策到期与撤销、UNKNOWN 预留、错误凭据、并发版本、不可翻转拒绝、客户端越权、证据哈希/覆盖检查，以及真实 Edge 页面申请→本机受控审核→额度更新→政策申请/撤销后，专项 **15 passed、44.57 秒、0 skipped**。浏览器以受控操作者组件前提验收，不表示本次批准了保留部署政策；实际模型网络调用为 0。桌面与 390px 截图已检查。
+
+与全部合同、既有 PA、A 的预算/证据/浏览器、运行就绪联合 **683 passed、0 skipped、355.86 秒**。复查发现政策撤销登记余单控制时存在与撮合的锁顺序风险，已统一为政策在账户/订单之前；实际 PG 并发用例在部分成交持锁期间发起撤销，释放后完成成交和撤余单，持仓/保护均为 100，未死锁、未重复记账。新增政策用完额度后保留审计但从选择器移除。上述修正及浏览器、原风险/执行/人工撤单复验 **48 passed、0 skipped、203.67 秒**；最终六项资格覆盖验证 **5 passed、0.29 秒**。范围重叠，不相加。构建、TypeScript 与各页面压缩包预算通过。
+
+本轮验收原始文件保留在 `backend/var/validation/pa-hardening-20261120-*.xml`，桌面/移动截图在对应 `management-browser` 目录，均不含供应商凭据。683 项联合记录保留了一个既有 Starlette/httpx 弃用提示，未发生测试失败或依赖升级。正式运行切换与恢复验收在下一节记录。

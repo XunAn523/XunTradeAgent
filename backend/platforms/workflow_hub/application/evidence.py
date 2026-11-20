@@ -27,6 +27,9 @@ class WorkflowEvidence:
                 join workflow.model_campaigns p using(grant_id) where m.run_id=$1::uuid''',run_id)
             if budget:
                 budget=dict(budget)
+                if await c.fetchval("select to_regclass('pa.activity_extensions') is not null"):
+                    effective=await c.fetchval('select pa.activity_limit(grant_id) from workflow.campaign_members where run_id=$1::uuid',run_id)
+                    budget['base_max_runs']=budget['max_runs'];budget['pa_additional_activities']=effective-budget['max_runs'];budget['max_runs']=effective
                 if await c.fetchval("select to_regclass('pa.model_authorizations') is not null"):
                     extra=await c.fetchrow('''select count(*) as activities,(select count(*) from pa.model_calls where grant_id=m.grant_id) as calls
                         from workflow.campaign_members m join pa.model_authorizations p using(grant_id) where m.run_id=$1::uuid group by m.grant_id''',run_id)

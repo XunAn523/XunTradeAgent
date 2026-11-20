@@ -14,22 +14,28 @@ class PAModelBudget(DispatchRepository):
         super().__init__(database_url);self.request_archive=request_archive
     async def authorize(self,run_id,root_run_id,authority_key,provider_id):
         async with (await self.pool()).acquire() as c,c.transaction():
-            budget=await budget_for(c,root_run_id,lock=True)
-            if (budget is None or str(budget['run_id'])!=root_run_id or budget['authority_key']!=authority_key or budget['provider_id']!=provider_id):raise ValueError('PA_ORIGINAL_MODEL_AUTHORITY_REQUIRED')
-            run=await c.fetchrow('select * from pa.runs where run_id=$1::uuid for update',run_id)
-            if run is None:raise ValueError('PA_RUN_NOT_FOUND')
-            proof=canonical_hash({'root_run_id':root_run_id,'run_id':run_id,'request_hash':run['request_hash'],'provider_id':provider_id})
-            old=await c.fetchrow('select * from pa.model_authorizations where run_id=$1::uuid',run_id)
-            if old:
-                if old['grant_id']!=budget['grant_id'] or old['authority_hash']!=proof:raise ValueError('PA_MODEL_AUTHORITY_CANNOT_RESET')
-                return str(old['grant_id'])
-            count=await c.fetchval('select (select count(*) from workflow.campaign_members where grant_id=$1)+(select count(*) from pa.model_authorizations where grant_id=$1)',budget['grant_id'])
-            if count>=budget['max_runs']:raise ValueError('PA_CAMPAIGN_ACTIVITY_LIMIT')
-            await c.execute('''insert into pa.model_authorizations(run_id,grant_id,authority_hash,provider_id) values($1::uuid,$2,$3,$4)''',run_id,budget['grant_id'],proof,provider_id)
-            if await c.fetchval("select to_regclass('pa.data_requests') is not null"):
-                if await c.fetchval("select exists(select 1 from pa.data_requests where request_id=$1::uuid and state='ANALYZING')",run_id):
-                    await self.enqueue_in(c,'pa-workflow',run_id,run_id+':MODEL_AUTHORITY',{'request_id':run_id,'phase':'DIAGNOSIS'})
-            return str(budget['grant_id'])
+            return await self.authorize_in(c,run_id,root_run_id,authority_key,provider_id)
+
+    @staticmethod
+    async def authorize_in(c,run_id,root_run_id,authority_key,provider_id):
+        budget=await budget_for(c,root_run_id,lock=True)
+        if (budget is None or str(budget['run_id'])!=root_run_id or budget['authority_key']!=authority_key or budget['provider_id']!=provider_id):raise ValueError('PA_ORIGINAL_MODEL_AUTHORITY_REQUIRED')
+        run=await c.fetchrow('select * from pa.runs where run_id=$1::uuid for update',run_id)
+        if run is None:raise ValueError('PA_RUN_NOT_FOUND')
+        proof=canonical_hash({'root_run_id':root_run_id,'run_id':run_id,'request_hash':run['request_hash'],'provider_id':provider_id})
+        old=await c.fetchrow('select * from pa.model_authorizations where run_id=$1::uuid',run_id)
+        if old:
+            if old['grant_id']!=budget['grant_id'] or old['authority_hash']!=proof:raise ValueError('PA_MODEL_AUTHORITY_CANNOT_RESET')
+            return str(old['grant_id'])
+        count=await c.fetchval('select (select count(*) from workflow.campaign_members where grant_id=$1)+(select count(*) from pa.model_authorizations where grant_id=$1)',budget['grant_id'])
+        limit=budget['max_runs']
+        if await c.fetchval("select to_regclass('pa.activity_extensions') is not null"):limit=await c.fetchval('select pa.activity_limit($1)',budget['grant_id'])
+        if count>=limit:raise ValueError('PA_CAMPAIGN_ACTIVITY_LIMIT')
+        await c.execute('''insert into pa.model_authorizations(run_id,grant_id,authority_hash,provider_id) values($1::uuid,$2,$3,$4)''',run_id,budget['grant_id'],proof,provider_id)
+        if await c.fetchval("select to_regclass('pa.data_requests') is not null"):
+            if await c.fetchval("select exists(select 1 from pa.data_requests where request_id=$1::uuid and state='ANALYZING')",run_id):
+                await DispatchRepository.enqueue_in(c,'pa-workflow',run_id,run_id+':MODEL_AUTHORITY',{'request_id':run_id,'phase':'DIAGNOSIS'})
+        return str(budget['grant_id'])
 
     async def complete(self,run_id,stage,grant,transport,payload,on_progress=None):
         if (stage not in {'DIAGNOSIS','DECISION'} or payload.get('model')!='deepseek-flash' or payload.get('max_tokens')!=2048
