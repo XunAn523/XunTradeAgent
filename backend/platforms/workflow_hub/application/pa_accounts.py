@@ -19,7 +19,7 @@ async def provision(repo,instrument_id,key):
         if await c.fetchval('select count(*) from pa.account_bindings where tenant_id=$1::uuid',LOCAL_TENANT_ID)>=10:raise ValueError('PA_ACCOUNT_CAPACITY')
         configuration=paper_execution_config();config=configuration.model_dump(mode='json');identifier=new_uuid7()
         created=await c.execute('''insert into trading.accounts(account_id,tenant_id,principal_id,broker_id,account_label,base_currency,state)
-            select $1::uuid,a.tenant_id,a.principal_id,'paper_simulator','模拟数据 · PA 专属账户','CNY','ACTIVE' from trading.accounts a
+            select $1::uuid,a.tenant_id,a.principal_id,'paper_simulator','模拟数据 · PA 专属账户 '||$1,'CNY','ACTIVE' from trading.accounts a
             join trading.broker_definitions d using(broker_id) where a.account_id='00000000-0000-0000-0000-000000000010'
             and a.tenant_id=$2::uuid and a.state='ACTIVE' and d.state='ENABLED' and d.execution_mode='PAPER' ''',identifier,LOCAL_TENANT_ID)
         if created!='INSERT 0 1':raise ValueError('PA_OWNED_PRINCIPAL_REQUIRED')

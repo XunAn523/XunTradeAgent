@@ -6,6 +6,7 @@ export type PAAccount = { account_id: string; instrument_id: string; state: stri
 export type PAPolicy = { policy_id: string; account_id: string; body: { valid_until: string; maximum_plans: number } };
 export type PAItem = { request_id: string; state: string; reason: string | null; request: { instrument_id: string } };
 export type PADetail = { request: PAItem; run: { state: string; reason: string | null } | null;
+  lifecycle: { state: string; plan_expired?: boolean; orders: Array<{ order_id: string; status: string; source_type: string; quantity: string; filled_quantity: string; remaining_quantity: string; fees: string; reason: string | null; can_cancel: boolean; cancel_pending: boolean }> };
   range_delivery: { state: string; reason: string | null; projection_state: string | null } | null;
   plans: Array<{ plan_id: string; revision: number; origin: string; plan_hash: string; body: PAPlan }>;
   approvals: Array<{ approval_id: string; mode: string }>;
@@ -23,3 +24,4 @@ export const paStart = (payload: { account_id: string; instrument_id: string; qu
 export const paApprove = (id: string, hash: string) => commandJson(`${base}/${encodeURIComponent(id)}/approve`, { plan_hash: hash });
 export const paEdit = (id: string, plan: PAPlan) => commandJson(`${base}/${encodeURIComponent(id)}/edit`, plan);
 export const paControl = (id: string, action: string) => commandJson(`${base}/${encodeURIComponent(id)}/controls/${action}`, {});
+export const paCancelOrder = (id: string, order: string) => commandJson(`${base}/${encodeURIComponent(id)}/orders/${encodeURIComponent(order)}/cancel`, {});

@@ -49,6 +49,9 @@ class PAPlans(DispatchRepository):
                 run_id,identifier,'STOPPED' if plan.action=='NO_TRADE' else 'WAITING_APPROVAL','PA_NO_TRADE' if plan.action=='NO_TRADE' else 'PA_CONFIRMATION_REQUIRED')
             if plan.action=='NO_TRADE':
                 await self.enqueue_in(c,'pa-workflow',run_id,'pa-reconcile-plan:'+identifier,{'request_id':run_id,'phase':'RECONCILIATION','cause_key':'plan:'+identifier})
+            else:
+                from platforms.workflow_hub.application.pa_orders import schedule_expiry
+                await schedule_expiry(c,self,identifier,run_id,plan.valid_until)
             return dict(row)
 
     @staticmethod
@@ -74,6 +77,8 @@ class PAPlans(DispatchRepository):
             await c.execute('''insert into pa.plan_versions(plan_id,run_id,revision,parent_plan_id,origin,body,plan_hash,analysis_evidence_hash)
                 values($1::uuid,$2::uuid,$3,$4,'HUMAN_EDIT',$5::jsonb,$6,$7)''',identifier,run_id,current['revision']+1,current['plan_id'],json.dumps(plan.model_dump(mode='json')),plan.identity(),current['analysis_evidence_hash'])
             await c.execute('update pa.runs set current_plan_id=$2::uuid,updated_at=clock_timestamp() where run_id=$1::uuid',run_id,identifier)
+            from platforms.workflow_hub.application.pa_orders import schedule_expiry
+            await schedule_expiry(c,self,identifier,run_id,plan.valid_until)
             return await self._save_command(c,run_id,key,request,{'plan_id':identifier,'plan_hash':plan.identity(),'revision':current['revision']+1})
 
     async def approve(self,run_id,plan_hash,key,*,policy_id=None):

@@ -15,13 +15,17 @@ async def main():
     from platforms.workflow_hub.adapters.repository import WorkflowRepository
     from platforms.workflow_hub.application.future_holdout import release_reviewed_future_designs
     workflows=WorkflowRepository(settings.database_url) if active else None
+    from apps.pa_service.bootstrap import enabled as pa_enabled
+    from platforms.workflow_hub.application.pa_orders import register_existing_expiries
+    pa_active=pa_enabled()
     try:
-        async with WorkerHeartbeat(settings.database_url,'dispatch-recovery',capabilities={'data_range_windows':active}) as health:
+        async with WorkerHeartbeat(settings.database_url,'dispatch-recovery',capabilities={'data_range_windows':active,'pa_order_lifecycle':pa_active}) as health:
             health.mark('READY')
             while True:
                 await repository.recover_due()
                 if ranges is not None:await ranges.release_windows()
                 if workflows is not None:await release_reviewed_future_designs(workflows)
+                if pa_active:await register_existing_expiries(repository)
                 await asyncio.sleep(1)
     finally:
         if ranges is not None:await ranges.close()

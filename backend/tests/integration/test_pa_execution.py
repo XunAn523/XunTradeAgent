@@ -23,7 +23,7 @@ async def execution_case(dispatch_environment,tmp_path):
     f.account=await provision(f.pa,'EQUITY:CN.SSE:600519','pa-dedicated-test-account')
     assert f.account==await provision(f.pa,'EQUITY:CN.SSE:600519','pa-dedicated-test-account')
     await f.analytics.facts.append_bar_revisions(asset_class=AssetClass.EQUITY,bars=f.bars)
-    async def create(*,bar=None,action='ENTER_LONG',quantity='200',cancel_order_id=None,stop_distance='1'):
+    async def create(*,bar=None,action='ENTER_LONG',quantity='200',cancel_order_id=None,stop_distance='1',valid_until=None):
         bar=bar or f.bars[-1];identifier=new_uuid7();now=await f.pool.fetchval('select clock_timestamp()')
         async with f.pool.acquire() as c,c.transaction():ctx=await account_context(c,f.account,bar.instrument_id)
         snapshot=await f.pool.fetchrow('select snapshot_id,snapshot_hash from market.dataset_snapshots limit 1')
@@ -35,7 +35,7 @@ async def execution_case(dispatch_environment,tmp_path):
             identifier,LOCAL_TENANT_ID,json.dumps(request),canonical_hash(request),f.account,snapshot['snapshot_id'],snapshot['snapshot_hash'],json.dumps(ctx),canonical_hash(ctx),'f'*64)
         plan=PAPlan.model_validate({'account_id':f.account,'instrument_id':bar.instrument_id,'snapshot_id':snapshot['snapshot_id'],'snapshot_hash':snapshot['snapshot_hash'],
             'account_context_hash':canonical_hash(ctx),'action':action,'quantity':quantity,'reference_price':str(bar.close),'stop_loss_price':str(bar.close-Decimal(stop_distance)) if action=='ENTER_LONG' else None,
-            'take_profit_price':str(bar.close+2) if action=='ENTER_LONG' else None,'cancel_order_id':cancel_order_id,'valid_until':now+timedelta(days=2)})
+            'take_profit_price':str(bar.close+2) if action=='ENTER_LONG' else None,'cancel_order_id':cancel_order_id,'valid_until':valid_until or now+timedelta(days=2)})
         row=await f.pa.install(identifier,plan,'a'*64)
         return identifier,plan,str(row['plan_id'])
     f.create=create
@@ -89,8 +89,8 @@ async def test_pa_execution_rechecks_current_authority(execution_case,reason,mon
     with pytest.raises(ValueError):await f.execution.execute(grant)
     assert await f.pool.fetchval('select count(*) from trading.orders')==0
 
-async def controlled_accept(f,*,action='ENTER_LONG',quantity='200',bar=None,cancel_order_id=None,stop_distance='1',policy_id=None):
-    bar=bar or f.bars[-3];identifier,plan,plan_id=await f.create(bar=bar,action=action,quantity=quantity,cancel_order_id=cancel_order_id,stop_distance=stop_distance)
+async def controlled_accept(f,*,action='ENTER_LONG',quantity='200',bar=None,cancel_order_id=None,stop_distance='1',policy_id=None,valid_until=None):
+    bar=bar or f.bars[-3];identifier,plan,plan_id=await f.create(bar=bar,action=action,quantity=quantity,cancel_order_id=cancel_order_id,stop_distance=stop_distance,valid_until=valid_until)
     await f.pa.approve(identifier,plan.identity(),'controlled-accept:'+plan_id,policy_id=policy_id)
     quote=QuoteSnapshot('parquet_replay',bar.instrument_id,bar.timeframe,bar.close,bar.close_time,canonical_hash(bar.to_dict()))
     intent=OrderIntent(bar.instrument_id,AssetClass.EQUITY,OrderSide.BUY if action=='ENTER_LONG' else OrderSide.SELL,OrderType.MARKET,plan.quantity,None,plan.stop_loss_price,plan.take_profit_price,TimeInForce.GTC,quote,'pa-plan:'+plan_id)

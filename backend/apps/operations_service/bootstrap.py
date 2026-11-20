@@ -124,7 +124,8 @@ class RuntimeOperations:
                 range_mismatch=bool(fresh and self.workflow and ((component=='market-collector'
                     and row.get('fresh_range_delivery_ready',0)!=row['fresh_ready']) or (component=='dispatch-recovery'
                     and row.get('fresh_range_windows_ready',0)!=row['fresh_ready'])))
-                mismatch=mismatch or range_mismatch
+                pa_mismatch=bool(fresh and self.pa_workflow and component in {'pa-workflow','dispatch-recovery'} and row.get('fresh_pa_lifecycle_ready',0)!=row['fresh_ready'])
+                mismatch=mismatch or range_mismatch or pa_mismatch
                 if mismatch:fresh=False
                 state='READY' if fresh else ('STALE' if row['age_seconds']>20 else row['latest_state']) if row else 'UNKNOWN' if self.pg and statistics is None else 'MISSING'
                 if mismatch:state='CONFIGURATION_MISMATCH'
@@ -132,7 +133,7 @@ class RuntimeOperations:
                     state='NOT_REQUIRED'
                 workers.append({'component':component,'required':required_workers[component],'state':state,
                     'fresh_instances':row['fresh_instances'] if row else None if self.pg and statistics is None else 0,'last_seen_at':row['last_seen_at'] if row else None,
-                    'age_seconds':row['age_seconds'] if row else None,'error_class':'DataRangeConfigurationMismatch' if range_mismatch else 'PaperRoutingConfigurationMismatch' if mismatch else row['error_class'] if row else None})
+                    'age_seconds':row['age_seconds'] if row else None,'error_class':'PALifecycleConfigurationMismatch' if pa_mismatch else 'DataRangeConfigurationMismatch' if range_mismatch else 'PaperRoutingConfigurationMismatch' if mismatch else row['error_class'] if row else None})
             ready=all(not item['required'] or item['state']=='UP' for item in dependencies) and all(not item['required'] or item['state']=='READY' for item in workers)
             result={'status':'ready' if ready else 'not_ready','mode':'PAPER' if self.paper else 'RESEARCH' if self.research_enabled else 'PERSISTENT' if self.pg else 'LOCAL_DEMO',
                 'checked_at':statistics['checked_at'] if statistics else datetime.now(timezone.utc).isoformat(),
@@ -174,7 +175,7 @@ class RuntimeOperations:
                 where table_schema='market' and table_name='range_deliveries' and column_name='last_request_dispatch_id')"""):
                 raise RuntimeSchemaMissing('Apply range recovery migrations')
             if self.pa_workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
-                    array['pa.data_requests','pa.account_bindings','pa.runs','pa.plan_versions','pa.approvals','pa.model_authorizations','pa.model_calls','pa.stage_results','pa.executions','pa.reconciliations','pa.controls','pa.provisioning']) name"""):
+                    array['pa.data_requests','pa.account_bindings','pa.runs','pa.plan_versions','pa.approvals','pa.model_authorizations','pa.model_calls','pa.stage_results','pa.executions','pa.reconciliations','pa.controls','pa.provisioning','pa.order_commands','pa.order_command_results','pa.expiry_requests','pa.plan_terminations']) name"""):
                 raise RuntimeSchemaMissing('Apply Workflow B migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null

@@ -6,6 +6,7 @@ from tests.browser_runtime import browser_app
 from tests.integration.test_pa_execution import execution_case
 from tests.integration.test_kafka_dispatch import dispatch_environment,kafka_delivery
 from tests.integration.test_pa_feedback import audit
+from tests.integration.test_pa_order_lifecycle import deliver
 
 @pytest.mark.browser
 async def test_pa_original_pages_edit_final_hash_lost_ack_and_mobile(execution_case,monkeypatch):
@@ -58,6 +59,18 @@ async def test_pa_original_pages_edit_final_hash_lost_ack_and_mobile(execution_c
                 assert await f.pool.fetchval('select count(*) from trading.orders')==1
                 assert await f.pool.fetchval('select quantity from trading.order_intents')==100
                 assert await f.pool.fetchval('select count(*) from pa.model_calls')==0
+                order_id=str(await f.pool.fetchval('select order_id from trading.orders'))
+                current=page.get_by_test_id('pa-order-'+order_id)
+                await expect(current).to_contain_text('待成交')
+                await current.get_by_role('button',name='撤销剩余委托',exact=True).click()
+                await expect(page.get_by_role('status')).to_contain_text('撤单已派发')
+                command_id=str(await f.pool.fetchval('select command_id from pa.order_commands'))
+                await deliver(f,{'command_id':command_id})
+                await page.reload()
+                await expect(page.get_by_test_id('pa-order-'+order_id)).to_contain_text('已撤销',timeout=15000)
+                await expect(page.get_by_test_id('pa-lifecycle')).to_contain_text('已撤销')
+                await page.get_by_text('原始接纳收据',exact=True).click()
+                await expect(page.get_by_text('接纳时 ACCEPTED',exact=False)).to_be_visible()
                 await page.screenshot(path=str(directory/'pa-research-desktop.png'),full_page=True)
                 await page.set_viewport_size({'width':390,'height':844});await page.screenshot(path=str(directory/'pa-research-mobile.png'),full_page=True)
                 assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')

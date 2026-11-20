@@ -6,6 +6,7 @@ from platforms.workflow_hub.application.pa_inputs import PAStart
 from platforms.workflow_hub.domain.pa_plans import PAPlan
 from platforms.workflow_hub.application.pa_accounts import provision
 from platforms.workflow_hub.application.pa_controls import PAControls
+from platforms.workflow_hub.application.pa_orders import PAOrders
 from platforms.workflow_hub.application.pa_plans import checked
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
@@ -77,6 +78,7 @@ async def detail(identifier:UUID,repo=Depends(repository)):
     tasks=await pool.fetch('''select kind,state,delivery_count from core.dispatch_tasks
         where kind='pa-workflow' and aggregate_id=$1 order by created_at desc limit 20''',str(identifier))
     return {'request':dict(parent)|{'request':checked(parent,'request','request_hash')},'run':run,
+        'lifecycle':await PAOrders(repo).view(str(identifier)),
         'range_delivery':await repo.ranges.get(str(parent['range_delivery_id'])) if parent['range_delivery_id'] else None,
         'plans':[dict(p)|{'body':checked(p,'body','plan_hash')} for p in plans],'approvals':[dict(a) for a in approvals],
         'stages':[dict(s)|{'metadata':checked(s,'metadata','metadata_hash')} for s in stages],'model_calls':[dict(c) for c in calls],
@@ -86,6 +88,12 @@ async def detail(identifier:UUID,repo=Depends(repository)):
 @router.post('/{identifier}/approve')
 async def approve(identifier:UUID,payload:ApprovalRequest,key:str=Header(alias='Idempotency-Key',min_length=8,max_length=160),repo=Depends(repository)):
     try:return {'approval':await repo.approve(str(identifier),payload.plan_hash,key)}
+    except ValueError as error:raise conflict(error) from error
+
+@router.post('/{identifier}/orders/{order_id}/cancel',status_code=202)
+async def cancel_order(identifier:UUID,order_id:UUID,key:str=Header(alias='Idempotency-Key',min_length=8,max_length=160),repo=Depends(repository)):
+    from platforms.workflow_hub.application.pa_orders import PAOrders
+    try:return {'command':await PAOrders(repo).request_cancel(str(identifier),str(order_id),key)}
     except ValueError as error:raise conflict(error) from error
 
 @router.post('/{identifier}/edit')

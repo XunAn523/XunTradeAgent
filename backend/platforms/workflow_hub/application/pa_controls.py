@@ -44,6 +44,12 @@ class PAControls:
                 await c.execute("update pa.account_bindings set state='PAUSED' where account_id=$1",parent['account_id'])
                 await c.execute('update pa.data_requests set state=$2,reason=$3,updated_at=clock_timestamp() where request_id=$1::uuid',request_id,state,'PA_USER_'+action)
                 if run:await c.execute('update pa.runs set state=$2,reason=$3,updated_at=clock_timestamp() where run_id=$1::uuid',request_id,state,'PA_USER_'+action)
+                if action=='CANCEL':
+                    from platforms.workflow_hub.application.pa_orders import PAOrders
+                    orders=await c.fetch('''select o.order_id,i.execution_context->'pa_plan'->>'run_id' as origin_run from trading.orders o
+                        join trading.order_intents i using(order_intent_id) where i.account_id=$1 and i.source_type='AGENT'
+                        and i.execution_context ? 'pa_plan' and o.status in ('ACCEPTED','PARTIALLY_FILLED') order by o.order_id''',parent['account_id'])
+                    for order in orders:await PAOrders(repo).cancel_in(c,order['origin_run'],str(order['order_id']),'RUN_CANCEL')
             result={'request_id':request_id,'action':action,'state':state,'protective_exits_remain_managed':True}
             await c.execute('insert into pa.controls(request_id,idempotency_key,action,previous_state,result) values($1::uuid,$2,$3,$4,$5::jsonb)',request_id,key,action,previous,json.dumps(result))
             return result
