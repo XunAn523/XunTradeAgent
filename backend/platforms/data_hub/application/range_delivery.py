@@ -66,6 +66,9 @@ class RangeDeliveryService:
             active=await c.fetchval('''select exists(select 1 from market.range_consumers s join workflow.runs r using(run_id)
                 where s.delivery_id=$1 and r.generation=s.generation and r.stage=s.stage
                 and r.state in ('RUNNING','QUEUED','WAITING','OBSERVING'))''',owned['delivery_id'])
+            if not active and await c.fetchval("select to_regclass('pa.range_consumers') is not null"):
+                active=await c.fetchval('''select exists(select 1 from pa.range_consumers s join pa.data_requests r using(request_id)
+                    where s.delivery_id=$1 and r.state in ('QUEUED','WAITING_DATA'))''',owned['delivery_id'])
         if not active:
             await repo.status(grant,'WAITING_METADATA','RANGE_CONSUMERS_SUSPENDED')
             return True

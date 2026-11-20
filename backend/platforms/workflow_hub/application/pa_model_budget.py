@@ -10,6 +10,8 @@ from platforms.agent_trading_hub.adapters.llm.http_transport import decode_json_
 
 
 class PAModelBudget(DispatchRepository):
+    def __init__(self,database_url,*,request_archive=None):
+        super().__init__(database_url);self.request_archive=request_archive
     async def authorize(self,run_id,root_run_id,authority_key,provider_id):
         async with (await self.pool()).acquire() as c,c.transaction():
             budget=await budget_for(c,root_run_id,lock=True)
@@ -24,6 +26,9 @@ class PAModelBudget(DispatchRepository):
             count=await c.fetchval('select (select count(*) from workflow.campaign_members where grant_id=$1)+(select count(*) from pa.model_authorizations where grant_id=$1)',budget['grant_id'])
             if count>=budget['max_runs']:raise ValueError('PA_CAMPAIGN_ACTIVITY_LIMIT')
             await c.execute('''insert into pa.model_authorizations(run_id,grant_id,authority_hash,provider_id) values($1::uuid,$2,$3,$4)''',run_id,budget['grant_id'],proof,provider_id)
+            if await c.fetchval("select to_regclass('pa.data_requests') is not null"):
+                if await c.fetchval("select exists(select 1 from pa.data_requests where request_id=$1::uuid and state='ANALYZING')",run_id):
+                    await self.enqueue_in(c,'pa-workflow',run_id,run_id+':MODEL_AUTHORITY',{'request_id':run_id,'phase':'DIAGNOSIS'})
             return str(budget['grant_id'])
 
     async def complete(self,run_id,stage,grant,transport,payload,on_progress=None):
@@ -54,10 +59,18 @@ class PAModelBudget(DispatchRepository):
                 reserve=request_reservation()
                 if count>=authority['max_model_requests'] or authority['committed_cny']+authority['reserved_cny']+reserve>authority['authorized_cny']:raise ValueError('PA_MODEL_BUDGET_EXHAUSTED')
                 call_id=new_uuid7()
+                origin=getattr(transport,'origin','LLM_API');artifact_id=None
+                if origin=='LLM_API':
+                    if self.request_archive is None:raise ValueError('PA_MODEL_REQUEST_ARCHIVE_REQUIRED')
+                    artifact_id=await self.request_archive(call_id,payload,checksum)
                 await c.execute('update workflow.model_grants set reserved_cny=reserved_cny+$2 where grant_id=$1',authority['grant_id'],reserve)
-                await c.execute('''insert into pa.model_calls(call_id,run_id,grant_id,stage,request_hash,origin,price_policy,state,reservation_cny)
-                    values($1::uuid,$2::uuid,$3,$4,$5,$6,$7::jsonb,'IN_FLIGHT',$8)''',call_id,run_id,authority['grant_id'],stage,checksum,
-                    getattr(transport,'origin','LLM_API'),json.dumps(PRICE_POLICY),reserve)
+                if artifact_id is not None:
+                    await c.execute('''insert into pa.model_calls(call_id,run_id,grant_id,stage,request_hash,origin,price_policy,state,reservation_cny,request_artifact_id)
+                        values($1::uuid,$2::uuid,$3,$4,$5,$6,$7::jsonb,'IN_FLIGHT',$8,$9::uuid)''',call_id,run_id,authority['grant_id'],stage,checksum,
+                        origin,json.dumps(PRICE_POLICY),reserve,artifact_id)
+                else:
+                    await c.execute('''insert into pa.model_calls(call_id,run_id,grant_id,stage,request_hash,origin,price_policy,state,reservation_cny)
+                        values($1::uuid,$2::uuid,$3,$4,$5,$6,$7::jsonb,'IN_FLIGHT',$8)''',call_id,run_id,authority['grant_id'],stage,checksum,origin,json.dumps(PRICE_POLICY),reserve)
         if denied:raise ValueError('PA_MODEL_RESULT_UNKNOWN_NO_RETRY')
         metadata=content=None;response=None;state='UNKNOWN';code='PA_TRANSPORT_UNKNOWN';cost=None;accepted=False
         try:
@@ -66,7 +79,9 @@ class PAModelBudget(DispatchRepository):
             try:response=decode_json_object(content);state='SUCCEEDED';code=None
             except ValueError:response={'rejected':'INVALID_JSON'};state='INVALID';code='PA_MODEL_INVALID_JSON'
             if cost is None:state='UNKNOWN';code='PA_USAGE_NOT_EXPOSED'
-        except BaseException:
+        except BaseException as error:
+            from platforms.agent_trading_hub.adapters.llm.http_transport import ModelHttpResponseError
+            if isinstance(error,ModelHttpResponseError):code='PA_HTTP_'+str(error.status)
             # The IN_FLIGHT marker remains durable even when the worker is killed.
             raise
         finally:

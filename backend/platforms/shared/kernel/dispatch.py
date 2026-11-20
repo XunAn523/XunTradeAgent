@@ -38,6 +38,7 @@ CONTRACTS = {
         DispatchContract('attribution', 'workflow.quant.attribution.v1', 'quant-workflow', 'tenant/run'),
         DispatchContract('model-proposal', 'factor.proposal.requested.v1', 'factor-proposal', 'tenant/run'),
         DispatchContract('workflow-wake', 'workflow.quant.dependency.v1', 'quant-workflow', 'tenant/run'),
+        DispatchContract('pa-workflow', 'workflow.pa.execute.v1', 'pa-workflow', 'tenant/run'),
     )
 }
 

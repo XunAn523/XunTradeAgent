@@ -24,7 +24,8 @@ async def main():
         resources.push_async_callback(repository.close)
         ranges=RangeDeliveryService(repository,snapshots.snapshots,services.history_reader,services.query_bars)
         resources.push_async_callback(ranges.close)
-        active=enabled()
+        from apps.pa_service.bootstrap import enabled as pa_enabled
+        active=enabled() or pa_enabled()
         handler=MarketCollectionHandler(services.collector,ranges,workflow_enabled=active)
         await KafkaDispatchWorker(settings.database_url,('market-interactive','market-detail','market-background'),handler.execute,
             capabilities={'data_range_delivery':active}).run()

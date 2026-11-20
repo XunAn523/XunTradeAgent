@@ -35,6 +35,8 @@ class RuntimeOperations:
         self.workflow_model=model_enabled()
         from apps.workflow_service.bootstrap import paper_enabled
         self.workflow_paper=paper_enabled()
+        from apps.pa_service.bootstrap import enabled as pa_enabled
+        self.pa_workflow=pa_enabled()
         self.consumer_name=os.getenv('PAPER_MATCHING_GROUP_ID','xuntradeagent-paper-matching-v1')
         self.paper=(self.stack.execution_mode=='paper' if self.stack.unified
                     else os.getenv('TRADING_STATE_BACKEND','memory').casefold()=='postgres')
@@ -88,7 +90,7 @@ class RuntimeOperations:
     async def status(self):
         async with self._lock:
             identity={'contract':'runtime-status-compatible-v3','database':self.research.database_url,'consumer':self.consumer_name,'required':self.required,
-                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow,'workflow_model':self.workflow_model,'workflow_paper':self.workflow_paper}
+                      'paper':self.paper,'routing':self.routing,'mining':self.mining,'replay':self.replay_enabled,'workflow':self.workflow,'workflow_model':self.workflow_model,'workflow_paper':self.workflow_paper,'pa_workflow':self.pa_workflow}
             if self._status_cache is not None and self.cache_seconds>0:
                 cached=await self._status_cache.get(identity)
                 if cached is not None:return cached
@@ -108,6 +110,7 @@ class RuntimeOperations:
             required_workers.update({name:self.stack.unified for name in ('market-collector','agent-analysis','analytics-projection','dispatch-recovery')})
             required_workers['quant-workflow']=self.workflow
             required_workers['factor-proposal']=self.workflow_model
+            required_workers['pa-workflow']=self.pa_workflow
             if statistics and statistics['replays']['queued']+statistics['replays']['running']:
                 required_workers['consumer-replay']=True
             workers=[]
@@ -170,6 +173,9 @@ class RuntimeOperations:
             if self.workflow and not await connection.fetchval("""select exists(select 1 from information_schema.columns
                 where table_schema='market' and table_name='range_deliveries' and column_name='last_request_dispatch_id')"""):
                 raise RuntimeSchemaMissing('Apply range recovery migrations')
+            if self.pa_workflow and not await connection.fetchval("""select bool_and(to_regclass(name) is not null) from unnest(
+                    array['pa.data_requests','pa.account_bindings','pa.runs','pa.plan_versions','pa.approvals','pa.model_authorizations','pa.model_calls','pa.stage_results']) name"""):
+                raise RuntimeSchemaMissing('Apply Workflow B migrations')
             if self.workflow_paper and not await connection.fetchval("""select to_regclass('workflow.paper_bindings') is not null
                     and to_regclass('workflow.paper_executions') is not null and to_regclass('workflow.paper_sessions') is not null
                     and to_regclass('workflow.paper_binding_commands') is not null

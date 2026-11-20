@@ -25,8 +25,8 @@ def test_persistence_does_not_enable_execution():
 
 
 def test_contracts_cover_every_business_worker_and_unique_retry_dead_topics():
-    assert len(dispatch_topics())==len(set(dispatch_topics()))==36
-    assert {item.component for item in CONTRACTS.values()}=={'market-collector','agent-analysis','factor-mining','versioned-backtest','consumer-replay','analytics-projection','quant-workflow','factor-proposal'}
+    assert len(dispatch_topics())==len(set(dispatch_topics()))==39
+    assert {item.component for item in CONTRACTS.values()}=={'market-collector','agent-analysis','factor-mining','versioned-backtest','consumer-replay','analytics-projection','quant-workflow','factor-proposal','pa-workflow'}
 
 
 def test_runtime_does_not_infer_paper_from_postgres(monkeypatch):

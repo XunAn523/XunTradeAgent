@@ -25,10 +25,17 @@ class RangeDeliveryRepository(DispatchRepository):
         body=request.to_dict();checksum=identity(body)
         async with (await self.pool()).acquire() as c,c.transaction():
             await self.fence(c,context['_lease']['dispatch_id'],context['_lease']['token'])
-            run=await c.fetchrow('select * from workflow.runs where run_id=$1::uuid and tenant_id=$2::uuid for share',context['run_id'],LOCAL_TENANT_ID)
-            if (run is None or run['state']!='RUNNING' or run['generation']!=context['generation'] or run['stage']!=str(context['stage'])
-                    or str(run['current_step_id'])!=context['step_id'] or str(context['stage']) not in {'DATA_CHECK','INDEPENDENT_VALIDATION'}):
-                raise ValueError('DATA_RANGE_PARENT_NOT_CURRENT')
+            pa=context.get('consumer')=='PA'
+            if pa:
+                run=await c.fetchrow('select * from pa.data_requests where request_id=$1::uuid and tenant_id=$2::uuid for share',context['run_id'],LOCAL_TENANT_ID)
+                if (run is None or run['state'] not in {'QUEUED','WAITING_DATA'} or str(run['dispatch_id'])!=context['_lease']['dispatch_id']
+                        or decoded(run['request'])['instrument_id']!=request.instrument_id or request.provider_id!='parquet_replay'):
+                    raise ValueError('DATA_RANGE_PA_PARENT_NOT_CURRENT')
+            else:
+                run=await c.fetchrow('select * from workflow.runs where run_id=$1::uuid and tenant_id=$2::uuid for share',context['run_id'],LOCAL_TENANT_ID)
+                if (run is None or run['state']!='RUNNING' or run['generation']!=context['generation'] or run['stage']!=str(context['stage'])
+                        or str(run['current_step_id'])!=context['step_id'] or str(context['stage']) not in {'DATA_CHECK','INDEPENDENT_VALIDATION'}):
+                    raise ValueError('DATA_RANGE_PARENT_NOT_CURRENT')
             await c.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','data-range-series:'+request.provider_id+':'+request.instrument_id+':1d')
             await c.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','data-range:'+key)
             row=await c.fetchrow('select * from market.range_deliveries where tenant_id=$1::uuid and request_key=$2',LOCAL_TENANT_ID,key)
@@ -55,8 +62,11 @@ class RangeDeliveryRepository(DispatchRepository):
                     await c.execute("update market.range_deliveries set generation=$2,dispatch_id=$3::uuid,last_request_dispatch_id=$4::uuid,state='REQUESTED',reason=null,updated_at=clock_timestamp() where delivery_id=$1::uuid",identifier,generation,dispatch,context['_lease']['dispatch_id'])
                 elif task and task['state']=='DEAD' and row['generation']>=3:
                     await c.execute("update market.range_deliveries set state='FAILED',reason='RANGE_REOPEN_LIMIT_REACHED',updated_at=clock_timestamp() where delivery_id=$1::uuid",identifier)
-            await c.execute('''insert into market.range_consumers(delivery_id,run_id,generation,stage) values($1::uuid,$2::uuid,$3,$4)
-                on conflict do nothing''',identifier,context['run_id'],context['generation'],str(context['stage']))
+            if pa:
+                await c.execute('insert into pa.range_consumers(delivery_id,request_id) values($1::uuid,$2::uuid) on conflict do nothing',identifier,context['run_id'])
+            else:
+                await c.execute('''insert into market.range_consumers(delivery_id,run_id,generation,stage) values($1::uuid,$2::uuid,$3,$4)
+                    on conflict do nothing''',identifier,context['run_id'],context['generation'],str(context['stage']))
         return await self.get(identifier)
 
     async def fenced(self,c,grant):
@@ -133,3 +143,10 @@ class RangeDeliveryRepository(DispatchRepository):
                 await self.enqueue_in(c,'workflow-wake',str(consumer['run_id']),
                     'range:'+str(row['delivery_id'])+':'+str(consumer['run_id'])+':'+str(consumer['generation'])+':'+consumer['stage'],{
                         'run_id':str(consumer['run_id']),'generation':consumer['generation'],'stage':consumer['stage'],'projection_id':projection_id})
+            if await c.fetchval("select to_regclass('pa.range_consumers') is not null"):
+                pa_consumers=await c.fetch('''select r.request_id from pa.range_consumers s join pa.data_requests r using(request_id)
+                    where s.delivery_id=$1 and r.state in ('QUEUED','WAITING_DATA')''',row['delivery_id'])
+                for consumer in pa_consumers:
+                    await self.enqueue_in(c,'pa-workflow',str(consumer['request_id']),
+                        'pa-range:'+str(row['delivery_id'])+':'+str(consumer['request_id']),{
+                            'request_id':str(consumer['request_id']),'phase':'DATA','delivery_id':str(row['delivery_id'])})

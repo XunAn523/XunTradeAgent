@@ -31,8 +31,9 @@ class PAPlans(DispatchRepository):
         if row is None:raise ValueError('PA_PLAN_NOT_FOUND')
         return row,PAPlan.model_validate(checked(row,'body','plan_hash'))
 
-    async def install(self,run_id,plan:PAPlan,analysis_evidence_hash):
+    async def install(self,run_id,plan:PAPlan,analysis_evidence_hash,*,lease=None):
         async with (await self.pool()).acquire() as c,c.transaction():
+            if lease:await self.fence(c,str(lease['dispatch_id']),str(lease['lease_token']))
             run=await self._run(c,run_id)
             if run['current_plan_id']:
                 row,_=await self._plan(c,run['current_plan_id'])

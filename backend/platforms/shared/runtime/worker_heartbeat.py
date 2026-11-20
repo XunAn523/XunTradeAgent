@@ -8,7 +8,7 @@ from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.kernel.ids import new_uuid7
 
 COMPONENTS=frozenset({'outbox-publisher','paper-matching','consumer-replay','factor-mining','versioned-backtest',
-    'market-collector','agent-analysis','analytics-projection','dispatch-recovery','quant-workflow','factor-proposal'})
+    'market-collector','agent-analysis','analytics-projection','dispatch-recovery','quant-workflow','factor-proposal','pa-workflow'})
 
 
 class WorkerHeartbeat:
