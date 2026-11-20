@@ -12,11 +12,11 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 2026-11-15 的[整体反馈工作流方案](docs/architecture/research-trading-feedback-workflow-20261115.md)增加研究回测与运行收盘两条归因闭环，可分别返回单因子挖掘、多因子合成或策略规则调整；包含后续 W01–W09 实施与验收标准，当前为待实施方案。
 
-2026-11-16 已定稿[量化研究与 PA 双工作流架构](docs/architecture/dual-decision-workflows-20261116.md)：A 为量化研究与固定策略运行，B 为 PA 分析后的自动授权或人工确认；共用账户风控、订单执行与对账，按来源反馈优化。文档含总图、信号冲突规则、当前缺口及 D01–D08 实施验收，功能待实施，实盘未启用。
+2026-11-20 已按[量化研究与 PA 双工作流架构](docs/architecture/dual-decision-workflows-20261116.md)接通两条 Paper 工程链路：A 为量化研究与固定策略运行，B 为 PA 分析后的自动政策或人工确认；共用风控、执行与对账，使用不同专属账户。B 已完成真实模型两阶段与 NO_TRADE 对账，人工/自动正向执行另有受控合成验收，实盘未启用。见 [B 完整验收](docs/operations/workflow-b-acceptance-20261120.md)与[操作说明](docs/operations/workflow-b-console.md)。
 
-当前优先[第一工作流重构与实施](docs/architecture/workflow-a-implementation-plan-20261116.md)：已有因子、组合、回测和 Paper 局部链路，完整自动闭环未接通；计划保留 Python 与统一存储/分发栈，重构控制层、LLM 候选、角色评价、候选组合及反馈晋级。文档列出 A00–A12 和 E01–E10 验收；本次局部合同复查 93 passed，新增批次待实施。
+[第一工作流重构](docs/architecture/workflow-a-implementation-plan-20261116.md)已完成数据交付、LLM 因子、角色评价、合成、策略回测、资格与专属 Paper 部署的工程验收，反馈后继仍受独立留出与实际日期门槛约束。见 [A 部署验收](docs/operations/workflow-a-acceptance-20261120.md)；多个实际交易日和真实收益资格仍须独立取得，不能用历史种子代替。
 
-2026-11-18 将[数据中台 D0 流程](docs/architecture/data-hub-workflow-20261118.md)加入两张工作流图最顶层：需求→Kafka 采集→现有 HTTP 爬虫/受控来源→标准化与持久落库→质量/用途→冻结与交付，再进入 A/B。A03 细分六个子批次和验收标准，数据故障回 D0 修复；本次八文件局部复查 66 passed，新增数据交付合同待实施。
+[数据中台 D0 流程](docs/architecture/data-hub-workflow-20261118.md)现已供两条链路消费：需求→Kafka 采集→现有 HTTP 爬虫/受控来源→标准化与持久落库→质量/用途→冻结交付，再进入 A/B。当前部署使用明确标识的自有合成行情，数据故障回 D0 修复；公共来源的观察/研究许可不会自动扩大为执行许可。
 
 安装、研究/Paper 模式、必要 worker 与就绪检查见[运行手册](docs/development/runtime.md)，本机研究当前 45 项迁移、七类 worker READY。统一栈由 Kafka 分发业务、PG 保存事务和复杂状态、ClickHouse 保存时序事实、Redis 承担缓存及独立协调；原前端源码保留。研究入口 <http://127.0.0.1:5173/research>；新增[独立合成 Paper](docs/development/paper-unified-trial-20261114.md)入口 <http://127.0.0.1:5175/paper>，九类 worker READY、模拟横幅明确，旧 Paper 数据保留。
 
