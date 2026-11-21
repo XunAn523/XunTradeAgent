@@ -5,6 +5,12 @@ param(
     [ValidateSet('scripts.host_guardian','scripts.host_bootstrap')][string]$Module='scripts.host_guardian'
 )
 $ErrorActionPreference='Stop'
+function Get-ShortcutSha256([string]$Path) {
+    $stream=[IO.File]::OpenRead($Path)
+    $algorithm=[Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-','') }
+    finally { $algorithm.Dispose(); $stream.Dispose() }
+}
 $backend=Split-Path -Parent $PSScriptRoot
 $configurationPath=(Resolve-Path -LiteralPath $Configuration).Path
 $pythonPath=(Resolve-Path -LiteralPath $Python).Path
@@ -25,7 +31,7 @@ New-Item -ItemType Directory -Path $settings.state_directory -Force | Out-Null
 if (Test-Path -LiteralPath $linkPath) {
     if (-not (Test-Path -LiteralPath $receiptPath)) { throw 'An unowned startup entry already exists' }
     $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-    if ((Get-FileHash -LiteralPath $linkPath -Algorithm SHA256).Hash -ne $receipt.sha256) { throw 'Startup entry ownership changed' }
+    if ((Get-ShortcutSha256 $linkPath) -ne $receipt.sha256) { throw 'Startup entry ownership changed' }
 }
 $shell=New-Object -ComObject WScript.Shell
 $shortcut=$shell.CreateShortcut($linkPath)
@@ -36,6 +42,6 @@ $shortcut.WorkingDirectory=$backend
 $shortcut.WindowStyle=7
 $shortcut.Description='Recorded XunTradeAgent research release: startup, local alerts and verified backup'
 $shortcut.Save()
-@{path=$linkPath;sha256=(Get-FileHash -LiteralPath $linkPath -Algorithm SHA256).Hash;trigger='CURRENT_USER_LOGON';host_reboot_tested=$false} |
+@{path=$linkPath;sha256=(Get-ShortcutSha256 $linkPath);trigger='CURRENT_USER_LOGON';host_reboot_tested=$false} |
     ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding UTF8
 Write-Output 'Installed current-user logon guardian; actual host reboot acceptance remains pending'
