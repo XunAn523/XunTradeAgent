@@ -38,6 +38,8 @@ def require_flink():
     assert path.is_relative_to((root/'var/validation').resolve())
     if not path.exists():pytest.skip('Requires the separately owned Workflow A Flink lab')
     lab=owned_stack();data=json.loads(path.read_text(encoding='utf-8'))
+    from scripts.runtime_isolation import deny_validation_resources
+    deny_validation_resources(data)
     assert data['parent_token']==lab['token'] and data['network']==lab['network']
     for role,identifier in data['services'].items():
         row=json.loads(subprocess.check_output(['docker','inspect',identifier],text=True))[0]

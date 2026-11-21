@@ -2,6 +2,11 @@
 import os
 from pathlib import Path
 
+def pytest_sessionstart(session):
+    from scripts.runtime_isolation import deny_validation_endpoint
+    for name in ('XUNTRADE_TEST_DATABASE_URL','XUNTRADE_TEST_KAFKA_BOOTSTRAP_SERVERS'):
+        for target in os.getenv(name,'').split(','):deny_validation_endpoint(target)
+
 os.environ.update({
     "XUNTRADE_STACK_PROFILE": "legacy", "EXECUTION_MODE": "disabled",
     "XUNTRADE_LOAD_LOCAL_CONFIG": "0",

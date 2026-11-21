@@ -74,6 +74,9 @@ class Guardian:
         return value
 
     def dependencies(self):
+        if self.config.get('runtime_manifest'):
+            from scripts.runtime_isolation import verify_runtime
+            verify_runtime(read(contained(self.root,self.config['runtime_manifest'])),running=False)
         for item in self.config.get('containers',[]):
             result=subprocess.run(['docker','inspect',item['id']],capture_output=True,timeout=10,check=True)
             row=json.loads(result.stdout)[0]

@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Configuration,
     [Parameter(Mandatory=$true)][string]$Python,
-    [ValidateSet('XunTradeAgent Host Guardian','XunTradeAgent Paper Guardian')][string]$Name='XunTradeAgent Host Guardian'
+    [ValidateSet('XunTradeAgent Host Guardian','XunTradeAgent Paper Guardian','XunTradeAgent Runtime Bootstrap')][string]$Name='XunTradeAgent Host Guardian',
+    [ValidateSet('scripts.host_guardian','scripts.host_bootstrap')][string]$Module='scripts.host_guardian'
 )
 $ErrorActionPreference='Stop'
 $backend=Split-Path -Parent $PSScriptRoot
@@ -13,6 +14,7 @@ if ((Split-Path -Leaf $scriptsDirectory) -eq 'Scripts' -and (Split-Path -Leaf $v
     $backend=Split-Path -Parent $venvDirectory
 }
 if (-not (Test-Path -LiteralPath (Join-Path $backend 'scripts/host_guardian.py'))) { throw 'The Python interpreter must belong to the recorded runtime' }
+if (-not (Test-Path -LiteralPath (Join-Path $backend ($Module.Replace('.','/')+'.py')))) { throw 'The requested startup module is absent from the pinned release' }
 $settings=Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
 $controlRoot=[IO.Path]::GetFullPath($settings.control_root).TrimEnd('\')+'\'
 if (-not $configurationPath.StartsWith($controlRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Configuration must be registered under the control root' }
@@ -29,7 +31,7 @@ $shell=New-Object -ComObject WScript.Shell
 $shortcut=$shell.CreateShortcut($linkPath)
 $pythonWindowless=Join-Path (Split-Path -Parent $pythonPath) 'pythonw.exe'
 if (Test-Path -LiteralPath $pythonWindowless) { $shortcut.TargetPath=$pythonWindowless } else { $shortcut.TargetPath=$pythonPath }
-$shortcut.Arguments='-m scripts.host_guardian --config "'+$configurationPath+'"'
+$shortcut.Arguments='-m '+$Module+' --config "'+$configurationPath+'"'
 $shortcut.WorkingDirectory=$backend
 $shortcut.WindowStyle=7
 $shortcut.Description='Recorded XunTradeAgent research release: startup, local alerts and verified backup'

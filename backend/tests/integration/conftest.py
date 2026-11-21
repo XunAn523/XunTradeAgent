@@ -14,6 +14,8 @@ async def fresh_database_url(request):
     if not url:
         pytest.skip("Set an isolated XUNTRADE_TEST_DATABASE_URL")
     parsed = urlparse(url)
+    from scripts.runtime_isolation import deny_validation_endpoint
+    deny_validation_endpoint(url)  # Before opening admin or CREATE DATABASE.
     assert parsed.hostname in {"localhost", "127.0.0.1"} and parsed.path.startswith("/xuntradeagent_test_")
     import asyncpg
     name = "xuntradeagent_test_" + uuid4().hex

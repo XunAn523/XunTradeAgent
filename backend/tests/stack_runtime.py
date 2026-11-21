@@ -10,6 +10,8 @@ def owned_stack():
     path=Path(path).resolve()
     assert path.is_relative_to((Path(__file__).resolve().parents[1]/'var/validation').resolve())
     data=json.loads(path.read_text(encoding='utf-8'))
+    from scripts.runtime_isolation import deny_validation_resources
+    deny_validation_resources(data)
     assert re.fullmatch('[0-9a-f]{32}',data['token'])
     for service in ('postgres','redis','coordination','kafka','clickhouse'):
         identifier=data['services'][service]

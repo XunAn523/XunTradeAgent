@@ -22,6 +22,8 @@ def local_manifest():
     if not path.is_relative_to(ROOT.resolve()) or path.name!='manifest.json' or path.stat().st_size>32768:
         raise RuntimeError('Local pipeline manifest is outside the owned evidence root')
     data=json.loads(path.read_text(encoding='utf-8'))
+    from scripts.runtime_isolation import deny_validation_resources
+    deny_validation_resources(data)
     if (data.get('version')!='local-pipeline.v1' or not re.fullmatch('[0-9a-f]{32}',data.get('token',''))
             or path.parent.name!=data['token'] or data.get('ports')!=PORTS):
         raise RuntimeError('Invalid local pipeline identity')
