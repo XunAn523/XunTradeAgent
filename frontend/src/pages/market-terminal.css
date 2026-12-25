@@ -243,9 +243,55 @@
   border-radius: 0 !important;
 }
 
+/* Bound the side rail independently of the number of trades. Only the chart
+   sizes the shared row. On stacked layouts give the tape its own viewport. */
+.market-depth-tape-aside .market-depth-tape-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1181px) {
+  .market-workspace:has(.market-chart-card) {
+    min-height: 0;
+    align-content: start;
+  }
+  .market-depth-tape-aside {
+    contain: size;
+    min-height: 0;
+  }
+  .market-workspace:not(:has(.market-chart-card)) .market-depth-tape-aside {
+    min-height: 440px;
+  }
+}
+
+@media (min-width: 1281px) {
+  .market-workspace:has(.market-chart-card) .market-quick-jump {
+    contain: size;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 1180px) {
+  .market-workspace .market-depth-tape-aside { max-height: none; }
+  .market-depth-tape-aside .market-depth-tape-panel {
+    height: auto;
+    grid-template-rows: auto clamp(264px, 42dvh, 460px);
+  }
+}
+
 .market-depth-tape-aside .market-side-panel {
   padding-inline: 10px;
 }
+
+.market-depth-tape-aside .market-side-panel--tape { padding-bottom: 0; }
+.market-side-panel--tape > footer {
+  flex: none;
+  line-height: 16px;
+  margin: 0;
+  padding-block: 6px;
+  font-family: inherit;
+}
+.market-side-panel--tape > header, .market-trade-tape__head { flex: none; }
+.market-depth-tape-aside .market-trade-tape { min-height: 0; }
 
 /* The depth and tape rail uses the trading terminal's data-reading scale. */
 .market-side-panel > header {
@@ -298,20 +344,31 @@
 
 .market-trade-tape__head,
 .market-trade-tape__row {
-  grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1.15fr) 32px;
-  gap: 6px;
+  grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1.36fr) 26px;
+  gap: 4px;
 }
 
-.market-trade-tape__rows,
 .market-depth-tape-aside .market-trade-tape__rows {
-  flex: 0 1 360px;
-  height: 360px;
-  max-height: 360px;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  overflow-anchor: none;
+  overflow-x: hidden;
 }
 
+.market-trade-tape__row > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keep scrollHeight and the virtual offset synchronous even when the global
+   reduced-motion rule sets a nonzero transition duration on all elements. */
+.market-trade-tape__virtual-space,
+.market-trade-tape__virtual-window,
 .market-trade-tape__row {
-  height: 18px;
-  min-height: 18px;
+  transition-property: none;
 }
 
 .market-quick-jump > header {

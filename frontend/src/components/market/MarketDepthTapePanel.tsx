@@ -1,10 +1,9 @@
 import { ListOrdered, Rows3 } from 'lucide-react';
 import TickHistory from './TickHistory';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { MarketOrderBook, MarketTradeTape } from '../../services/marketApi';
 
-const TRADE_TAPE_ROW_HEIGHT = 18;
-const TRADE_TAPE_VISIBLE_ROWS = 20;
+const MIN_TRADE_ROW_HEIGHT = 18;
 const TRADE_TAPE_OVERSCAN = 3;
 
 type Props = {
@@ -73,31 +72,45 @@ export default function MarketDepthTapePanel({
   const trades = tradeTape?.trades ?? [];
   const tradeRowsRef = useRef<HTMLDivElement | null>(null);
   const followingLatestRef = useRef(true);
+  const scrollIndexRef = useRef(0);
   const tapeInstrumentRef = useRef<string | null>(null);
-  const [tradeScrollTop, setTradeScrollTop] = useState(0);
+  const [firstVisibleIndex, setFirstVisibleIndex] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const tapeInstrumentKey = tradeTape ? `${tradeTape.provider_id}:${tradeTape.instrument_id}` : null;
-  const visibleRowCount = Math.min(TRADE_TAPE_VISIBLE_ROWS, trades.length);
-  const firstVisibleIndex = Math.max(0, Math.floor(tradeScrollTop / TRADE_TAPE_ROW_HEIGHT));
+  const visibleRowCount = Math.max(1, Math.floor(viewportHeight / MIN_TRADE_ROW_HEIGHT));
+  // Distribute the remaining pixels so a bottom-aligned tape has no cut-off first row.
+  const rowHeight = viewportHeight / visibleRowCount || MIN_TRADE_ROW_HEIGHT;
   const renderStart = Math.max(0, firstVisibleIndex - TRADE_TAPE_OVERSCAN);
   const renderEnd = Math.min(trades.length, firstVisibleIndex + visibleRowCount + TRADE_TAPE_OVERSCAN);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const rows = tradeRowsRef.current;
+    if (!rows) return;
+    const measure = () => setViewportHeight(rows.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, [history, Boolean(trades.length)]);
+
+  useLayoutEffect(() => {
     if (tapeInstrumentRef.current !== tapeInstrumentKey) {
       tapeInstrumentRef.current = tapeInstrumentKey;
       followingLatestRef.current = true;
     }
     const rows = tradeRowsRef.current;
-    if (rows && followingLatestRef.current) {
-      const nextScrollTop = Math.max(0, rows.scrollHeight - rows.clientHeight);
-      rows.scrollTop = nextScrollTop;
-      setTradeScrollTop(nextScrollTop);
-    }
-  }, [tapeInstrumentKey, trades.length, tradeTape?.observed_at]);
+    if (!rows) return;
+    rows.scrollTop = followingLatestRef.current ? rows.scrollHeight : scrollIndexRef.current * rowHeight;
+    setFirstVisibleIndex(Math.floor(rows.scrollTop / rowHeight));
+  }, [history, tapeInstrumentKey, trades.length, tradeTape?.observed_at, rowHeight, viewportHeight]);
 
   const handleTapeScroll = () => {
     const rows = tradeRowsRef.current;
-    if (!rows) return;
-    setTradeScrollTop(rows.scrollTop);
+    // A resize can clamp scrollTop and fire a scroll event before the observer
+    // commits the new row geometry. That is not a request to stop following.
+    if (!rows || rows.clientHeight !== viewportHeight) return;
+    scrollIndexRef.current = Math.max(0, rows.scrollTop / rowHeight);
+    setFirstVisibleIndex(Math.floor(scrollIndexRef.current));
     followingLatestRef.current = rows.scrollHeight - rows.clientHeight - rows.scrollTop <= 2;
   };
 
@@ -128,11 +141,12 @@ export default function MarketDepthTapePanel({
       {history ? <TickHistory source={source} instrument={instrument} initial="quote" /> : <>
       {trades.length ? <div className="market-trade-tape">
         <div className="market-trade-tape__head"><span>时间</span><span>价格</span><span>数量</span><span>方向</span></div>
-        <div ref={tradeRowsRef} className="market-trade-tape__rows" onScroll={handleTapeScroll}>
-          <div className="market-trade-tape__virtual-space" style={{ height: trades.length * TRADE_TAPE_ROW_HEIGHT }}>
-            <div className="market-trade-tape__virtual-window" style={{ transform: `translateY(${renderStart * TRADE_TAPE_ROW_HEIGHT}px)` }}>
-              {trades.slice(renderStart, renderEnd).map((trade) => <div key={`${trade.observed_at}-${trade.sequence}`} className={`market-trade-tape__row market-trade-tape__row--${trade.side.toLowerCase()}`}>
-                <time>{timestamp(trade.observed_at)}</time><strong>{formatDecimal(trade.price, quoteCurrency)}</strong><span>{formatQuantity(trade.quantity, volumeUnit)}</span><em>{trade.side === 'BUY' ? '买' : trade.side === 'SELL' ? '卖' : trade.side === 'NEUTRAL' ? '中性' : '未知'}</em>
+        <div ref={tradeRowsRef} className="market-trade-tape__rows" onScroll={handleTapeScroll}
+          tabIndex={0} role="region" aria-label="成交明细列表">
+          <div className="market-trade-tape__virtual-space" style={{ height: trades.length * rowHeight }}>
+            <div className="market-trade-tape__virtual-window" style={{ transform: `translateY(${renderStart * rowHeight}px)` }}>
+              {trades.slice(renderStart, renderEnd).map((trade) => <div key={`${trade.observed_at}-${trade.sequence}`} style={{ height: rowHeight }} className={`market-trade-tape__row market-trade-tape__row--${trade.side.toLowerCase()}`}>
+                <time>{timestamp(trade.observed_at)}</time><strong>{formatDecimal(trade.price, quoteCurrency)}</strong><span title={formatQuantity(trade.quantity, volumeUnit)}>{formatQuantity(trade.quantity, volumeUnit)}</span><em>{trade.side === 'BUY' ? '买' : trade.side === 'SELL' ? '卖' : trade.side === 'NEUTRAL' ? '中性' : '未知'}</em>
               </div>)}
             </div>
           </div>
