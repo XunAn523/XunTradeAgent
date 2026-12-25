@@ -22,6 +22,48 @@ def state(gates):return 'FAIL' if not gates or any(g['state'] not in {'PASS','WA
 def safe_code(error):
     return str(error) if re.fullmatch('[A-Z][A-Z0-9_]{2,120}',str(error)) else type(error).__name__
 
+_PROPOSAL_RECEIPTS = """
+    select s.result,s.result_hash as receipt_hash,r.metadata,r.metadata_hash,r.result_hash,
+           r.result_id,c.call_id,c.origin,c.state,c.response,c.response_hash,c.completed_at
+    from workflow.steps s
+    left join workflow.research_results r on r.run_id=s.run_id
+        and r.generation=s.generation and r.kind='ROLE_EVALUATION'
+    left join workflow.model_calls c on c.run_id=s.run_id and c.generation=s.generation
+    where s.run_id=$1::uuid and s.stage='FACTOR_SEARCH' and s.state='SUCCEEDED'
+    order by s.generation
+"""
+
+
+def proposal_gate(rows):
+    """Only checked, accepted proposals from this run qualify as direct model evidence."""
+    verified = 0
+    for row in rows:
+        if row['result_id'] is None:
+            continue
+        step, meta = decoded(row['result']), decoded(row['metadata'])
+        if (not isinstance(step, dict) or not isinstance(meta, dict)
+                or canonical_hash(step) != row['receipt_hash'] or canonical_hash(meta) != row['metadata_hash']):
+            raise ValueError('A_PROPOSAL_RECEIPT_INTEGRITY')
+        refs = step.get('references')
+        if (not isinstance(refs, dict) or refs.get('role_result_id') != str(row['result_id'])
+                or refs.get('role_result_hash') != row['result_hash']):
+            raise ValueError('A_PROPOSAL_RESULT_IDENTITY_DIFFERS')
+        if row['call_id'] is None or row['state'] != 'SUCCEEDED' or row['completed_at'] is None:
+            continue
+        response = decoded(row['response'])
+        if (not isinstance(response, dict) or canonical_hash(response) != row['response_hash']
+                or meta.get('model_call_id') != str(row['call_id'])
+                or meta.get('proposal_origin') != row['origin']
+                or meta.get('model_response_hash') != row['response_hash']):
+            raise ValueError('A_PROPOSAL_MODEL_IDENTITY_DIFFERS')
+        if row['origin'] == 'LLM_API':
+            verified += 1
+    ok = verified > 0 and verified == len(rows)
+    return gate('a_model_proposals', 'PASS' if ok else 'WAIT',
+                'A_REAL_MODEL_PROPOSALS_VERIFIED' if ok else 'A_REAL_MODEL_PROPOSAL_EVIDENCE_REQUIRED',
+                accepted_steps=len(rows), verified_calls=verified)
+
+
 class LoopAcceptance:
     def __init__(self,database_url):
         self.repo=WorkflowRepository(database_url);self.runtime=BundlePaperRuntime(self.repo,None)
@@ -37,6 +79,7 @@ class LoopAcceptance:
         binding=report['binding'];gates.append(gate('a_finance','PASS','A_FINANCIAL_REPLAY_MATCHED',**{k:v for k,v in report['financial'].items() if k!='points'}))
         if binding['provider_id']!='parquet_replay':raise ValueError('A_SYNTHETIC_PAPER_SCOPE_REQUIRED')
         async with pool.acquire() as c,c.transaction(isolation='repeatable_read',readonly=True):
+            gates.append(proposal_gate(await c.fetch(_PROPOSAL_RECEIPTS, run_id)))
             profile=await read_profile(c,binding['provider_id'],'EQUITY')
             calendar=binding['body']['source_proof']['calendar']
             resumed=await c.fetchval("select max(created_at) from workflow.paper_binding_commands where binding_id=$1 and state_changed and action='RESUME'",binding['binding_id'])

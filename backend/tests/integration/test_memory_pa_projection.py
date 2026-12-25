@@ -14,7 +14,10 @@ from tests.integration.test_pa_execution import execution_case
 
 
 async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monkeypatch):
-    f = execution_case
+    await run_no_trade(execution_case, tmp_path, monkeypatch)
+
+
+async def run_no_trade(f, tmp_path, monkeypatch):
     monkeypatch.setenv("ARTIFACT_STORE_ROOT", str(tmp_path / "memory-artifacts"))
     provider = ControlledProvider("NO_TRADE")
     analysis = PAAnalysis(f.pa, provider)
@@ -101,11 +104,13 @@ async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monk
         assert facts[-1]["observed_at"] >= published
         assert await memory_pa.collect(pool, identifier, published - step) == facts[:-1]
         assert not await memory_pa.collect(pool, str(uuid4()), now)
-        monkeypatch.setattr(memory_pa, "LOCAL_TENANT_ID", str(uuid4()))
-        assert not await memory_pa.collect(pool, identifier, now)
+        with monkeypatch.context() as changed:
+            changed.setattr(memory_pa, "LOCAL_TENANT_ID", str(uuid4()))
+            assert not await memory_pa.collect(pool, identifier, now)
         assert provider.calls == ["DIAGNOSIS", "DECISION"]
         assert not await pool.fetchval("select count(*) from pa.model_calls")
         assert not await pool.fetchval("select count(*) from trading.orders")
+        return identifier
     finally:
         await source.close()
         await analysis.close()
