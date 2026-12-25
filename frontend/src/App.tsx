@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/layout/AppShell';
 const WorkspacePage = lazy(() => import('./pages/WorkspacePage'));
+const ChatPage = lazy(() => import('./pages/ChatPage'));
 const ResearchRunPage = lazy(() => import('./pages/ResearchRunPage'));
 const MarketCanvasPage = lazy(() => import('./pages/MarketCanvasPage'));
 const FactorMiningPage = lazy(() => import('./pages/FactorMiningPage'));
@@ -21,6 +22,7 @@ export default function App() {
         <Route path="/workspace" element={<WorkspacePage />} />
         <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/research" element={<ResearchRunPage />} />
+        <Route path="/chat" element={<ChatPage />} />
         <Route path="/strategies" element={<StrategyPage />} />
         <Route path="/market" element={<MarketCanvasPage />} />
         <Route path="/factors" element={<FactorMiningPage />} />

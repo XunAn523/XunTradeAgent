@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowUp, ArrowUpRight, ChartCandlestick, Check, ChevronDown, Clock3, FlaskConical,
+  History, ListChecks, LoaderCircle, MessageSquare, PanelLeft, Plus, Search, SlidersHorizontal, Sparkles,
+  Square, Star, X } from 'lucide-react';
+import { ask, history, listThreads, type Citation, type Thread, type Turn } from '../services/chat';
+import './ChatPage.css';
+
+const suggestions = [
+  [ChartCandlestick, '查看 600519 最近的成交 Tick'],
+  [Star, '我的自选里有哪些标的？'],
+  [FlaskConical, '哪些因子已经通过验证？'],
+  [History, '列出最近的策略回测'],
+] as const;
+const tools = [['auto', '自动选择'], ['market', '行情'], ['ticks', 'Tick'], ['watchlist', '自选'], ['factors', '因子'], ['backtests', '回测']];
+
+function Source({ item, index }: { item: Citation; index: number }) {
+  return <details className="chat-source">
+    <summary><ListChecks size={15} /><strong>{item.label}</strong><span>{item.source}</span>
+      {item.status === 'ok' ? <Check size={14} /> : <span>{item.status === 'empty' ? '暂无数据' : '未完成'}</span>}
+      <ChevronDown size={13} /></summary>
+    <div><p>{item.summary}</p>
+      <Link to={item.path}>[{index + 1}] 打开{item.label} <ArrowUpRight size={12} /></Link>
+      {item.checked && <time>查询于 {new Date(item.checked).toLocaleString('zh-CN')}</time>}
+    </div>
+  </details>;
+}
+
+function Message({ turn }: { turn: Turn }) {
+  return <article className="chat-message">
+    <div className="chat-question">{turn.question}</div>
+    <div className="chat-name"><Sparkles size={17} />{turn.engine === 'local' ? '本地查询' : 'Agent'}
+      {turn.state === 'stopped' && <small>已停止</small>}{turn.state === 'failed' && <small>未完成</small>}</div>
+    {turn.sources.map((source, index) => <Source key={index} item={source} index={index} />)}
+    {turn.pending && <div className="chat-progress"><LoaderCircle size={14} /> 正在读取{turn.pending}</div>}
+    {turn.answer && <div className="chat-answer">{turn.answer}</div>}
+    {!turn.answer && !turn.pending && turn.state === 'running' && <div className="chat-progress">正在准备回答…</div>}
+  </article>;
+}
+
+export default function ChatPage() {
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [model, setModel] = useState<string | null>(null);
+  const [active, setActive] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Turn[]>([]);
+  const [input, setInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [symbol, setSymbol] = useState('');
+  const [engine, setEngine] = useState('local');
+  const [tool, setTool] = useState('auto');
+  const [drawer, setDrawer] = useState(() => window.innerWidth >= 850);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const abort = useRef<AbortController | null>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const follow = useRef(true);
+  const welcome = !messages.length && !loading;
+
+  async function refresh() {
+    try { const data = await listThreads(); setThreads(data.items); setModel(data.model); }
+    catch { setError('历史会话读取失败，请检查本机服务。'); }
+  }
+  useEffect(() => { void refresh(); return () => abort.current?.abort(); }, []);
+  useEffect(() => {
+    if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [messages, loading]);
+  useEffect(() => {
+    const area = composer.current;
+    if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 154) + 'px'; }
+  }, [input, welcome]);
+
+  async function select(id: string | null) {
+    if (busy) return;
+    abort.current?.abort();
+    const current = new AbortController();
+    abort.current = current;
+    setActive(id); setError(''); setMessages([]); setInput(''); setSymbol(''); setTool('auto'); setEngine('local');
+    setLoading(Boolean(id)); follow.current = true;
+    if (innerWidth < 850) setDrawer(false);
+    if (!id) { composer.current?.focus(); return; }
+    try {
+      const data = await history(id, current.signal);
+      if (!current.signal.aborted) setMessages(data.items);
+    } catch { if (!current.signal.aborted) setError('会话暂时无法读取。'); }
+    finally { if (!current.signal.aborted) setLoading(false); }
+  }
+
+  async function send(value = input) {
+    const question = value.trim();
+    if (!question || busy || loading) return;
+    const current = new AbortController();
+    abort.current = current;
+    follow.current = true;
+    setBusy(true); setError(''); setInput('');
+    const turn: Turn = { id: crypto.randomUUID(), question, answer: '', state: 'running', sources: [], engine };
+    setMessages(prev => [...prev, turn]);
+    function change(fn: (t: Turn) => Turn) {
+      setMessages(prev => [...prev.slice(0, -1), fn(prev[prev.length - 1])]);
+    }
+    try {
+      await ask({ question, thread_id: active, tool, engine, symbol }, current.signal, event => {
+        if (event.type === 'start') {
+          setActive(event.thread);
+          change(t => ({ ...t, id: event.id }));
+          void refresh();
+        } else if (event.type === 'tool') change(t => ({ ...t, pending: event.label }));
+        else if (event.type === 'source') change(t => ({ ...t, sources: [...t.sources, event.source], pending: undefined }));
+        else if (event.type === 'text') change(t => ({ ...t, answer: t.answer + event.text }));
+        else change(t => ({ ...t, state: event.state, answer: event.answer, pending: undefined }));
+      });
+    } catch (e) {
+      change(t => ({ ...t, state: current.signal.aborted ? 'stopped' : 'failed', pending: undefined }));
+      if (!current.signal.aborted) {
+        setError(e instanceof Error ? e.message : '本次问答未完成');
+        setInput(question);
+      }
+    } finally { setBusy(false); void refresh(); }
+  }
+
+  const editor = <div className="chat-editor">
+    <textarea ref={composer} rows={2} aria-label="输入问题" placeholder="问行情、逐笔明细、因子或回测…" maxLength={3000}
+      value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+      }} />
+    <div className="chat-controls">
+      <label><SlidersHorizontal size={14} /><select aria-label="选择工具" value={tool} onChange={e => setTool(e.target.value)}>
+        {tools.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
+      <input aria-label="指定标的" placeholder="标的（可选）" value={symbol} maxLength={32} onChange={e => setSymbol(e.target.value)} />
+      <select aria-label="问答模型" value={engine} onChange={e => setEngine(e.target.value)}>
+        <option value="local">本地查询</option><option value="openai" disabled={!model}>{model ?? '未配置模型'}</option>
+      </select>
+      {busy ? <button className="chat-send" aria-label="停止生成" onClick={() => abort.current?.abort()}><Square size={15} fill="currentColor" /></button>
+        : <button className="chat-send" aria-label="发送问题" disabled={!input.trim() || loading} onClick={() => void send()}><ArrowUp size={20} /></button>}
+    </div>
+  </div>;
+
+  return <div className={'chat-page' + (drawer ? ' has-history' : '')}>
+    {drawer && <>
+      <button className="chat-scrim" aria-label="关闭历史会话" onClick={() => setDrawer(false)} />
+      <aside className="chat-history">
+        <button className="chat-new" disabled={busy} onClick={() => void select(null)}><Plus size={16} />新建会话</button>
+        <label className="chat-search"><Search size={14} /><input aria-label="搜索会话" placeholder="搜索会话" value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <h3><Clock3 size={13} />最近会话</h3>
+        <nav>{threads.filter(t => t.title.toLowerCase().includes(search.toLowerCase())).map(t =>
+          <button key={t.id} disabled={busy} aria-current={active === t.id} onClick={() => void select(t.id)} title={t.title}>
+            <MessageSquare size={14} /><span>{t.title}</span></button>)}
+          {!threads.length && <p>发送问题后，会话会保存在这里。</p>}</nav>
+        <details className="chat-settings"><summary>模型设置</summary>
+          <p>在本机 backend/.env.chat 填写 CHAT_BASE_URL、CHAT_MODEL 和 CHAT_API_KEY，保存后重新读取。切换模型后会发送必要的对话上下文及查询摘要。</p>
+          <button onClick={() => void refresh()}>重新读取</button></details>
+      </aside>
+    </>}
+    <div className="chat-main">
+      <header className="chat-header">
+        <button onClick={() => setDrawer(v => !v)} title="历史会话" aria-label="历史会话"><PanelLeft size={17} /></button>
+        <strong>Agent 问答</strong>
+        <span>{threads.find(t => t.id === active)?.title}</span>
+        <small>只读</small>
+        <button onClick={() => void select(null)} disabled={busy} title="新建会话" aria-label="新建会话"><Plus size={18} /></button>
+      </header>
+      {error && <div className="chat-error" role="alert">{error}<button aria-label="关闭提示" onClick={() => setError('')}><X size={14} /></button></div>}
+      {welcome ? <div className="chat-welcome"><div>
+        <div className="chat-title"><Sparkles size={30} strokeWidth={1.65} /><h1>今天想研究什么？</h1></div>
+        {editor}
+        <div className="chat-ideas">{suggestions.map(([Icon, text]) =>
+          <button key={text} onClick={() => void send(text)}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>
+      </div></div> : <>
+        <div className="chat-log" ref={log} onScroll={e => {
+          const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+        }}><div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} />)}</div></div>
+        <div className="chat-dock">{editor}</div>
+      </>}
+      <footer>{engine === 'local' ? '本地数据查询 · 不调用外部模型' : '模型可读取本次查询摘要 · 请勿输入凭据'}　·　Shift + Enter 换行</footer>
+    </div>
+  </div>;
+}

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useState } from 'react';
+import { MessagesSquare } from 'lucide-react';
 import { BarChart3, Bot, ChartNoAxesCombined, FlaskConical, LayoutGrid, Moon, MoreHorizontal, Star, Sun, TrendingUp, Workflow } from 'lucide-react';
 import { applyTheme, currentTheme, ThemeContext } from '../../design-system/theme';
 import { NavLink } from 'react-router-dom';
@@ -10,6 +11,7 @@ const navigation = [
   { to: '/workspace', label: '总览', icon: LayoutGrid, group: '核心', mobilePrimary: true },
   { to: '/market', label: '市场行情', icon: ChartNoAxesCombined, group: '数据与观察', mobilePrimary: true },
   { to: '/watchlist', label: '自选资产', icon: Star, group: '数据与观察' },
+  { to: '/chat', label: 'Agent 问答', icon: MessagesSquare, group: '研究与策略' },
   { to: '/research', label: 'Agent 研究', icon: Bot, group: '研究与策略', mobilePrimary: true },
   { to: '/workflows', label: '量化工作流', icon: Workflow, group: '研究与策略' },
   { to: '/strategies', label: '自动化策略', icon: Workflow, group: '研究与策略' },

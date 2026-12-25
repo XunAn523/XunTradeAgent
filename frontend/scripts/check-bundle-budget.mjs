@@ -9,7 +9,7 @@ const manifest = JSON.parse(readFileSync(resolve(root, '.vite/manifest.json'), '
 const entries = Object.keys(manifest).filter((key) => manifest[key].isEntry);
 if (entries.length !== 1) throw new Error('Expected one application entry');
 const routes = Object.keys(manifest).filter((key) => /^src\/pages\/.+Page\.tsx$/.test(key));
-if (routes.length !== 11 || !routes.includes('src/pages/WorkflowPage.tsx')) throw new Error(`Expected eleven lazy routes including WorkflowPage, received ${routes.length}`);
+if (routes.length !== 12 || !routes.includes('src/pages/ChatPage.tsx') || !routes.includes('src/pages/WorkflowPage.tsx')) throw new Error(`Expected twelve lazy routes including ChatPage and WorkflowPage, received ${routes.length}`);
 const budget = 132750;
 const closure = (keys, found = new Set()) => {
   for (const key of keys) {

@@ -11,6 +11,8 @@ from apps.api.src.routers.health import router as health_router
 from apps.api.src.routers.metrics import router as metrics_router
 from apps.api.src.routers.agent import router as agent_router
 from apps.api.src.routers.market import router as market_router
+from apps.api.src.routers.chat import router as chat_router
+from platforms.agent_trading_hub.adapters.repositories.chat_history import ChatHistory
 from apps.api.src.routers.watchlist import router as watchlist_router
 from apps.api.src.routers.trading import router as trading_router
 from apps.api.src.routers.snapshots import router as snapshots_router
@@ -49,6 +51,9 @@ def create_app() -> FastAPI:
                 return service
 
             own('runtime_operations', RuntimeOperations())
+            from platforms.shared.runtime.database import resolve_database_url
+            chat_url = resolve_database_url(required=False)
+            own("chat_history", ChatHistory(chat_url) if chat_url else None)
             market = own('market_services', build_services())
             await market.collector.start()
             own('agent_services', build_agent_services(market))
@@ -61,7 +66,6 @@ def create_app() -> FastAPI:
             own('workflow_repository', build_workflow_repository())
             from apps.pa_service.bootstrap import enabled as pa_enabled
             from platforms.workflow_hub.application.pa_inputs import PAInputs
-            from platforms.shared.runtime.database import resolve_database_url
             own('pa_inputs',PAInputs(resolve_database_url(),snapshots.snapshots) if pa_enabled() else None)
             yield
 
@@ -74,7 +78,7 @@ def create_app() -> FastAPI:
         # Command endpoints are idempotent.  This header must be explicitly
         # allowed so the browser's CORS preflight cannot silently turn the
         # durable Paper / factor / backtest paths into a fake front-end error.
-        allow_headers=["Accept", "Content-Type", "X-Request-ID", "Idempotency-Key"],
+        allow_headers=["Accept", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Chat-Browser"],
         max_age=600,
     )
 
@@ -91,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(agent_router)
     app.include_router(market_router)
+    app.include_router(chat_router)
     app.include_router(watchlist_router)
     app.include_router(trading_router)
     app.include_router(snapshots_router)

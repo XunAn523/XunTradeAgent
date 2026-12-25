@@ -5,11 +5,11 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name = 'ApiError'; }
 }
 
-async function fetchResponse(path: string, init: RequestInit = {}): Promise<Response> {
+export async function fetchResponse(path: string, init: RequestInit = {}, timeout = 15000): Promise<Response> {
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   headers.set('X-Request-ID', crypto.randomUUID());
-  const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
+  const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
   let response: Response;
   try { response = await fetch(`${baseUrl}${path}`, { ...init, signal, headers }); }
   catch {
