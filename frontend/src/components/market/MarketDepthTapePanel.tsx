@@ -1,4 +1,5 @@
 import { ListOrdered, Rows3 } from 'lucide-react';
+import TickHistory from './TickHistory';
 import { useEffect, useRef, useState } from 'react';
 import type { MarketOrderBook, MarketTradeTape } from '../../services/marketApi';
 
@@ -7,6 +8,9 @@ const TRADE_TAPE_VISIBLE_ROWS = 20;
 const TRADE_TAPE_OVERSCAN = 3;
 
 type Props = {
+  instrument: string;
+  source: string;
+  canTradeTick: boolean;
   orderBook: MarketOrderBook | null;
   orderBookLoading: boolean;
   orderBookMessage: string;
@@ -18,6 +22,7 @@ type Props = {
 };
 
 function formatDecimal(value: string | null, quoteCurrency: string | null) {
+  if (value === null) return '—';
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return '—';
   const fractionDigits = quoteCurrency === 'JPY' ? 3 : 2;
@@ -28,6 +33,7 @@ function formatDecimal(value: string | null, quoteCurrency: string | null) {
 }
 
 function formatQuantity(value: string | null, unit: string | null) {
+  if (value === null) return '—';
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return '—';
   return `${numeric.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ''}`;
@@ -42,11 +48,12 @@ function timestamp(value: string) {
 function statusLabel(status: 'LIVE' | 'LAST_VALID_SNAPSHOT' | undefined, loading: boolean) {
   if (loading) return '同步中';
   if (status === 'LAST_VALID_SNAPSHOT') return '最近有效快照';
-  if (status === 'LIVE') return '实时缓存';
+  if (status === 'LIVE') return '来源快照';
   return '等待标的';
 }
 
 export default function MarketDepthTapePanel({
+  instrument, source, canTradeTick,
   orderBook,
   orderBookLoading,
   orderBookMessage,
@@ -54,8 +61,10 @@ export default function MarketDepthTapePanel({
   tradeTapeLoading,
   tradeTapeMessage,
   quoteCurrency,
-  volumeUnit,
+  volumeUnit: originalUnit,
 }: Props) {
+  const volumeUnit = source === 'eastmoney_public' ? '源单位' : originalUnit;
+  const [history, setHistory] = useState(!canTradeTick);
   const asks = [...(orderBook?.asks ?? [])].sort((left, right) => right.level - left.level);
   const bids = [...(orderBook?.bids ?? [])].sort((left, right) => left.level - right.level);
   const hasDepth = asks.length > 0 || bids.length > 0;
@@ -103,7 +112,7 @@ export default function MarketDepthTapePanel({
         <div className="market-depth-grid__side market-depth-grid__side--ask">
           {asks.map((level) => <div key={`ask-${level.level}`}><span>卖{level.level}</span><strong>{formatDecimal(level.price, quoteCurrency)}</strong><span>{formatQuantity(level.quantity, volumeUnit)}</span></div>)}
         </div>
-        <div className="market-depth-grid__last" aria-label="盘口快照最新价"><span>LAST</span><strong>{formatDecimal(orderBook?.last_price ?? null, quoteCurrency)}</strong><small>{orderBook?.last_price === null || orderBook?.last_price === undefined ? '来源未返回' : '实时价'}</small></div>
+        <div className="market-depth-grid__last" aria-label="盘口快照最新价"><span>LAST</span><strong>{formatDecimal(orderBook?.last_price ?? null, quoteCurrency)}</strong><small>{orderBook?.last_price == null ? '来源未返回' : '快照价'}</small></div>
         <div className="market-depth-grid__side market-depth-grid__side--bid">
           {bids.map((level) => <div key={`bid-${level.level}`}><span>买{level.level}</span><strong>{formatDecimal(level.price, quoteCurrency)}</strong><span>{formatQuantity(level.quantity, volumeUnit)}</span></div>)}
         </div>
@@ -113,9 +122,10 @@ export default function MarketDepthTapePanel({
 
     <section className="market-side-panel market-side-panel--tape" aria-label="逐笔成交">
       <header>
-        <span><Rows3 size={14} /> 逐笔成交</span>
-        <small className={tradeTape?.snapshot_status === 'LAST_VALID_SNAPSHOT' ? 'is-snapshot' : ''}>{statusLabel(tradeTape?.snapshot_status, tradeTapeLoading)}</small>
+        <span><Rows3 size={14} /> {history ? 'Tick 历史' : '成交明细'}</span>
+        {canTradeTick && <button type="button" className="tick-tab" onClick={() => setHistory(v => !v)}>{history ? '返回明细' : '报价 / 成交历史'}</button>}
       </header>
+      {history ? <TickHistory source={source} instrument={instrument} initial="quote" /> : <>
       {trades.length ? <div className="market-trade-tape">
         <div className="market-trade-tape__head"><span>时间</span><span>价格</span><span>数量</span><span>方向</span></div>
         <div ref={tradeRowsRef} className="market-trade-tape__rows" onScroll={handleTapeScroll}>
@@ -128,7 +138,8 @@ export default function MarketDepthTapePanel({
           </div>
         </div>
       </div> : <p className="market-side-panel__state">{tradeTapeMessage}</p>}
-      <footer>{tradeTape ? `${timestamp(tradeTape.observed_at)} · 延迟 ${tradeTape.provider_latency_ms} ms · 公共来源逐笔` : '仅在数据源声明 TICK 能力时展示'}</footer>
+      <footer>{tradeTape ? `${statusLabel(tradeTape.snapshot_status, tradeTapeLoading)} · ${timestamp(tradeTape.observed_at)} · 公开明细，可能聚合` : '未收到成交明细'}</footer>
+      </>}
     </section>
   </div>;
 }

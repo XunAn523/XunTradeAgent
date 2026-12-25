@@ -52,6 +52,9 @@ class ManageWatchlist:
         self._quote_cache_ttl_seconds = 2.0
         self._redis_quotes=RedisJsonCache.configured('watchlist-quotes')
 
+    async def subscriptions(self):
+        return await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
+
     async def list_items(self) -> list[dict[str, object]]:
         entries = await self._repository.list_entries(LOCAL_WATCHLIST_OWNER_ID)
         resolved = await self._resolve_entries(entries)
@@ -188,6 +191,7 @@ class ManageWatchlist:
     async def _load_quotes(
         self, resolved: Iterable[tuple[WatchlistEntry, Instrument, str]]
     ) -> dict[tuple[str, str], dict[str, str | None]]:
+        resolved = list(resolved)
         provider_symbols: dict[str, list[str]] = defaultdict(list)
         for entry, _, symbol in resolved:
             if symbol:
@@ -219,6 +223,26 @@ class ManageWatchlist:
                         continue
                     for quote in quotes:
                         fetched[(provider_id, quote.provider_symbol)] = quote.to_dict()
+                if provider_id == "eastmoney_public":
+                    # Keep the subscription intact. Each returned quote carries
+                    # its actual provider, including partial batch fallbacks.
+                    missing = {entry.instrument_id: symbol for entry, _, symbol in resolved
+                               if entry.provider_id == provider_id and symbol and (provider_id, symbol) not in fetched}
+                    if missing and any(p.provider_id == "tencent_cn_public" for p in self._providers.list()):
+                        alternate = self._providers.create("tencent_cn_public")
+                        mapped = []
+                        for instrument_id in missing:
+                            link = await self._catalog.get_mapping(instrument_id, alternate.provider_id, datetime.now(timezone.utc))
+                            if link:
+                                mapped.append(link.provider_symbol)
+                        for batch in _chunks(mapped, 12):
+                            try:
+                                quotes = await alternate.fetch_watchlist_quotes(batch)
+                            except Exception:
+                                continue
+                            for quote in quotes:
+                                if quote.instrument_id in missing:
+                                    fetched[(provider_id, missing[quote.instrument_id])] = quote.to_dict()
                 if fetched:
                     cached_at = time.monotonic()
                     for cache_key, quote in fetched.items():

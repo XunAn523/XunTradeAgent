@@ -77,7 +77,7 @@ function providerSupportsMarket(provider: MarketProvider, market: MarketFilter) 
 function preferredProviderForMarket(providers: MarketProvider[], market: MarketFilter) {
   const compatible = providers.filter((provider) => providerSupportsMarket(provider, market));
   const preferredId = market === 'A 股'
-    ? 'eastmoney_public'
+    ? 'tencent_cn_public'
     : market === '美股'
       ? 'tencent_us_public'
       : market === '期货' || market === '外汇'
@@ -104,6 +104,7 @@ function formatPrice(value: number, precision: number) {
 
 function formatWatchlistPrice(item: WatchlistItem) {
   const value = item.quote?.last ?? null;
+  if (value == null || value === '') return '—';
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return '—';
   const precision = item.asset_class === 'FX_SPOT'
@@ -465,7 +466,8 @@ export default function MarketCanvasPage() {
 
   const openWatchlistItem = async (item: WatchlistItem) => {
     requests.cancel('search'); requests.cancel('auto-search'); requests.cancel('suggestions');
-    const provider = providers.find((candidate) => candidate.provider_id === item.provider_id && candidate.status === 'ENABLED');
+    const provider = source && item.venue_id.startsWith('CN.') && item.asset_class === 'EQUITY' && providerSupportsMarket(source, 'A 股')
+      ? source : providers.find((candidate) => candidate.provider_id === item.provider_id && candidate.status === 'ENABLED');
     if (!provider) {
       setSearchMessage(`自选标的“${item.symbol}”的数据来源当前不可用。`);
       return;
@@ -530,6 +532,10 @@ export default function MarketCanvasPage() {
       </section>
       <aside className="market-depth-tape-aside" aria-label="盘口与逐笔成交">
         <MarketDepthTapePanel
+          key={sourceId + ':' + selected?.instrument_id}
+          instrument={selected?.instrument_id ?? ''}
+          source={sourceId}
+          canTradeTick={Boolean(source?.supported_data_kinds.includes('TICK')) && !(sourceId === 'tencent_cn_public' && selected?.venue_id === 'CN.BSE')}
           orderBook={orderBook}
           orderBookLoading={loadingOrderBook}
           orderBookMessage={orderBookMessage}
@@ -544,10 +550,10 @@ export default function MarketCanvasPage() {
         <header><div><span className="eyebrow">WATCHLIST</span><h3>自选快捷跳转</h3></div><span>{watchlistItems.length}</span></header>
         <p>{watchlistRealtimeActive ? '交易时段内每 3 秒刷新报价；点击标的可直接切换行情与 K 线。' : '非交易时段每 60 秒检查一次；点击标的可直接切换行情与 K 线。'}</p>
         <div className="market-quick-jump__list">{loadingWatchlist ? <p>正在读取自选…</p> : watchlistItems.length ? watchlistItems.map((item) => {
-          const changePercent = Number(item.quote?.change_percent);
+          const changePercent = Number(item.quote?.change_percent ?? NaN);
           const positive = Number.isFinite(changePercent) && changePercent >= 0;
           const providerAvailable = providers.some((provider) => provider.provider_id === item.provider_id && provider.status === 'ENABLED');
-          return <button key={item.instrument_id} type="button" className={`market-quick-jump__item${selected?.instrument_id === item.instrument_id ? ' is-active' : ''}`} onClick={() => void openWatchlistItem(item)} disabled={!providerAvailable} title={providerAvailable ? `查看 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 行情` : `${item.provider_id} 当前不可用`}><span><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></span><span className="market-quick-jump__quote"><strong>{formatWatchlistPrice(item)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(changePercent) ? `${positive ? '+' : ''}${changePercent.toFixed(2)}%` : '—'}</em></span></button>;
+          return <button key={item.instrument_id} type="button" className={`market-quick-jump__item${selected?.instrument_id === item.instrument_id ? ' is-active' : ''}`} onClick={() => void openWatchlistItem(item)} disabled={!providerAvailable} title={providerAvailable ? `查看 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 行情` : `${item.provider_id} 当前不可用`}><span><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}{item.quote?.provider_id === 'tencent_cn_public' ? ' · 腾讯' : ''}</small></span><span className="market-quick-jump__quote"><strong>{formatWatchlistPrice(item)}</strong><em className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(changePercent) ? `${positive ? '+' : ''}${changePercent.toFixed(2)}%` : '—'}</em></span></button>;
         }) : <p>暂无自选标的。可在行情页打开标的后点击“加入自选”。</p>}</div>
       </aside>
     </div>

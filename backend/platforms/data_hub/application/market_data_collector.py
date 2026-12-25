@@ -76,19 +76,31 @@ class MarketDataCollector:
             self._analytics=AnalyticsStore(resolve_database_url())
 
     async def start(self) -> None:
-        if self._dispatch is not None:return
+        if self._dispatch is not None:
+            from platforms.data_hub.application.watchlist_sampling import follow_watchlist
+            if self._worker is None and os.getenv("WATCHLIST_SAMPLING_ENABLED", "1") == "1":
+                self._worker = asyncio.create_task(follow_watchlist(self), name="public-watchlist-sampling")
+            return
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._run(), name="market-data-collector")
 
     async def close(self) -> None:
-        if self._analytics is not None:await self._analytics.close()
-        if self._dispatch is not None:await self._dispatch.close()
-        if self._worker is None:
-            return
-        self._worker.cancel()
-        with suppress(asyncio.CancelledError):
-            await self._worker
-        self._worker = None
+        if self._worker is not None:
+            self._worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._worker
+            self._worker = None
+        if self._analytics is not None:
+            await self._analytics.close()
+        if self._dispatch is not None:
+            await self._dispatch.close()
+
+    async def sample(self, provider: str, instrument: str, slot: int, *, tape: bool):
+        for kind in (("order-book", "trade-tape") if tape else ("order-book",)):
+            key = f"sample:{provider}:{instrument}:{kind}:{slot}"
+            job = _CollectionJob(key, kind, provider_id=provider, instrument_id=instrument,
+                                 trade_tape_limit=10000 if kind == "trade-tape" else None)
+            await self._enqueue(job, request_identity=key)
 
     async def request_bars(
         self,
@@ -203,6 +215,10 @@ class MarketDataCollector:
                 self._queue.task_done()
 
     async def perform_payload(self,payload):
+        if payload.get('key', '').startswith('sample:'):
+            from platforms.data_hub.application.watchlist_sampling import SLOT
+            if time.time() - int(payload['key'].rsplit(':', 1)[1]) * SLOT > 60:
+                return  # Don't drain outdated subscription jobs into a new burst.
         from platforms.data_hub.domain.timeframe import CanonicalTimeframe
         from platforms.data_hub.domain.market_query import Adjustment
         kind=payload['kind']
@@ -217,10 +233,12 @@ class MarketDataCollector:
                     await self._analytics.observe('bars',payload['key']+':'+str(offset),{'bars':[bar.to_dict() for bar in bars]})
         elif kind=='order-book':
             result=await self._query_order_book.collect(payload['provider_id'],payload['instrument_id'])
-            if self._analytics is not None:await self._analytics.observe('book',payload['key'],result.to_dict())
+            if self._analytics is not None and result.snapshot_status == 'LIVE':
+                await self._analytics.observe('book',payload['key'],result.to_dict())
         elif kind=='trade-tape':
             result=await self._query_trade_tape.collect(payload['provider_id'],payload['instrument_id'],payload['trade_tape_limit'])
-            if self._analytics is not None:await self._analytics.observe('tape',payload['key'],result.to_dict())
+            if self._analytics is not None and result.snapshot_status == 'LIVE' and result.trades:
+                await self._analytics.observe('tape',payload['key'],result.to_dict())
         elif kind=='watchlist-quotes':
             quotes=await self._watchlist.collect_quotes()
             if self._analytics is not None and quotes:await self._analytics.observe('quotes',payload['key'],{'quotes':quotes})

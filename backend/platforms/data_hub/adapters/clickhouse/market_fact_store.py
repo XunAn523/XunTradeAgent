@@ -159,6 +159,34 @@ class ClickHouseMarketFactStore:
         if client is not None and callable(getattr(client,'close',None)):
             await asyncio.to_thread(client.close)
 
+    async def read_ticks(self, provider: str, instrument: str, kind: str, limit: int,
+                         day: str | None = None) -> list[dict]:
+        """Read one source only, with a bounded result and precise decimal strings."""
+        if not 1 <= limit <= 500 or kind not in ("trade", "quote"):
+            raise ValueError("Invalid Tick window")
+        if kind == "trade":
+            table = "market_data.trade_prints_logical_v1"
+            fields = "sequence, toString(price) AS px, toString(quantity) AS qty, side"
+            order = "sequence DESC, source_hash"
+        else:
+            table = "market_data.quote_ticks_logical_v1"
+            fields = ("toString(last_price) AS last, toString(bid_price) AS bid, toString(ask_price) AS ask, "
+                      "toString(bid_size) AS bid_qty, toString(ask_size) AS ask_qty")
+            order = "source_hash"
+        params = {"tenant": _LOCAL_TENANT_ID, "instrument": instrument, "provider": provider, "limit": limit}
+        where = """tenant_id={tenant:UUID} AND provider_id={provider:String}
+                   AND instrument_id={instrument:String}"""
+        if day:
+            params["day"] = day
+            where += " AND toDate(observed_at, 'Asia/Shanghai')={day:Date}"
+        sql = f"""SELECT toUnixTimestamp64Milli(toDateTime64(observed_at, 3)) AS time_ms, {fields}
+                  FROM {table} WHERE {where}
+                  ORDER BY observed_at DESC, {order}
+                  LIMIT 1 BY observed_at, source_hash LIMIT {{limit:UInt32}}"""
+        client = await self._get_client()
+        result = await asyncio.to_thread(client.query, sql, parameters=params, settings={"max_execution_time": 5})
+        return [dict(zip(result.column_names, row)) for row in result.result_rows]
+
     async def _get_client(self) -> Any:
         if self._client is not None:
             return self._client

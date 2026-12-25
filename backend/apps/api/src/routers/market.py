@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from typing import Literal
+from datetime import date
+
+from platforms.data_hub.application.tick_history import tick_history
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
@@ -114,6 +117,19 @@ async def order_book(
                 "message": "已加入盘口采集队列，等待缓存快照。",
             },
         )
+
+
+@router.get("/ticks")
+async def ticks(
+    provider_id: str = Query(min_length=1, max_length=80),
+    instrument_id: str = Query(min_length=1, max_length=160),
+    kind: Literal["trade", "quote"] = "quote",
+    limit: int = Query(default=100, ge=1, le=500),
+    day: date | None = None,
+    services: MarketGatewayServices = Depends(get_market_services),
+):
+    """Read observed Tick history only. This endpoint never enqueues a refresh."""
+    return await tick_history(services, provider_id, instrument_id, kind, limit, day)
 
 
 @router.get("/trade-tape", response_model=None)

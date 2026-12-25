@@ -29,6 +29,14 @@ def compatibility_rows(identifier,kind,body,series):
                 decimal(quote.get('ask_size')),decimal(quote.get('turnover')),digest(quote),now])
         yield result('market_data.quote_ticks_v1','event_id,schema_version,tenant_id,provider_id,instrument_id,asset_class,observed_at,last_price,bid_price,ask_price,bid_size,ask_size,turnover,source_hash,ingested_at',rows)
     elif kind=='book':
+        # Sampling L1 produces a quote observation, never a trade print.
+        bid = next((x for x in body['bids'] if x.get('level') == 1), {})
+        ask = next((x for x in body['asks'] if x.get('level') == 1), {})
+        if (bid or ask or body.get('last_price') is not None) and body.get('snapshot_status') != 'LAST_VALID_SNAPSHOT':
+            quote = {key: body[key] for key in ('provider_id', 'instrument_id', 'observed_at')}
+            quote.update(last=body.get('last_price'), bid_price=bid.get('price'), ask_price=ask.get('price'),
+                         bid_size=bid.get('quantity'), ask_size=ask.get('quantity'))
+            yield from compatibility_rows(identifier, 'quotes', {'quotes': [quote]}, series)
         def levels(name):return [(Decimal(item['price']),decimal(item.get('quantity'))) for item in body[name]]
         yield result('market_data.order_book_l1_snapshots_v1','event_id,schema_version,tenant_id,provider_id,instrument_id,asset_class,observed_at,bids,asks,market_status,source_hash,ingested_at',
             [[event('book',0),1,LOCAL_TENANT_ID,body['provider_id'],body['instrument_id'],body['instrument_id'].split(':',1)[0],instant(body['observed_at']),levels('bids'),levels('asks'),body.get('market_status','UNKNOWN'),digest(body),now]])
