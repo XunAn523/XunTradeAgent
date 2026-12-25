@@ -14,6 +14,7 @@ from platforms.data_hub.adapters.providers.eastmoney_public.client import EastMo
 from platforms.data_hub.adapters.providers.eastmoney_public.provider import EastMoneyProvider
 from platforms.data_hub.adapters.providers.sina_public.provider import SinaPublicProvider
 from platforms.data_hub.adapters.providers.tencent_public.provider import TencentUsPublicProvider
+from platforms.data_hub.adapters.providers.tencent_public.china import TencentChinaProvider
 from platforms.data_hub.adapters.rate_limit.in_memory_provider_limiter import InMemoryProviderLimiter
 from platforms.data_hub.adapters.rate_limit.redis_provider_limiter import RedisProviderLimiter
 from platforms.data_hub.adapters.repositories.postgres.market_calendar_repository import ChinaEquityCalendarReader
@@ -83,13 +84,18 @@ def build_services(settings: MarketGatewaySettings | None = None) -> MarketGatew
     provider = EastMoneyProvider(EastMoneyHttpClient(), timeframe_mapping)
     sina_provider = SinaPublicProvider()
     tencent_us_provider = TencentUsPublicProvider()
-    providers = DataSourceFactory([provider, sina_provider, tencent_us_provider])
+    providers = DataSourceFactory([provider, sina_provider, tencent_us_provider, TencentChinaProvider()])
     transformers = FormatTransformerFactory(
         [
             TransformerRegistration(
                 asset_class=AssetClass.EQUITY,
                 data_kind=MarketDataKind.BAR,
                 transformer=EastMoneyKlineV1Transformer(),
+            ),
+            TransformerRegistration(
+                asset_class=AssetClass.EQUITY,
+                data_kind=MarketDataKind.BAR,
+                transformer=DelimitedOhlcvV1Transformer("tencent_cn_public", "tencent-cn-kline-v1"),
             ),
             TransformerRegistration(
                 asset_class=AssetClass.EQUITY,

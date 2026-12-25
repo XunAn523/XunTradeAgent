@@ -68,7 +68,7 @@ function isChinaFuturesTradingSession(now: Date) {
 }
 
 export function getRealtimePollingState(target: RealtimeMarketTarget, now = new Date()): RealtimePollingState {
-  const supportsChinaEquitySession = target.providerId === 'eastmoney_public'
+  const supportsChinaEquitySession = (target.providerId === 'eastmoney_public' || target.providerId === 'tencent_cn_public')
     && target.assetClass === 'EQUITY'
     && target.venueId.startsWith('CN.');
   const supportsUsEquitySession = target.providerId === 'tencent_us_public'

@@ -76,6 +76,7 @@ function formatDepthQuantity(value: string | null) {
 function providerLabel(provider: MarketProvider | undefined) {
   if (!provider) return '未连接数据源';
   if (provider.provider_id === 'eastmoney_public') return '东方财富 · A 股';
+  if (provider.provider_id === 'tencent_cn_public') return '腾讯财经 · A 股';
   if (provider.provider_id === 'tencent_us_public') return '腾讯财经 · 美股';
   if (provider.provider_id === 'sina_public') return '新浪财经 · 外汇 / 期货';
   return provider.provider_id;

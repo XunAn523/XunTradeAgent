@@ -61,6 +61,8 @@ class PublicMarketCatalogRepository:
         self._mappings: dict[tuple[str, str], SymbolMapping] = {}
 
     async def search(self, query: str, provider_id: str, asset_class: AssetClass | None = None) -> list[Instrument]:
+        if provider_id == "tencent_cn_public":
+            return await self._primary.search(query, "eastmoney_public", asset_class)
         existing = await self._primary.search(query, provider_id, asset_class)
         if existing:
             return existing
@@ -80,6 +82,16 @@ class PublicMarketCatalogRepository:
         return self._instruments.get(instrument_id) or await self._primary.get(instrument_id)
 
     async def get_mapping(self, instrument_id: str, provider_id: str, as_of: datetime) -> SymbolMapping | None:
+        if provider_id == "tencent_cn_public":
+            base = await self._primary.get_mapping(instrument_id, "eastmoney_public", as_of)
+            parts = instrument_id.split(":")
+            if base is None or len(parts) != 3 or parts[0] != "EQUITY" or not re.fullmatch(r"\d{6}", parts[2]):
+                return None
+            prefix = {"CN.SSE": "sh", "CN.SZSE": "sz", "CN.BSE": "bj"}.get(parts[1])
+            if not prefix:
+                return None
+            return SymbolMapping(provider_id, prefix + parts[2], instrument_id,
+                                 "tencent-cn-v1", base.effective_from, base.effective_to)
         live = self._mappings.get((provider_id, instrument_id))
         if live is not None and live.is_effective_at(as_of):
             return live

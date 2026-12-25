@@ -45,6 +45,7 @@ const assetClassByFilter: Record<MarketFilter, AssetClass | undefined> = {
 type ChartBar = [number, number, number, number];
 
 function displayProvider(provider: MarketProvider) {
+  if (provider.provider_id === 'tencent_cn_public') return '腾讯财经 · A 股公开行情';
   if (provider.provider_id === 'eastmoney_public') return '东方财富 · A 股公开行情';
   if (provider.provider_id === 'tencent_us_public') return '腾讯财经 · 美股公开行情';
   if (provider.provider_id === 'sina_public') return '新浪财经 · 外汇 / 国内期货公开行情';
@@ -58,7 +59,7 @@ function marketForInstrument(instrument: CatalogInstrument): Exclude<MarketFilte
 }
 
 function defaultMarketFilter(provider: MarketProvider): MarketFilter {
-  if (provider.provider_id === 'eastmoney_public') return 'A 股';
+  if (['eastmoney_public', 'tencent_cn_public'].includes(provider.provider_id)) return 'A 股';
   if (provider.provider_id === 'tencent_us_public') return '美股';
   if (provider.asset_classes.includes('FUTURE')) return '期货';
   if (provider.asset_classes.length === 1 && provider.asset_classes[0] === 'FX_SPOT') return '外汇';
@@ -67,7 +68,7 @@ function defaultMarketFilter(provider: MarketProvider): MarketFilter {
 
 function providerSupportsMarket(provider: MarketProvider, market: MarketFilter) {
   if (market === '全部') return true;
-  if (market === 'A 股') return provider.provider_id === 'eastmoney_public';
+  if (market === 'A 股') return ['eastmoney_public', 'tencent_cn_public'].includes(provider.provider_id);
   if (market === '美股') return provider.provider_id === 'tencent_us_public';
   if (market === '期货') return provider.asset_classes.includes('FUTURE');
   return provider.asset_classes.includes('FX_SPOT');

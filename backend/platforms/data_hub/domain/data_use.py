@@ -36,7 +36,7 @@ class SourcePolicy:
 
 
 _RESEARCH = frozenset({DataUse.OBSERVE, DataUse.FACTOR, DataUse.BACKTEST})
-_PUBLIC = {"eastmoney_public", "tencent_us_public", "sina_public"}
+_PUBLIC = {"eastmoney_public", "tencent_us_public", "tencent_cn_public", "sina_public"}
 
 
 def source_policy(provider_id: str) -> SourcePolicy:
