@@ -10,30 +10,34 @@ import unicodedata
 from .research_handbook import HANDBOOK
 
 # Bump when tokenization or weighting changes. All questions stay out of the index.
-SPACE = "handbook-tfidf-v1"
-REVISION = hashlib.sha256(json.dumps([SPACE, HANDBOOK], ensure_ascii=False).encode()).hexdigest()
+SPACE = "handbook-tfidf-v2"
 SECTIONS = {s.key: s for s in HANDBOOK}
-MIN_SCORE = 0.14
+MIN_SCORE = 0.12
 TOP_K = 3
 WORDS = re.compile(r"[a-z][a-z0-9_]*|[\u3400-\u9fff]+")
 COMMON = {"什么", "怎么", "如何", "一下", "可以", "是否", "哪些", "这个", "那个", "最近",
           "为何", "为什", "有什", "回事", "请问", "帮我", "区别", "解释", "介绍", "项目"}
 # Only these reviewed aliases share a feature. Preserve the underlying words as well.
 ALIASES = {
-    "tick": r"\bticks?\b|报价快照|成交明细|逐笔|买一卖一",
-    "routes": r"两条工作流|两条流程|双流程|双工作流|两套工作流",
-    "pit": r"\b(?:pit|f2)\b|前视|未来函数|幸存者|历史成分|未来数据|时点可见",
-    "roles": r"四类因子|四种因子|四个角色|开仓|止盈|止损|入场信号",
-    "mix": r"多因子合成|因子组合|因子合成|合成因子|权重|信号冲突",
-    "explain": r"归因|消融|回撤原因|回撤.*优化",
-    "holdout": r"样本外|过拟合|独立验证|留出|盲测",
-    "pa": r"\bpa\b|\bno[_ -]trade\b|人工确认|自动政策|第二条流程|工作流\s*b",
-    "quant": r"第一条流程|工作流\s*a|量化闭环|量化研究",
-    "paper": r"\bpaper\b|模拟盘|仿真|实盘|合成行情",
-    "hub": r"数据中台|采集|爬虫|数据交付|数据质量",
-    "close": r"收盘对账|自然闭环|自然往返|审核会话|收盘结果",
-    "recover": r"积压|重复投递|断连|重启|幂等|消费延迟",
+    "tick": r"\bticks?\b|盘口|报价快照|成交明细|逐笔|买一|卖一|报价.{0,12}成交|成交.{0,12}报价",
+    "routes": r"(?:两条|两套|两种|双)(?:工作流|流程|链路|路径)|第一条.{0,40}第二条|共用环节|共享账户|独立账户",
+    "pit": r"\b(?:pit|f2)\b|前视|未来函数|幸存者|退市|历史(?:成分|成员)|未来数据|时点可见|发布(?:时间|时点)|"
+           r"可见时间|截面研究|已公开.{0,24}(?:收到|入库)|当时可见",
+    "roles": r"四[类种个](?:因子|角色)|开仓|止盈|止损|入场信号|因子表达式|挖(?:掘)?因子|因子挖掘|候选因子",
+    "mix": r"多因子合成|因子组合|因子合成|合成因子|策略装配|权重|去冗余|因子相关|冲突.{0,10}信号|信号.{0,10}冲突",
+    "explain": r"归因|消融|回撤|对照实验|执行假设|角色.{0,6}失效|回测.{0,12}(?:反馈|迭代|改进|优化|改动|分析)",
+    "holdout": r"\bholdout\b|样本外|过拟合|独立(?:验证|样本)|留出|盲测|开封|验证资格|测试集|验证集",
+    "pa": r"\bpa\b|\bno[_ -]trade\b|人工确认|自动政策|第二条(?:流程|链路)|工作流\s*b\b|\bb\s*流程|诊断.{0,12}决策",
+    "quant": r"第一条(?:流程|链路)|工作流\s*a\b|\ba\s*流程|量化闭环|量化研究|策略闭环|策略部署|收盘反馈|版本交接",
+    "paper": r"\bpaper\b|模拟盘|仿真|实盘|合成行情|券商|真实交易",
+    "hub": r"数据中台|采集|爬虫|数据交付|数据质量|冻结快照|数据缺口|来源许可|用途授权|数据新鲜度",
+    "close": r"收盘(?:对账|闭环|结果)|自然(?:闭环|往返|交易日)|审核会话|模拟时钟|合成时钟|闭环验收|资金核对",
+    "recover": r"积压|重复(?:投递|处理|消费)|断连|重启|幂等|消费延迟|消费进度|超时|重试|断线恢复",
 }
+REVISION = hashlib.sha256(json.dumps(
+    [SPACE, HANDBOOK, WORDS.pattern, sorted(COMMON), ALIASES, MIN_SCORE, TOP_K],
+    ensure_ascii=False, sort_keys=True,
+).encode()).hexdigest()
 
 
 def features(text):
