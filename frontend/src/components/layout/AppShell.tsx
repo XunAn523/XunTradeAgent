@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { MessagesSquare } from 'lucide-react';
 import { BarChart3, Bot, ChartNoAxesCombined, FlaskConical, LayoutGrid, Moon, MoreHorizontal, Star, Sun, TrendingUp, Workflow } from 'lucide-react';
 import { applyTheme, currentTheme, ThemeContext } from '../../design-system/theme';
@@ -24,6 +24,54 @@ const navigation = [
 
 export default function AppShell({ children }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const shell = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const update = () => {
+      const style = shell.current?.style;
+      if (!style) return;
+      // Native pinch zoom already pans the visual viewport. Only adapt to a keyboard or window resize.
+      const unzoomed = viewport && viewport.scale === 1;
+      style.setProperty('--visible-height', (unzoomed ? viewport.height : innerHeight) + 'px');
+      style.setProperty('--visible-top', (unzoomed ? viewport.offsetTop : 0) + 'px');
+      if (desktop.matches) setMobileMenuOpen(false);
+    };
+    update();
+    window.addEventListener('resize', update);
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const dismiss = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && !menu.current?.contains(target) && !more.current?.contains(target)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMobileMenuOpen(false);
+      more.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [mobileMenuOpen]);
   const [theme, setTheme] = useState(currentTheme);
   const light = theme === 'light';
   const switchLabel = light ? '切换到夜间模式' : '切换到日间模式';
@@ -35,7 +83,7 @@ export default function AppShell({ children }: AppShellProps) {
   const shellClassName = 'app-shell app-shell--workspace-collapsed app-shell--context-collapsed';
 
   return (
-    <div className={shellClassName}>
+    <div className={shellClassName} ref={shell}>
       <aside className="reference-rail" aria-label="主导航">
         <div className="reference-logo" aria-label="XunTrade Agent">XT</div>
         <button className="theme-toggle" type="button" aria-label={switchLabel} title={switchLabel} onClick={switchTheme}>
@@ -58,9 +106,9 @@ export default function AppShell({ children }: AppShellProps) {
               </NavLink>
             </Fragment>
           ))}
-          <button className={`reference-nav__more${mobileMenuOpen ? ' is-active' : ''}`} type="button" aria-label="更多功能" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((value) => !value)}><MoreHorizontal size={21} /></button>
+          <button ref={more} className={`reference-nav__more${mobileMenuOpen ? ' is-active' : ''}`} type="button" aria-label="更多功能" aria-controls={mobileMenuOpen ? 'more-pages' : undefined} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((value) => !value)}><MoreHorizontal size={21} /></button>
         </nav>
-        {mobileMenuOpen && <div className="reference-mobile-menu" aria-label="更多功能">
+        {mobileMenuOpen && <div ref={menu} id="more-pages" className="reference-mobile-menu" aria-label="更多功能">
           {navigation.filter((item) => !item.mobilePrimary).map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} onClick={() => setMobileMenuOpen(false)}><Icon size={17} /><span>{label}</span></NavLink>)}
         </div>}
       </aside>

@@ -146,10 +146,6 @@
 }
 .app-main .market-search-suggestions :is(strong, span) { font-size: 12px; }
 .app-main .market-search-suggestions small { font-size: 11px; color: var(--color-text-secondary); }
-.app-main .market-search-suggestions::-webkit-scrollbar-thumb {
-  background: var(--color-art-line-lo);
-  border-color: var(--color-bg-elevated);
-}
 .app-main :is(.primary-button, .send-button) {
   color: var(--color-btn-primary-text);
   background: var(--color-btn-primary-bg);

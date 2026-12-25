@@ -1,0 +1,47 @@
+/* Native tracks keep wheel, keyboard, thumb dragging and pointer capture in sync.
+   Explicit WebKit dimensions opt desktop Chromium into painted, non-overlay tracks. */
+@media (any-pointer: fine) and (forced-colors: none) {
+  :root {
+    --scroll-track: var(--color-bg-tool-card);
+    --scroll-rest: var(--color-icon-muted);
+    --scroll-hover: var(--color-text-secondary);
+    --scroll-pressed: var(--color-text-primary);
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    /* Non-auto standard scrollbar properties override the pseudo-elements in Edge. */
+    :root, :root body * {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+    }
+
+    ::-webkit-scrollbar { width: 12px; height: 12px; }
+    body *::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--scroll-track); }
+    ::-webkit-scrollbar-thumb {
+      background: var(--scroll-rest);
+      background-clip: padding-box;
+      border: 2px solid transparent;
+      border-radius: 999px;
+      min-height: 28px;
+      min-width: 28px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scroll-hover);
+      border-width: 1px;
+    }
+    ::-webkit-scrollbar-thumb:active {
+      background-color: var(--scroll-pressed);
+      border-width: 1px;
+    }
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    :root { scrollbar-color: var(--scroll-rest) var(--scroll-track); }
+  }
+}
+
+:is([role="region"], [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}

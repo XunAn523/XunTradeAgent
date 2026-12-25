@@ -19,6 +19,7 @@ import './styles/viewport-operations.css';
 import './styles/viewport-lab.css';
 import './styles/viewport-charts.css';
 import './styles/viewport-lists.css';
+import './styles/scrollbars.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
