@@ -5,12 +5,85 @@ from uuid import UUID
 
 import asyncpg
 
+from platforms.agent_trading_hub.application import chat_context as context
+from platforms.shared.adapters.cache import RedisJsonCache
+
+
+_CACHE_TTL = 180
+_CACHE_TIMEOUT = .2
+
+# Resolve both the latest completed version and the last review (including a
+# stopped or failed one) from PostgreSQL before consulting a disposable cache.
+_HEAD = """
+    select t.id, cut.created_at as boundary_at, cut.id as boundary_id, head.id as head_id,
+           p.summary, p.recent_digest
+    from core.chat_threads t
+    left join lateral (
+        select id,created_at from core.chat_turns
+        where thread_id=t.id and (is_review or sources @> '[{"tool":"memory"}]'::jsonb)
+        order by created_at desc,id desc limit 1
+    ) cut on true
+    left join lateral (
+        select id from core.chat_turns
+        where thread_id=t.id and state='completed' and engine='openai'
+          and (created_at,id) > (coalesce(cut.created_at,'-infinity'::timestamptz),cut.id)
+        order by created_at desc,id desc limit 1
+    ) head on true
+    left join core.chat_contexts p on p.thread_id=t.id and p.browser_id=t.browser_id
+        and p.head_id=head.id and p.boundary_id is not distinct from cut.id and p.policy=$3
+    where t.browser_id=$1 and t.id=$2
+"""
+
+_HISTORY = """
+    select question,answer,sources,state,engine,is_review from core.chat_turns
+    where thread_id=$1 and state='completed' and engine='openai'
+      and (created_at,id) > (coalesce($2::timestamptz,'-infinity'::timestamptz),$3::uuid)
+"""
+
+_SAVE = """
+    insert into core.chat_contexts(thread_id,browser_id,policy,head_id,boundary_id,summary,recent_digest)
+    values($1,$2,$3,$4,$5,$6,$7)
+    on conflict(thread_id) do update set browser_id=excluded.browser_id,policy=excluded.policy,
+        head_id=excluded.head_id,boundary_id=excluded.boundary_id,summary=excluded.summary,
+        recent_digest=excluded.recent_digest,refreshed_at=clock_timestamp()
+"""
+
+
+async def _load_context(conn, head):
+    # Fetch only the recent tail and the first eligible question. A cursor can
+    # skip any number of excluded turns without a fixed 100-message blind spot.
+    args = head["id"], head["boundary_at"], head["boundary_id"]
+    newest = []
+    async for row in conn.cursor(_HISTORY + " order by created_at desc,id desc", *args, prefetch=16):
+        turn = context.ordinary_turn(row)
+        if turn:
+            newest.append(turn)
+            if len(newest) == context.RECENT + context.HIGHLIGHTS:
+                break
+    older = newest[context.RECENT:]
+    summary = ""
+    if older:
+        first = older[-1]
+        if len(older) == context.HIGHLIGHTS:
+            async for row in conn.cursor(_HISTORY + " order by created_at,id", *args, prefetch=4):
+                first = context.ordinary_turn(row)
+                if first:
+                    break
+        summary = context.summarize(first, list(reversed(older)))
+    return list(reversed(newest[:context.RECENT])), summary
+
 
 class ChatHistory:
     def __init__(self, url: str):
         self.url = url
         self._pool = None
         self._lock = asyncio.Lock()
+        try:
+            self._cache = RedisJsonCache.configured("chat-context")
+            if self._cache is not None:
+                self._cache.max_bytes = 128 * 1024
+        except (KeyError, ValueError, ImportError):
+            self._cache = None
 
     async def pool(self):
         async with self._lock:
@@ -21,6 +94,8 @@ class ChatHistory:
     async def close(self):
         if self._pool is not None:
             await self._pool.close()
+        if self._cache is not None:
+            await self._cache.close()
 
     async def sidebar(self, browser: UUID):
         # Read the complete title index and folder list from one snapshot.
@@ -70,7 +145,43 @@ class ChatHistory:
             where t.browser_id=$1 and t.id=$2 order by m.created_at desc limit 100""", browser, thread)
         return [dict(row, sources=json.loads(row['sources'])) for row in reversed(rows)]
 
-    async def begin(self, browser, thread, turn, question, engine, new):
+    async def context(self, browser: UUID, thread: UUID) -> tuple[list[dict], str]:
+        """Return eight recent safe turns plus older questions from the current segment."""
+        pool = await self.pool()
+        async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read"):
+            head = await conn.fetchrow(_HEAD, browser, thread, context.POLICY)
+            if not head or not head["head_id"]:
+                return [], ""
+            scope = [context.POLICY, str(browser), str(thread), str(head["head_id"]), str(head["boundary_id"])]
+            if self._cache is not None and head["recent_digest"]:
+                try:
+                    async with asyncio.timeout(_CACHE_TIMEOUT):
+                        recent = await self._cache.get(scope)
+                    if isinstance(recent, list) and context.digest(scope, recent) == head["recent_digest"]:
+                        return recent, head["summary"]
+                except Exception:
+                    # Redis is optional. Never reuse a failed or corrupt lookup.
+                    pass
+            recent, summary = await _load_context(conn, head)
+            checksum = context.digest(scope, recent)
+            if head["recent_digest"] != checksum or head["summary"] != summary:
+                try:
+                    # The savepoint makes a concurrent refresh or a read-only
+                    # deployment harmless. No projection work runs in finish().
+                    async with conn.transaction():
+                        await conn.execute(_SAVE, thread, browser, context.POLICY, head["head_id"],
+                                           head["boundary_id"], summary, checksum)
+                except (asyncpg.PostgresError, TimeoutError):
+                    return recent, summary
+        if self._cache is not None and recent:
+            try:
+                async with asyncio.timeout(_CACHE_TIMEOUT):
+                    await self._cache.set(scope, recent, _CACHE_TTL)
+            except Exception:
+                pass
+        return recent, summary
+
+    async def begin(self, browser, thread, turn, question, engine, new, review=False):
         async with (await self.pool()).acquire() as conn, conn.transaction():
             if new:
                 await conn.execute("insert into core.chat_threads(id,browser_id,title) values($1,$2,$3)",
@@ -82,8 +193,8 @@ class ChatHistory:
                     raise LookupError
             await conn.execute("""update core.chat_turns set state='stopped'
                 where thread_id=$1 and state='running' and created_at < now()-interval '3 minutes'""", thread)
-            await conn.execute("""insert into core.chat_turns(id,thread_id,question,state,engine)
-                values($1,$2,$3,'running',$4)""", turn, thread, question, engine)
+            await conn.execute("""insert into core.chat_turns(id,thread_id,question,state,engine,is_review)
+                values($1,$2,$3,'running',$4,$5)""", turn, thread, question, engine, review)
 
     async def finish(self, turn, answer, sources, state):
         await (await self.pool()).execute("""update core.chat_turns set answer=$2,sources=$3::jsonb,state=$4
