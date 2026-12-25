@@ -1,5 +1,13 @@
 # Third-Party Notices
 
+## Optional local retrieval
+
+The model weights and tokenizers are obtained separately by the operator. See the upstream model cards for usage and distribution terms.
+
+- [BGE-M3](https://huggingface.co/BAAI/bge-m3), [Xenova ONNX export](https://huggingface.co/Xenova/bge-m3/tree/4de13258303883538bd53b696b452bf8099f0858)
+- [BGE reranker v2 M3](https://huggingface.co/BAAI/bge-reranker-v2-m3), [onnx-community ONNX export](https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/tree/6f5ff65298512715a1e669753bc754d2bc8f367b)
+- [pgvector v0.8.1](https://github.com/pgvector/pgvector/tree/v0.8.1) in the separate database image. See its [license](https://github.com/pgvector/pgvector/blob/v0.8.1/LICENSE).
+
 ## AlphaMaster external research runtime
 
 - Local source: `参考/AlphaMaster`, configured explicitly with `--reference-root`.

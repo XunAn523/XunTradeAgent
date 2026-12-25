@@ -1,5 +1,7 @@
 # PostgreSQL migrations
 
+`0078_chat_context.sql` 保存会话摘要和版本校验信息，`0079_chat_memories.sql` 保存浏览器开关、偏好和研究笔记，`0080_chat_note_vectors.sql` 为研究笔记增加可空的 1024 维单位向量及内容变更失效触发器。以上均兼容普通 PostgreSQL 16。独立手册库中的 pgvector 表由维护命令显式发布。参见[升级和回退步骤](../../docs/operations/chat-rag-memory.md)。
+
 `0077_chat_knowledge.sql` 增加研究手册的版本和稀疏向量表。迁移后用 `python -m scripts.index_chat_knowledge` 发布并核对当前索引。兼容普通 PostgreSQL 16，回退时保留各版本索引及问答历史。见[问答检索说明](../../docs/architecture/agent-rag.md)。
 
 `0076_chat_folders.sql` 在 0075 后增加会话文件夹和可空的 `folder_id`。PostgreSQL 16 使用组合外键限制浏览器归属。删除文件夹仅清空归类字段，保留会话、问答和最后交谈时间。旧版应用回滚可保留新增表和列。

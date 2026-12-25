@@ -12,7 +12,7 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 打开[本机总览](http://127.0.0.1:5177/workspace)可分别查看两条流程的阶段和下一步。参阅[双流程受控验收记录](docs/operations/dual-controlled-acceptance.md)了解合成数据测试、状态判定和真实模型等待项。
 
-Agent 问答统一由配置的模型生成。[研究手册与 PostgreSQL 向量检索](docs/architecture/agent-rag.md)提供通用依据。选择“运行复盘”可按流程和运行编号单独核查证据。首次部署需迁移到 0077 并发布知识索引。切换检索版本后重新发布索引，用 `python -m scripts.check_chat_retrieval` 在后端复核召回。
+Agent 问答由配置的模型生成。[研究手册与混合检索](docs/architecture/agent-rag.md)提供通用依据。普通会话保留最近 8 轮及早期问题摘要，右上角“记忆”可管理自愿启用的偏好和笔记。“运行复盘”单独核查指定运行。首次部署迁移至 0080 并发布手册索引。可选本地 BGE、pgvector 和精排的配置、严格验收及回退步骤见[运维说明](docs/operations/chat-rag-memory.md)。
 
 ## 历史实施记录
 
