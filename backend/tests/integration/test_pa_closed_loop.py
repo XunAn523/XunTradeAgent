@@ -50,6 +50,7 @@ async def test_pa_complete_controlled_fill_cancel_protection_feedback_loop(execu
         assert next(g for g in gates if g['name']=='pa_finance')['state']=='PASS'
         assert next(g for g in gates if g['name']=='pa_feedback')['state']=='PASS'
         assert next(g for g in gates if g['name']=='pa_actual_roundtrip')['evidence']['wall_clock_eligible_fills']==0
+        assert next(g for g in gates if g['name']=='pa_actual_roundtrip')['evidence']['linked_to_latest_cycle']
     finally:await inspection.close()
     assert await f.pool.fetchval('select count(*) from trading.orders')==2
     assert await f.pool.fetchval('select count(*) from pa.model_calls')==0

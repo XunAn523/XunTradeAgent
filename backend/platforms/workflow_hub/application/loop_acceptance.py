@@ -34,9 +34,9 @@ _PROPOSAL_RECEIPTS = """
 """
 
 
-def proposal_gate(rows):
+def proposal_gate(rows, *, verified_parent=False):
     """Only checked, accepted proposals from this run qualify as direct model evidence."""
-    verified = 0
+    verified = inherited = 0
     for row in rows:
         if row['result_id'] is None:
             continue
@@ -48,6 +48,9 @@ def proposal_gate(rows):
         if (not isinstance(refs, dict) or refs.get('role_result_id') != str(row['result_id'])
                 or refs.get('role_result_hash') != row['result_hash']):
             raise ValueError('A_PROPOSAL_RESULT_IDENTITY_DIFFERS')
+        if verified_parent and meta.get('proposal_origin') == 'FROZEN_PARENT_COMPONENTS' and row['call_id'] is None:
+            inherited += 1
+            continue
         if row['call_id'] is None or row['state'] != 'SUCCEEDED' or row['completed_at'] is None:
             continue
         response = decoded(row['response'])
@@ -58,10 +61,103 @@ def proposal_gate(rows):
             raise ValueError('A_PROPOSAL_MODEL_IDENTITY_DIFFERS')
         if row['origin'] == 'LLM_API':
             verified += 1
-    ok = verified > 0 and verified == len(rows)
+    ok = bool(rows) and verified + inherited == len(rows)
     return gate('a_model_proposals', 'PASS' if ok else 'WAIT',
                 'A_REAL_MODEL_PROPOSALS_VERIFIED' if ok else 'A_REAL_MODEL_PROPOSAL_EVIDENCE_REQUIRED',
-                accepted_steps=len(rows), verified_calls=verified)
+                accepted_steps=len(rows), verified_calls=verified, verified_inherited_steps=inherited)
+
+
+async def proposal_lineage(conn, run_id, seen=()):
+    """Follow the checked source of a reused combination. Re-mining still needs its own call."""
+    if run_id in seen or len(seen) > 32:
+        raise ValueError('A_PROPOSAL_LINEAGE_INVALID')
+    rows = await conn.fetch(_PROPOSAL_RECEIPTS, run_id)
+    link = await conn.fetchrow('''select u.parent_run_id,u.body,u.body_hash from workflow.runtime_successors u
+        join workflow.runs p on p.run_id=u.parent_run_id and p.tenant_id=$2::uuid
+        where u.child_run_id=$1::uuid''', run_id, LOCAL_TENANT_ID)
+    if not link or not rows:
+        return proposal_gate(rows)
+    body = decoded(link['body'])
+    if not isinstance(body, dict) or canonical_hash(body) != link['body_hash']:
+        raise ValueError('A_SUCCESSOR_RECEIPT_INTEGRITY')
+    meta = decoded(rows[0]['metadata'])
+    if not meta:
+        return proposal_gate(rows)
+    if (meta.get('runtime_successor_hash') != link['body_hash']
+            or meta.get('parent_role_result_hash') != body.get('parent_role_result_hash')
+            or meta.get('parent_model_call_id') != body.get('parent_model_call_id')):
+        raise ValueError('A_SUCCESSOR_PROPOSAL_SOURCE_DIFFERS')
+    inherited = body.get('action') == 'COMBINATION'
+    if inherited:
+        if (meta.get('proposal_origin') != 'FROZEN_PARENT_COMPONENTS' or meta.get('model_call_id') is not None
+                or meta.get('model_response_hash') != canonical_hash({'proposals': body['source_proposals']})):
+            raise ValueError('A_FROZEN_PROPOSALS_DIFFER')
+    elif body.get('action') != 'FACTOR_SEARCH':
+        raise ValueError('A_SUCCESSOR_DECISION_DIFFERS')
+    parent = str(link['parent_run_id'])
+    parent_rows = await conn.fetch(_PROPOSAL_RECEIPTS, parent)
+    if not any(r['result_hash'] == body.get('parent_role_result_hash')
+               and decoded(r['metadata']).get('model_call_id') == body.get('parent_model_call_id')
+               for r in parent_rows if r['metadata']):
+        raise ValueError('A_SUCCESSOR_PARENT_RESULT_MISSING')
+    source = await proposal_lineage(conn, parent, (*seen, run_id))
+    result = proposal_gate(rows, verified_parent=inherited and source['state'] == 'PASS')
+    if source['state'] != 'PASS':
+        return gate('a_model_proposals', 'WAIT', 'A_PARENT_MODEL_PROPOSAL_EVIDENCE_REQUIRED')
+    return result
+
+
+_PA_ACCEPTED = """
+    select s.stage,s.metadata,s.metadata_hash,s.result_hash,s.projection_id
+    from pa.stage_results s join pa.runs r using(run_id)
+    join core.analytics_projections p on p.projection_id=s.projection_id and p.tenant_id=r.tenant_id
+        and p.kind='pa-analysis' and p.aggregate_id=s.result_id::text and p.state='READY'
+        and p.published_at is not null and p.series_counts->>'stages'='1'
+    where s.run_id=$1::uuid and r.tenant_id=$2::uuid
+        and s.metadata->>'stage'=s.stage and s.metadata->>'run_id'=s.run_id::text
+        and s.metadata->>'origin'='LLM_API' and r.request#>>'{model,origin}'='LLM_API'
+        and s.metadata->>'model_configuration_hash'=r.model_configuration_hash
+        and s.metadata->>'snapshot_hash'=r.snapshot_hash
+        and s.metadata->>'account_context_hash'=r.account_context_hash
+        and s.metadata->>'prompt_version'=r.prompt_version
+        and exists(select from pa.model_calls c where c.run_id=s.run_id and c.stage=s.stage
+            and c.origin='LLM_API' and c.state='SUCCEEDED' and c.completed_at<=s.created_at)
+        and (s.stage='DIAGNOSIS' or (s.stage='DECISION' and exists(
+            select from pa.plan_versions v where v.run_id=s.run_id and v.origin='PA_ORIGINAL'
+                and v.analysis_evidence_hash=s.result_hash and v.body->>'action'=s.metadata#>>'{payload,trade_action}')))
+"""
+
+
+async def pa_stage_gate(calls, accepted, analytics):
+    for call in calls:
+        if call['state'] == 'SUCCEEDED':
+            checked(call, 'response', 'response_hash')
+    verified = set()
+    for stage in accepted:
+        metadata = checked(stage, 'metadata', 'metadata_hash')
+        points = await analytics.read_points(str(stage['projection_id']), 'stages', 0, 1)
+        if len(points) != 1 or canonical_hash(metadata | {'series': {'stages': points}}) != stage['result_hash']:
+            raise ValueError('PA_ANALYSIS_CH_IDENTITY')
+        verified.add(stage['stage'])
+    ok = verified == {'DIAGNOSIS', 'DECISION'}
+    return gate('pa_model_stages', 'PASS' if ok else 'WAIT',
+                'PA_TWO_REAL_MODEL_STAGES_VERIFIED' if ok else 'PA_REAL_MODEL_STAGE_EVIDENCE_REQUIRED')
+
+
+def latest_cycle_includes(fills, run_id):
+    """A separate exit plan may close the position. Ignore older, already flat cycles."""
+    quantity = Decimal(0)
+    included = False
+    for fill in fills:
+        if not quantity:
+            included = False
+        if fill['side'] not in ('BUY', 'SELL') or not fill['plan_run']:
+            return False
+        included |= fill['plan_run'] == str(run_id)
+        quantity += fill['quantity'] if fill['side'] == 'BUY' else -fill['quantity']
+        if quantity < 0:
+            return False
+    return included and not quantity
 
 
 class LoopAcceptance:
@@ -79,7 +175,7 @@ class LoopAcceptance:
         binding=report['binding'];gates.append(gate('a_finance','PASS','A_FINANCIAL_REPLAY_MATCHED',**{k:v for k,v in report['financial'].items() if k!='points'}))
         if binding['provider_id']!='parquet_replay':raise ValueError('A_SYNTHETIC_PAPER_SCOPE_REQUIRED')
         async with pool.acquire() as c,c.transaction(isolation='repeatable_read',readonly=True):
-            gates.append(proposal_gate(await c.fetch(_PROPOSAL_RECEIPTS, run_id)))
+            gates.append(await proposal_lineage(c, str(run_id)))
             profile=await read_profile(c,binding['provider_id'],'EQUITY')
             calendar=binding['body']['source_proof']['calendar']
             resumed=await c.fetchval("select max(created_at) from workflow.paper_binding_commands where binding_id=$1 and state_changed and action='RESUME'",binding['binding_id'])
@@ -134,6 +230,9 @@ class LoopAcceptance:
                 outcome=await self.successor_outcome(run_id,str(child['child_run_id']),binding,profile)
                 gates.append(outcome)
                 if outcome['state']=='PASS':
+                    async with pool.acquire() as c,c.transaction(isolation='repeatable_read',readonly=True):
+                        lineage=await proposal_lineage(c,str(child['child_run_id']))
+                    gates.append(dict(lineage,name='a_successor_model_proposals'))
                     # The retired parent's seven-day qualification need not
                     # outlive the new future holdout. Check the selected child.
                     gates=[gate('a_authority','PASS','A_ACTIVE_SUCCESSOR_AUTHORITY_VERIFIED') if g['name']=='a_authority' else g for g in gates]
@@ -176,13 +275,21 @@ class LoopAcceptance:
             run=await c.fetchrow('select state,reason from pa.runs where run_id=$1::uuid and tenant_id=$2::uuid',run_id,LOCAL_TENANT_ID)
             if await c.fetchval('select provider_id from pa.account_bindings where account_id=$1::uuid',body['account_id'])!='parquet_replay':raise ValueError('PA_SYNTHETIC_PAPER_SCOPE_REQUIRED')
             calls=await c.fetch('select * from pa.model_calls where run_id=$1::uuid order by stage',run_id)
+            accepted=await c.fetch(_PA_ACCEPTED,run_id,LOCAL_TENANT_ID)
             row=await c.fetchrow('''select r.*,p.state as projection_state from pa.reconciliations r join core.analytics_projections p using(projection_id)
                 where r.run_id=$1::uuid order by r.created_at desc limit 1''',run_id)
             fills=await c.fetch('''select f.fill_id,f.execution_bar_open,d.created_at as decision_at,s.close_at,
-                coalesce(parent.created_at,i.created_at) as accepted_at
+                coalesce(parent.created_at,i.created_at) as accepted_at, i.side, f.quantity,
+                v.run_id::text as plan_run
                 from trading.fills f join trading.orders o using(order_id) join trading.order_intents i using(order_intent_id)
                 left join trading.orders po on po.order_id=nullif(i.execution_context#>>'{protection,origin_order_id}','')::uuid
                 left join trading.order_intents parent on parent.order_intent_id=po.order_intent_id
+                left join pa.plan_versions v on v.plan_id::text=coalesce(parent.execution_context,i.execution_context)#>>'{pa_plan,plan_id}'
+                    and v.run_id::text=coalesce(parent.execution_context,i.execution_context)#>>'{pa_plan,run_id}'
+                    and v.plan_hash=coalesce(parent.execution_context,i.execution_context)#>>'{pa_plan,plan_hash}'
+                    and exists(select from pa.approvals ap join pa.runs ar on ar.run_id=ap.run_id
+                        where ap.run_id=v.run_id and ap.plan_id=v.plan_id and ar.account_id=i.account_id
+                          and ap.approval_id::text=coalesce(parent.execution_context,i.execution_context)#>>'{pa_plan,approval_id}')
                 left join trading.paper_execution_decisions d using(fill_id)
                 left join market.market_calendar_sessions s on s.calendar_id=i.execution_context->>'calendar_id'
                     and s.calendar_version=i.execution_context->>'calendar_version' and s.open_at=f.execution_bar_open and s.is_trading_day
@@ -193,15 +300,15 @@ class LoopAcceptance:
             if points!=[frozen]:raise ValueError('PA_RECONCILIATION_CH_DIFFERS')
             fresh=frozen['financial']==body['financial']
             gates.append(gate('pa_feedback','PASS' if fresh else 'WAIT','PA_CURRENT_CH_FEEDBACK_VERIFIED' if fresh else 'PA_CURRENT_RECONCILIATION_REQUIRED'))
-        real_stages={r['stage'] for r in calls if r['origin']=='LLM_API' and r['state']=='SUCCEEDED'}
-        for r in calls:
-            if r['state']=='SUCCEEDED':checked(r,'response','response_hash')
-        gates.append(gate('pa_model_stages','PASS' if real_stages=={'DIAGNOSIS','DECISION'} else 'WAIT','PA_TWO_REAL_MODEL_STAGES_VERIFIED' if real_stages=={'DIAGNOSIS','DECISION'} else 'PA_REAL_MODEL_STAGE_EVIDENCE_REQUIRED'))
+        gates.append(await pa_stage_gate(calls,accepted,self.runtime.results.analytics))
         now=datetime.fromisoformat(body['observed_at'])
         actual=sum(r['close_at'] is not None and r['decision_at'] is not None and r['accepted_at']<=r['execution_bar_open'] and r['close_at']<=r['decision_at']<=now for r in fills)
-        complete=actual>=2 and actual==len(fills) and Decimal(body['financial']['quantity'])==0 and not body['account_context']['pending_orders'] and not body['account_context']['protection']
+        attributable=run['reason']!='PA_NO_TRADE' and latest_cycle_includes(fills,run_id)
+        complete=(attributable and actual>=2 and actual==len(fills) and Decimal(body['financial']['quantity'])==0
+                  and not body['account_context']['pending_orders'] and not body['account_context']['protection'])
         gates.append(gate('pa_actual_roundtrip','PASS' if complete else 'WAIT','PA_NATURAL_ROUNDTRIP_VERIFIED' if complete else 'PA_NATURAL_ROUNDTRIP_EVIDENCE_REQUIRED',
-            fill_count=len(fills),wall_clock_eligible_fills=actual,financial_scope=body['financial_scope'],run=dict(run),no_trade_is_valid_result=run['reason']=='PA_NO_TRADE'))
+            fill_count=len(fills),wall_clock_eligible_fills=actual,financial_scope=body['financial_scope'],
+            linked_to_latest_cycle=attributable,run=dict(run),no_trade_is_valid_result=run['reason']=='PA_NO_TRADE'))
         return gates
 
     async def inspect(self,a_run_id,pa_run_id):
