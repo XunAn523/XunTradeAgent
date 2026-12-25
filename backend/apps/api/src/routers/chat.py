@@ -14,6 +14,7 @@ from platforms.agent_trading_hub.adapters.llm import chat_stream
 from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search
 from platforms.agent_trading_hub.application.chat_knowledge import citations
 from platforms.agent_trading_hub.application.chat_queries import TOOLS, guide_followup, plan, query, resolve
+from apps.api.src.review_memory import review
 
 router = APIRouter(prefix="/v1/chat", tags=["research-chat"])
 
@@ -23,10 +24,21 @@ class Question(BaseModel):
     thread_id: UUID | None = None
     question: str = Field(min_length=1, max_length=3000)
     symbol: str = Field(default="", max_length=32)
-    tool: Literal["auto", "watchlist", "market", "ticks", "factors", "backtests", "knowledge"] = "auto"
+    tool: Literal["auto", "watchlist", "market", "ticks", "factors", "backtests", "knowledge", "memory"] = "auto"
+    flow: Literal["A", "PA"] | None = None
+    run_id: UUID | None = None
     # Old clients omitted the engine to request a free local response.
     # Require explicit intent before sending a question to any provider.
     engine: Literal["openai"]
+
+    @model_validator(mode="after")
+    def isolated_review(self):
+        if self.tool == "memory":
+            if self.flow is None or self.run_id is None or self.symbol:
+                raise ValueError("复盘只允许选择一个流程与运行编号。")
+        elif self.flow is not None or self.run_id is not None:
+            raise ValueError("运行编号仅供运行复盘使用。")
+        return self
 
 
 class FolderName(BaseModel):
@@ -121,7 +133,20 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
         raise HTTPException(422, "请移除凭据、账号和订单信息后再提问。")
     thread, turn = payload.thread_id or uuid4(), uuid4()
     past = await store.turns(x_chat_browser, thread) if payload.thread_id else []
-    past = [row for row in past if row["engine"] == "openai" and row["state"] == "completed"]
+    # Never reuse private run facts on an unrelated turn, even in the same thread.
+    past = [row for row in past if row["engine"] == "openai" and row["state"] == "completed"
+            and not any(s.get("tool") == "memory" for s in row["sources"])]
+    if payload.tool == "memory":
+        past = []
+        enabled = "workflow_repository" if payload.flow == "A" else "pa_inputs"
+        if getattr(request.app.state, enabled, None) is None:
+            raise HTTPException(409, "此流程未启用。")
+        try:
+            selected = await review(await store.pool(), payload.flow, payload.run_id, payload.question)
+        except (asyncpg.PostgresError, TimeoutError):
+            raise HTTPException(503, "复盘证据暂不可读，未调用模型。") from None
+        if not selected:
+            raise HTTPException(404, "未找到可见的运行证据或状态已变化，未调用模型。")
     try:
         await store.begin(x_chat_browser, thread, turn, payload.question, payload.engine, not payload.thread_id)
     except LookupError:
@@ -141,6 +166,12 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                     target = await resolve(store, payload.question, payload.symbol, past,
                                            await state.market_services.watchlist.list_items())
                 for tool in tools:
+                    if tool == "memory":
+                        yield event("tool", label="运行复盘")
+                        sources.extend(selected)
+                        for item in selected:
+                            yield event("source", source=item)
+                        continue
                     if tool == "knowledge":
                         yield event("tool", label="知识库")
                         question = past[-1]["question"] if guide_followup(payload.question, past) else payload.question

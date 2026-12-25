@@ -20,6 +20,12 @@ async def test_memory_a_observes_only_accepted_scoped_receipts(dispatch_environm
         now = await pool.fetchval("select clock_timestamp()")
         before = await pool.fetchrow("select * from workflow.model_grants")
         docs = await memory_a.collect(pool, run_id, now)
+        from apps.api.src.review_memory import review
+        sources = await review(pool, "A", run_id, "如何做回测归因")
+        assert sources[0]["source"] == "A · 运行状态"
+        assert sources[1]["kind"] == "attribution"
+        assert {s["kind"] for s in sources[1:]} == {"factor", "combination", "attribution"}
+        assert not await review(pool, "PA", run_id, "复盘")
         assert [doc["kind"] for doc in docs] == ["factor", "combination", "attribution"]
         assert "冻结" in docs[-1]["text"] and "通过两段" in docs[-1]["text"]
         assert all(doc["observed_at"] <= now for doc in docs)

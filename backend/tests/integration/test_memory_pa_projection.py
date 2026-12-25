@@ -63,6 +63,12 @@ async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monk
 
         now = await pool.fetchval("select clock_timestamp()")
         facts = await memory_pa.collect(pool, identifier, now)
+        from apps.api.src.review_memory import review
+        sources = await review(pool, "PA", identifier, "诊断与决策")
+        assert sources[0]["source"] == "PA · 运行状态"
+        assert {s["kind"] for s in sources[1:]} == {"policy", "decision", "diagnosis", "reconciliation"}
+        assert marker not in str(sources)
+        assert not await review(pool, "A", identifier, "复盘")
         assert [item["kind"] for item in facts] == ["policy", "diagnosis", "decision", "reconciliation"]
         assert all(item["observed_at"] <= now and item["path"] == "/research" for item in facts)
         assert all("替身" in item["text"] for item in facts[1:3])
