@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowUp, ArrowUpRight, BookOpen, ChartCandlestick, Check, ChevronDown, FlaskConical,
+import { ArrowUp, ArrowUpRight, BookOpen, Brain, ChartCandlestick, Check, ChevronDown, FlaskConical,
   History, ListChecks, LoaderCircle, PanelLeft, Plus, RefreshCw, SlidersHorizontal, Sparkles,
   Square, Star, X } from 'lucide-react';
 import { ask, history, listThreads, type ChatTool, type Citation, type Folder, type Thread, type Turn } from '../services/chat';
 import { validWorkflowId, type ReviewFlow } from '../services/workflowApi';
 import ChatLibrary from './ChatLibrary';
+import ChatMemoryDialog from './ChatMemoryDialog';
 import './ChatPage.css';
 
 const suggestions = [
@@ -21,25 +22,31 @@ const tools: [ChatTool, string][] = [
   ['watchlist', '自选'], ['factors', '因子'], ['backtests', '回测'],
 ];
 
-function Source({ item, index }: { item: Citation; index: number }) {
+type MemoryView = 'summary' | 'manage';
+
+function Source({ item, index, openMemory }: { item: Citation; index: number; openMemory: (view: MemoryView) => void }) {
   return <details className="chat-source">
     <summary><ListChecks size={15} /><strong>{item.label}</strong><span>{item.source}</span>
       {item.status === 'ok' ? <Check size={14} /> : <span>{item.status === 'empty' ? '暂无数据' : '未完成'}</span>}
       <ChevronDown size={13} /></summary>
     <div><p>{item.summary}</p>
-      <Link to={item.path}>[{index + 1}] {item.tool === 'knowledge' ? '查看关联页面' : '打开' + item.label} <ArrowUpRight size={12} /></Link>
+      {item.tool === 'context' || item.tool === 'recall'
+        ? <button className="chat-memory-source" aria-haspopup="dialog" onClick={() => openMemory(item.tool === 'context' ? 'summary' : 'manage')}>
+            <Brain size={14} />{item.tool === 'context' ? '查看会话摘要' : '管理长期记忆'}
+          </button>
+        : <Link to={item.path}>[{index + 1}] {item.tool === 'knowledge' ? '查看关联页面' : '打开' + item.label} <ArrowUpRight size={12} /></Link>}
       {item.checked && <time>查询于 {new Date(item.checked).toLocaleString('zh-CN')}</time>}
     </div>
   </details>;
 }
 
-function Message({ turn }: { turn: Turn }) {
+function Message({ turn, openMemory }: { turn: Turn; openMemory: (view: MemoryView) => void }) {
   return <article className="chat-message" data-turn-id={turn.id}>
     <div className="chat-question">{turn.question}</div>
     <div className="chat-name">{turn.engine === 'openai'
       ? <><Sparkles size={17} />Agent</> : <><History size={17} />历史记录</>}
       {turn.state === 'stopped' && <small>已停止</small>}{turn.state === 'failed' && <small>未完成</small>}</div>
-    {turn.sources.map((source, index) => <Source key={index} item={source} index={index} />)}
+    {turn.sources.map((source, index) => <Source key={index} item={source} index={index} openMemory={openMemory} />)}
     {turn.pending && <div className="chat-progress"><LoaderCircle size={14} /> 正在读取{turn.pending}</div>}
     {turn.answer && <div className="chat-answer">{turn.answer}</div>}
     {!turn.answer && !turn.pending && turn.state === 'running' && <div className="chat-progress">正在准备回答…</div>}
@@ -55,6 +62,7 @@ export default function ChatPage() {
   const [reading, setReading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
   const [active, setActive] = useState<string | null>(null);
+  const [memoryView, setMemoryView] = useState<MemoryView | null>(null);
   const [messages, setMessages] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -312,6 +320,8 @@ export default function ChatPage() {
         <strong>Agent 问答</strong>
         <span>{threads.find(t => t.id === active)?.title}</span>
         <small>只读</small>
+        <button type="button" className="chat-memory-trigger" aria-label="管理记忆" aria-haspopup="dialog"
+          title="管理记忆" disabled={busy || loading} onClick={() => setMemoryView('manage')}><Brain size={16} />记忆</button>
         <button onClick={() => void select(null)} disabled={busy} title="新建会话" aria-label="新建会话"><Plus size={18} /></button>
       </header>
       {error && <div className="chat-error" role="alert">{error}<button aria-label="关闭提示" onClick={() => setError('')}><X size={14} /></button></div>}
@@ -327,11 +337,12 @@ export default function ChatPage() {
           }}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>}
       </div></div> : <>
         <div className="chat-log" ref={log} role="region" tabIndex={0} aria-label="会话消息">
-          <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} />)}</div>
+          <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} openMemory={setMemoryView} />)}</div>
         </div>
         <div className="chat-dock">{editor}</div>
       </>}
       <footer id="chat-notice"><strong>每次发送都可能产生模型费用。</strong>模型会收到问题、必要上下文和查询摘要，请勿输入凭据。　Shift + Enter 换行</footer>
     </div>
+    {memoryView && <ChatMemoryDialog threadId={active} showSummary={memoryView === 'summary'} close={() => setMemoryView(null)} />}
   </div>;
 }

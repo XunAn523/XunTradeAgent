@@ -39,6 +39,29 @@ export const deleteFolder = (id: string) =>
 export const history = (id: string, signal: AbortSignal) =>
   requestJson<{ items: Turn[] }>('/v1/chat/threads/' + id, { headers, signal });
 
+export type SavedMemory = {
+  id: string; kind: 'preference' | 'research'; text: string; updated_at: string;
+};
+export type ChatMemories = {
+  enabled: boolean; items: SavedMemory[]; summary: string | null; recent_limit: number;
+};
+
+const memoriesPath = '/v1/chat/memories';
+export const getChatMemories = (threadId: string | null, signal: AbortSignal) =>
+  requestJson<ChatMemories>(memoriesPath + (threadId ? '?' + new URLSearchParams({ thread_id: threadId }) : ''),
+    { headers, signal });
+
+// A write may return 204. Always use the subsequent GET as the displayed state.
+export const setMemoryEnabled = (enabled: boolean) =>
+  fetchResponse(memoriesPath + '/settings', { method: 'PUT', headers: jsonHeaders, body: JSON.stringify({ enabled }) });
+export const addMemory = (kind: SavedMemory['kind'], text: string) =>
+  fetchResponse(memoriesPath, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ kind, text }) });
+export const editMemory = (id: string, text: string) =>
+  fetchResponse(memoriesPath + '/' + encodeURIComponent(id), { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ text }) });
+export const deleteMemory = (id: string) =>
+  fetchResponse(memoriesPath + '/' + encodeURIComponent(id), { method: 'DELETE', headers });
+export const clearMemories = () => fetchResponse(memoriesPath, { method: 'DELETE', headers });
+
 export async function ask(payload: Question,
   signal: AbortSignal, receive: (event: ChatEvent) => void) {
   const response = await fetchResponse('/v1/chat/ask', {
