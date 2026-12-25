@@ -6,6 +6,14 @@
 
 MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
+## 双工作流的目标与验收
+
+优先阅读[双工作流终态与验收标准](docs/architecture/dual-workflows-target.md)。文档从数据中台开始，按步骤列出量化策略 A、PA 分析 B 的交付物、归因回流和联合检查方法。以下按日期留存的项目记录对应各自部署，当前运行进度以本机证据为准。
+
+Agent 问答统一由配置的模型生成。新加入的[研究手册与 PostgreSQL 向量检索](docs/architecture/agent-rag.md)提供可核对的来源。首次部署需迁移到 0077 并发布知识索引。
+
+## 历史实施记录
+
 已接通并验证策略保存、独立环境、数据用途/快照、自定义 DSL、F1 模板挖掘、独立评价、指定修订发布和版本回测。受控 CN 普通主板日频 Paper 已通过真实五 worker、Kafka/Flink/ClickHouse/PG 无故障及十七种完整故障场景，包含共享记账、固定策略绑定、差额委托和恢复；逐项结果见[联合验收](docs/development/optimization/acceptance/joint-acceptance.md)。公共行情来源允许观察和冻结后的研究计算，Paper 与订单使用单独授权来源，见[数据用途和预检](docs/development/data-use-and-preflight.md)。
 
 2026-11-09 按用户要求停用 GitHub CI，后续采用[本地验收后逐步 push](docs/development/local-acceptance-policy.md)。2026-11-14 的[五步可靠性与研究迭代](docs/development/reliability-research-plan-20261114.md)已交付采集治理、运行观测、主机保障、独立合成 Paper 部署及研究预登记；实际跨日、未来留出和数据前提继续据实等待。

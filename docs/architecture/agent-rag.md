@@ -1,6 +1,6 @@
 # Agent 问答的知识库与检索增强生成
 
-[问答页](http://127.0.0.1:5177/chat) · [模型设置](../operations/market-ticks-and-chat.md#模型配置)
+[问答页](http://127.0.0.1:5177/chat) · [双工作流终态](dual-workflows-target.md) · [模型设置](../operations/market-ticks-and-chat.md#模型配置)
 
 ## 用户如何使用
 
