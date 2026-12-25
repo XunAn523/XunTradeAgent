@@ -59,6 +59,8 @@ PostgreSQL 只包含标的、映射、日历、交易规格、Provider 能力与
 - `GET /v1/market/instruments?provider_id=eastmoney_public&query=600519`
 - `GET /v1/market/bars?provider_id=eastmoney_public&instrument_id=EQUITY:CN.SSE:600519&timeframe=5m&limit=120`
 
+若已取得经核验的沪深北公开目录 CSV，可按[公开标的目录增补](../docs/operations/public-equity-catalog.md)同时补齐两套 PostgreSQL 目录，并保留已有映射和自选。
+
 ## 自选接口
 
 自选标的以统一 `instrument_id` 保存，报价读取时由标的关联的 Provider 刷新；收藏记录不会随页面刷新而丢失。

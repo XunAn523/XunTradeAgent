@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import unicodedata
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -9,6 +11,16 @@ from uuid import uuid4
 from platforms.data_hub.domain.instrument import AssetClass, Instrument
 from platforms.data_hub.domain.symbol_mapping import SymbolMapping
 from platforms.data_hub.ports.instrument_catalog_repository import InstrumentCatalogRepository
+
+
+def _search_terms(query: str, provider_id: str) -> tuple[str, str | None]:
+    needle = unicodedata.normalize("NFKC", query).strip()
+    if provider_id == "eastmoney_public":
+        match = re.fullmatch(r"(?:(SH|SZ|BJ)([0-9]{6})|([0-9]{6})\.(SH|SZ|BJ))", needle.upper())
+        if match:
+            exchange = match[1] or match[4]
+            return match[2] or match[3], {"SH": "CN.SSE", "SZ": "CN.SZSE", "BJ": "CN.BSE"}[exchange]
+    return needle, None
 
 
 class PostgresInstrumentCatalogRepository(InstrumentCatalogRepository):
@@ -25,7 +37,7 @@ class PostgresInstrumentCatalogRepository(InstrumentCatalogRepository):
         provider_id: str,
         asset_class: AssetClass | None = None,
     ) -> list[Instrument]:
-        needle = query.strip()
+        needle, venue = _search_terms(query, provider_id)
         if not needle:
             return []
         pool = await self._get_pool()
@@ -39,9 +51,11 @@ class PostgresInstrumentCatalogRepository(InstrumentCatalogRepository):
                and sm.effective_from <= now()
                and (sm.effective_to is null or sm.effective_to > now())
                and ($2::text is null or i.asset_class = $2)
+               and ($4::text is null or (i.venue_id = $4 and i.symbol = $3))
                and (
                     i.symbol ilike '%' || $3 || '%'
-                    or i.display_name ilike '%' || $3 || '%'
+                    or replace(normalize(i.display_name, NFKC), ' ', '')
+                         ilike '%' || replace($3, ' ', '') || '%'
                     or i.instrument_id ilike '%' || $3 || '%'
                )
              order by i.instrument_id
@@ -50,6 +64,7 @@ class PostgresInstrumentCatalogRepository(InstrumentCatalogRepository):
             provider_id,
             asset_class.value if asset_class is not None else None,
             needle,
+            venue,
         )
         return [self._instrument_from_record(record) for record in records]
 
