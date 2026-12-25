@@ -56,6 +56,19 @@ async def list_runs(limit: int=Query(default=20,ge=1,le=100),repo=Depends(reposi
     return {'items':await repo.list_runs(limit)}
 
 
+@router.get('/overview')
+async def workflow_overview(request: Request):
+    from apps.api.src.workflow_overview import overview
+
+    state = request.app.state
+    store = getattr(state, 'chat_history', None) or getattr(state, 'workflow_repository', None)
+    if store is None:
+        store = getattr(state, 'pa_inputs', None)
+    return await overview(await store.pool() if store is not None else None,
+                          quant=getattr(state, 'workflow_repository', None) is not None,
+                          pa=getattr(state, 'pa_inputs', None) is not None)
+
+
 @router.get('/{run_id}')
 async def get(run_id: UUID,repo=Depends(repository)):
     value = await repo.get_run(str(run_id))
