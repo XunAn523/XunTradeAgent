@@ -23,15 +23,17 @@ const tools: [ChatTool, string][] = [
 ];
 
 type MemoryView = 'summary' | 'manage';
+type OpenMemory = (view: MemoryView) => void;
 
-function Source({ item, index, openMemory }: { item: Citation; index: number; openMemory: (view: MemoryView) => void }) {
+function Source({ item, index, openMemory }: { item: Citation; index: number; openMemory?: OpenMemory }) {
   return <details className="chat-source">
     <summary><ListChecks size={15} /><strong>{item.label}</strong><span>{item.source}</span>
       {item.status === 'ok' ? <Check size={14} /> : <span>{item.status === 'empty' ? '暂无数据' : '未完成'}</span>}
       <ChevronDown size={13} /></summary>
     <div><p>{item.summary}</p>
       {item.tool === 'context' || item.tool === 'recall'
-        ? <button className="chat-memory-source" aria-haspopup="dialog" onClick={() => openMemory(item.tool === 'context' ? 'summary' : 'manage')}>
+        ? <button className="chat-memory-source" aria-haspopup="dialog" disabled={!openMemory}
+            onClick={() => openMemory?.(item.tool === 'context' ? 'summary' : 'manage')}>
             <Brain size={14} />{item.tool === 'context' ? '查看会话摘要' : '管理长期记忆'}
           </button>
         : <Link to={item.path}>[{index + 1}] {item.tool === 'knowledge' ? '查看关联页面' : '打开' + item.label} <ArrowUpRight size={12} /></Link>}
@@ -40,7 +42,7 @@ function Source({ item, index, openMemory }: { item: Citation; index: number; op
   </details>;
 }
 
-function Message({ turn, openMemory }: { turn: Turn; openMemory: (view: MemoryView) => void }) {
+function Message({ turn, openMemory, recover }: { turn: Turn; openMemory?: OpenMemory; recover?: () => void }) {
   return <article className="chat-message" data-turn-id={turn.id}>
     <div className="chat-question">{turn.question}</div>
     <div className="chat-name">{turn.engine === 'openai'
@@ -49,6 +51,10 @@ function Message({ turn, openMemory }: { turn: Turn; openMemory: (view: MemoryVi
     {turn.sources.map((source, index) => <Source key={index} item={source} index={index} openMemory={openMemory} />)}
     {turn.pending && <div className="chat-progress"><LoaderCircle size={14} /> 正在读取{turn.pending}</div>}
     {turn.answer && <div className="chat-answer">{turn.answer}</div>}
+    {turn.state === 'failed' && <button className="chat-recover" type="button" disabled={!recover}
+      title="输入框为空时可填入这条问题，不会自动发送" onClick={recover}>
+      <RefreshCw size={13} />重新填入问题
+    </button>}
     {!turn.answer && !turn.pending && turn.state === 'running' && <div className="chat-progress">正在准备回答…</div>}
   </article>;
 }
@@ -79,15 +85,17 @@ export default function ChatPage() {
   const historyPane = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [error, setError] = useState('');
   const abort = useRef<AbortController | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
-  const welcome = !messages.length && !loading;
+  const welcome = !messages.length && !loading && !historyFailed;
+  const canOpenMemory = !busy && !loading && !historyFailed;
   const reviewing = tool === 'memory';
   const validRun = validWorkflowId(runId.trim());
-  const canSend = Boolean(model && input.trim() && !reading && !busy && !loading && (!reviewing || validRun));
+  const canSend = Boolean(model && input.trim() && !reading && !busy && !loading && !historyFailed && (!reviewing || validRun));
 
   // A deep link only selects the source. No question, lookup or model call
   // is initiated until the user explicitly sends a message.
@@ -209,15 +217,19 @@ export default function ChatPage() {
     abort.current?.abort();
     const current = new AbortController();
     abort.current = current;
-    setActive(id); setError(''); setMessages([]); setInput(''); setSymbol(''); setTool('auto');
-    setRunId(''); setFlow('A'); clearReviewLink();
+    const keepDraft = id ? id === active : historyFailed || loading;
+    setActive(id); setError(''); setMessages([]); setHistoryFailed(false);
+    if (!keepDraft) {
+      setInput(''); setSymbol(''); setTool('auto');
+      setRunId(''); setFlow('A'); clearReviewLink();
+    }
     setLoading(Boolean(id)); follow.current = true;
     if (!wide && drawer) closeDrawer();
     if (!id) { composer.current?.focus(); return; }
     try {
       const data = await history(id, current.signal);
       if (!current.signal.aborted) setMessages(data.items);
-    } catch { if (!current.signal.aborted) setError('会话暂时无法读取。'); }
+    } catch { if (!current.signal.aborted) setHistoryFailed(true); }
     finally { if (!current.signal.aborted) setLoading(false); }
   }
 
@@ -249,7 +261,8 @@ export default function ChatPage() {
       change(t => ({ ...t, state: current.signal.aborted ? 'stopped' : 'failed', pending: undefined }));
       if (!current.signal.aborted) {
         setError(e instanceof Error ? e.message : '本次问答未完成');
-        setInput(question);
+        // The editor remains writable while an answer streams.
+        setInput(draft => draft || question);
       }
     } finally { setBusy(false); void refresh(); }
   }
@@ -321,9 +334,14 @@ export default function ChatPage() {
         <span>{threads.find(t => t.id === active)?.title}</span>
         <small>只读</small>
         <button type="button" className="chat-memory-trigger" aria-label="管理记忆" aria-haspopup="dialog"
-          title="管理记忆" disabled={busy || loading} onClick={() => setMemoryView('manage')}><Brain size={16} />记忆</button>
+          title="管理记忆" disabled={!canOpenMemory} onClick={() => setMemoryView('manage')}><Brain size={16} />记忆</button>
         <button onClick={() => void select(null)} disabled={busy} title="新建会话" aria-label="新建会话"><Plus size={18} /></button>
       </header>
+      {historyFailed && <div className="chat-error chat-history-error" role="alert">
+        <span>会话暂时无法读取，已暂停发送。重试或新建会话会保留草稿。</span>
+        <button type="button" onClick={() => void select(active)}><RefreshCw size={13} />重试读取</button>
+        <button type="button" onClick={() => void select(null)}><Plus size={14} />带草稿新建会话</button>
+      </div>}
       {error && <div className="chat-error" role="alert">{error}<button aria-label="关闭提示" onClick={() => setError('')}><X size={14} /></button></div>}
       {welcome ? <div className="chat-welcome"><div>
         <div className="chat-title"><Sparkles size={30} strokeWidth={1.65} /><h1>今天想研究什么？</h1></div>
@@ -337,7 +355,11 @@ export default function ChatPage() {
           }}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>}
       </div></div> : <>
         <div className="chat-log" ref={log} role="region" tabIndex={0} aria-label="会话消息">
-          <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} openMemory={setMemoryView} />)}</div>
+          <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn}
+            openMemory={canOpenMemory ? setMemoryView : undefined}
+            recover={busy || input ? undefined : () => {
+              setInput(turn.question); composer.current?.focus();
+            }} />)}</div>
         </div>
         <div className="chat-dock">{editor}</div>
       </>}

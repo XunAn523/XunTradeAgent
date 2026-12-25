@@ -148,6 +148,13 @@
 .chat-header > button, .chat-main footer, .chat-dock, .chat-error button {flex:none;}
 .chat-log, .chat-welcome {min-height:80px; scroll-padding:8px;}
 .chat-error {flex:none; overflow-wrap:anywhere; align-items:start;}
+.chat-history-error {flex-wrap:wrap; align-items:center; gap:6px 10px; padding:8px 14px;}
+.chat-history-error span {flex:1 1 23em; min-width:0; line-height:1.55;}
+.chat-history-error button, .chat-message .chat-recover {
+  padding:5px 8px; gap:5px; font-size:13px; color:var(--color-info); background:var(--color-bg-card);
+}
+.chat-message .chat-recover {margin-top:8px; background:var(--color-info-soft);}
+.chat-message :is(.chat-recover,.chat-memory-source):disabled {opacity:.55;}
 .chat-source summary strong {flex:0 1 auto; min-width:0; overflow-wrap:anywhere;}
 .chat-editor textarea {max-height:clamp(66px, calc(var(--visible-height, 100dvh) * .22), 154px);}
 .chat-history .chat-history-close {position:absolute; top:12px; right:10px; width:32px; height:32px;}
