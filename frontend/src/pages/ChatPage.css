@@ -7,7 +7,7 @@
 .chat-page button, .chat-page summary, .chat-page select {cursor:pointer;}
 .chat-page button:disabled {cursor:default;}
 .chat-page button {display:flex; gap:8px; align-items:center; justify-content:center; border-radius:7px;}
-.chat-page button:enabled:hover {background:var(--color-bg-hover);}
+.chat-page button:enabled:hover:where(:not(.chat-scrim)) {background:var(--color-bg-hover);}
 .chat-page select option {background:var(--color-bg-card); color:var(--color-text-primary);}
 .chat-page svg {flex:none;}
 .chat-page .chat-scrim {display:none;}

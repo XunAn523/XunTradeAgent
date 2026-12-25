@@ -111,17 +111,25 @@ def test_daylight_replay_and_theme_persistence():
         # Check the enabled chat control without sending any questions.
         page.goto(url.rstrip("/") + "/chat")
         page.get_by_role("button", name="历史会话", exact=True).click()
-        page.mouse.move(375, 12)  # The drawer opened under the pointer.
-        assert page.locator(".chat-new").evaluate(background) == "rgb(39, 93, 155)"
-        overlay = page.get_by_role("button", name="关闭历史会话")
-        assert overlay.evaluate(background).startswith("rgba(")
-        overlay.click(position={"x": 330, "y": 90})
+        page.mouse.move(140, 220)  # Keep the pointer off the new chat action.
+        playwright.expect(page.locator(".chat-new")).to_have_css("background-color", "rgb(39, 93, 155)")
+        overlay = page.get_by_role("button", name="关闭会话遮罩", exact=True)
+        shade = overlay.evaluate(background)
+        assert shade.startswith("rgba(")
+        exposed = {"x": overlay.bounding_box()["width"] - 20, "y": 90}
+        overlay.hover(position=exposed)
+        assert overlay.evaluate(background) == shade
+        overlay.click(position=exposed)
+        playwright.expect(overlay).to_be_hidden()
+        page.get_by_role("button", name="历史会话", exact=True).click()
+        page.get_by_role("button", name="关闭历史会话", exact=True).click()
+        playwright.expect(page.locator(".chat-history")).to_be_hidden()
         page.locator(".chat-editor textarea").fill("主题测试")
         send = page.get_by_role("button", name="发送问题")
         playwright.expect(send).to_be_enabled()
-        assert send.evaluate(background) == "rgb(39, 93, 155)"
+        playwright.expect(send).to_have_css("background-color", "rgb(39, 93, 155)")
         page.get_by_role("button", name="切换到夜间模式").click()
-        assert send.evaluate(background) == "rgb(157, 194, 255)"
+        playwright.expect(send).to_have_css("background-color", "rgb(157, 194, 255)")
 
         # A browser may refuse both the initial read and subsequent writes.
         page.add_init_script("""Object.defineProperty(window, 'localStorage', {

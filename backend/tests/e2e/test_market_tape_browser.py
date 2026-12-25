@@ -47,9 +47,13 @@ def test_tape_tracks_chart_and_keeps_scroll_position():
                     live.scrollHeight - live.scrollTop - live.clientHeight <= 1;
             }""", arg=follow, timeout=5000)
 
-        for width, height in [(1440, 900), (1920, 1080), (1366, 768), (1280, 800)]:
+        for width, height in [(1440, 900), (1920, 1080), (1366, 768), (1024, 640),
+                              (1180, 650), (1280, 559), (1280, 800)]:
             page.set_viewport_size({"width": width, "height": height})
             aligned()
+            assert page.locator(".market-chart-meta").evaluate(
+                "el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1"
+            ), (width, height)
         assert rows.evaluate("el => el.clientHeight > 360 && el.scrollTop > 0")
         rows.evaluate("el => { el.scrollTop = 0; }")
         page.wait_for_function("""() => document.querySelector('.market-trade-tape__virtual-window')
@@ -61,7 +65,9 @@ def test_tape_tracks_chart_and_keeps_scroll_position():
         page.locator(".tick-tab").click()
         page.locator(".tick-controls select").first.select_option("trade")
         page.locator(".tick-scroll tbody tr").first.wait_for()
-        aligned()
+        for width, height in [(1280, 800), (1024, 640), (1366, 768), (1280, 800)]:
+            page.set_viewport_size({"width": width, "height": height})
+            aligned()
         assert page.locator(".tick-scroll").evaluate("el => el.scrollHeight > el.clientHeight")
         page.locator(".tick-tab").click()
         aligned(follow=False)
