@@ -61,3 +61,58 @@
 .wf-toolbar>label{width:100%}
 .wf-toolbar>label select{min-width:0;flex:1}
 .wf-flow li{padding-bottom:14px}}
+
+/* Evidence follows the document in a narrow window. A wide table keeps only
+   its own horizontal scrollbar, including inside an expanded report. */
+.wf-page .wf-content pre { max-height: none; overflow: visible; }
+.wf-page .wf-content { grid-template-columns: minmax(0, 1fr); }
+.wf-page :is(.wf-status > div, .wf-toolbar > *, .wf-header > div, .wf-content details) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wf-page .wf-table table { min-width: 32rem; }
+.wf-page .wf-table th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--color-bg-tool-card);
+}
+.wf-page .wf-table td:first-child {
+  position: sticky;
+  left: 0;
+  max-width: min(200px, 34vw);
+  overflow-wrap: anywhere;
+  background: var(--color-bg-card);
+}
+.wf-page .wf-return { justify-self: start; }
+.wf-page .wf-status { scroll-margin-block-start: 8px; }
+@media (width < 1101px), (width < 1181px) and (orientation: landscape) {
+  .app-main > .page.wf-page {
+    min-height: 0;
+    overflow: visible;
+    padding: 14px 16px;
+  }
+  .wf-page .wf-header { gap: 8px; }
+  .wf-page .wf-header h1 { font-size: 21px; }
+  .wf-page .wf-toolbar, .wf-page .wf-status { gap: 10px; }
+  .wf-page .wf-toolbar { margin: 12px 0; }
+  .wf-page .wf-status { padding: 10px 0; }
+  .wf-page .wf-create { margin-top: 0; }
+  .wf-page .wf-grid { gap: 12px; }
+  .wf-page .wf-panel { margin-bottom: 0; padding: 12px; }
+  .wf-page .wf-flow li { padding-bottom: 10px; }
+  .wf-page .wf-flow li small { margin-top: 2px; }
+  .wf-page .wf-content { gap: 12px; }
+  .wf-page .wf-facts { gap: 10px; }
+  .wf-page .wf-facts dd { font-size: 16px; }
+}
+@media (width < 1020px) {
+  .wf-page .wf-grid { grid-template-columns: minmax(0, 1fr); }
+  .wf-page .wf-flow ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+  .wf-page .wf-flow li::before { display: none; }
+  .wf-page .wf-flow li { gap: 6px; overflow-wrap: anywhere; }
+}
+@media (width < 450px) {
+  .wf-page .wf-header > div { flex: 1; }
+  .wf-page .wf-flow ol { grid-template-columns: minmax(0, 1fr); }
+  .wf-page .wf-toolbar select { min-width: 0; }
+}

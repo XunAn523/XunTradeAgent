@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { ChevronRight, Ellipsis, FolderClosed, FolderOpen, FolderPlus, MessageSquare, Pencil, Search, Trash2, X } from 'lucide-react';
 import { deleteFolder, editThread, saveFolder, type Folder, type Thread } from '../services/chat';
@@ -9,6 +9,7 @@ type Props = {
   active: string | null;
   busy: boolean;
   onSelect: (id: string) => void;
+  onEditingChange: (open: boolean) => void;
   refresh: () => Promise<void>;
 };
 type Edit = { kind: 'thread'; thread: Thread } | { kind: 'folder'; folder?: Folder };
@@ -30,7 +31,7 @@ function LibraryDialog({ edit, folders, close, saved }: {
   const moved = Boolean(thread && (thread.folder_id ?? '') !== destination);
   const changed = name.trim() !== original || moved;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     node.querySelector('input')?.select();
@@ -91,7 +92,7 @@ function LibraryDialog({ edit, folders, close, saved }: {
   </dialog>;
 }
 
-export default function ChatLibrary({ threads, folders, active, busy, onSelect, refresh }: Props) {
+export default function ChatLibrary({ threads, folders, active, busy, onSelect, refresh, onEditingChange }: Props) {
   const [search, setSearch] = useState('');
   const [edit, setEdit] = useState<Edit | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -100,6 +101,7 @@ export default function ChatLibrary({ threads, folders, active, busy, onSelect, 
   const [error, setError] = useState('');
   const query = search.trim().toLowerCase();
   const disabled = busy || moving;
+  useLayoutEffect(() => { onEditingChange(edit !== null); }, [edit, onEditingChange]);
   const groups = useMemo(() => {
     const byId = new Map<string, Thread[]>();
     for (const thread of threads) {
@@ -148,7 +150,7 @@ export default function ChatLibrary({ threads, folders, active, busy, onSelect, 
       <button disabled={disabled} onClick={() => setEdit({ kind: 'folder' })}><FolderPlus size={15} />新建文件夹</button>
     </div>
     {error && <p className="chat-library-error" role="alert">{error}</p>}
-    <nav className="chat-library" aria-label="会话列表">
+    <nav className="chat-library" aria-label="会话列表" tabIndex={0}>
       {!groups.length && <p>没有匹配的会话或文件夹</p>}
       {groups.map(({ id, name, items }) => {
         const expanded = Boolean(query) || !collapsed.has(id);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUp, ArrowUpRight, ChartCandlestick, Check, ChevronDown, FlaskConical,
   History, ListChecks, LoaderCircle, PanelLeft, Plus, SlidersHorizontal, Sparkles,
@@ -28,7 +28,7 @@ function Source({ item, index }: { item: Citation; index: number }) {
 }
 
 function Message({ turn }: { turn: Turn }) {
-  return <article className="chat-message">
+  return <article className="chat-message" data-turn-id={turn.id}>
     <div className="chat-question">{turn.question}</div>
     <div className="chat-name"><Sparkles size={17} />{turn.engine === 'local' ? '本地查询' : 'Agent'}
       {turn.state === 'stopped' && <small>已停止</small>}{turn.state === 'failed' && <small>未完成</small>}</div>
@@ -50,7 +50,14 @@ export default function ChatPage() {
   const [symbol, setSymbol] = useState('');
   const [engine, setEngine] = useState('local');
   const [tool, setTool] = useState('auto');
-  const [drawer, setDrawer] = useState(() => window.innerWidth >= 850);
+  const [wide, setWide] = useState(() => matchMedia('(min-width: 850px)').matches);
+  const [sidebar, setSidebar] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const historyVisible = editing || (wide ? sidebar : drawer);
+  const historyButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const historyPane = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -59,6 +66,64 @@ export default function ChatPage() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const welcome = !messages.length && !loading;
+
+  // The desktop preference and the temporary overlay have independent lifetimes.
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 850px)');
+    function change() {
+      const pane = historyPane.current;
+      if (pane?.contains(document.activeElement) && !pane.querySelector('dialog[open]')) {
+        historyButton.current?.focus({ preventScroll: true });
+      }
+      setDrawer(false);
+      setWide(desktop.matches);
+    }
+    desktop.addEventListener('change', change);
+    return () => desktop.removeEventListener('change', change);
+  }, []);
+  useLayoutEffect(() => {
+    if (!wide && drawer) closeButton.current?.focus({ preventScroll: true });
+  }, [wide, drawer]);
+  function closeDrawer() {
+    setDrawer(false);
+    requestAnimationFrame(() => historyButton.current?.focus({ preventScroll: true }));
+  }
+
+  // Keep the same turn and relative position through wrapping, opening the
+  // sidebar, or a virtual keyboard resize. Only follow when already at the end.
+  useLayoutEffect(() => {
+    const node = log.current;
+    if (!node) return;
+    let width = node.clientWidth, height = node.clientHeight;
+    let anchor: { id?: string; index: number; fraction: number } | undefined;
+    const turns = () => Array.from(node.querySelectorAll<HTMLElement>('[data-turn-id]'));
+    function remember() {
+      if (!node || width !== node.clientWidth || height !== node.clientHeight) return;
+      follow.current = node.scrollHeight - node.scrollTop - height <= 3;
+      if (follow.current) { anchor = undefined; return; }
+      const top = node.getBoundingClientRect().top;
+      const items = turns();
+      const index = items.findIndex(item => item.getBoundingClientRect().bottom > top);
+      if (index < 0) return;
+      const rect = items[index].getBoundingClientRect();
+      anchor = { id: items[index].dataset.turnId, index, fraction: (top - rect.top) / rect.height };
+    }
+    const observer = new ResizeObserver(() => {
+      width = node.clientWidth;
+      height = node.clientHeight;
+      if (follow.current) node.scrollTop = node.scrollHeight;
+      else if (anchor) {
+        const items = turns();
+        const item = items.find(turn => turn.dataset.turnId === anchor?.id) ?? items[Math.min(anchor.index, items.length - 1)];
+        if (!item) return;
+        const rect = item.getBoundingClientRect();
+        node.scrollTop += rect.top - node.getBoundingClientRect().top + anchor.fraction * rect.height;
+      }
+    });
+    node.addEventListener('scroll', remember);
+    observer.observe(node);
+    return () => { observer.disconnect(); node.removeEventListener('scroll', remember); };
+  }, [welcome]);
 
   async function refresh() {
     const version = ++latestRefresh.current;
@@ -78,6 +143,21 @@ export default function ChatPage() {
     const area = composer.current;
     if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 154) + 'px'; }
   }, [input, welcome]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const revealEditor = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (viewport.scale !== 1 || viewport.height >= window.innerHeight - 60) return;
+        const editor = composer.current?.closest('.chat-editor');
+        if (editor?.contains(document.activeElement)) editor.scrollIntoView({ block: 'nearest' });
+      });
+    };
+    viewport.addEventListener('resize', revealEditor);
+    return () => { viewport.removeEventListener('resize', revealEditor); cancelAnimationFrame(frame); };
+  }, []);
 
   async function select(id: string | null) {
     if (busy) return;
@@ -86,7 +166,7 @@ export default function ChatPage() {
     abort.current = current;
     setActive(id); setError(''); setMessages([]); setInput(''); setSymbol(''); setTool('auto'); setEngine('local');
     setLoading(Boolean(id)); follow.current = true;
-    if (innerWidth < 850) setDrawer(false);
+    if (!wide && drawer) closeDrawer();
     if (!id) { composer.current?.focus(); return; }
     try {
       const data = await history(id, current.signal);
@@ -144,21 +224,25 @@ export default function ChatPage() {
     </div>
   </div>;
 
-  return <div className={'chat-page' + (drawer ? ' has-history' : '')}>
-    {drawer && <>
-      <button className="chat-scrim" aria-label="关闭历史会话" onClick={() => setDrawer(false)} />
-      <aside className="chat-history">
+  return <div className={'chat-page' + (historyVisible ? ' has-history' : '')}>
+      {!wide && historyVisible && <button className="chat-scrim" tabIndex={-1} aria-label="关闭会话遮罩" onClick={closeDrawer} />}
+      <aside id="chat-history" className="chat-history" ref={historyPane} hidden={!historyVisible}
+        aria-label="历史会话" onKeyDown={event => {
+          if (event.key === 'Escape' && !wide && !editing) closeDrawer();
+        }}>
+        {!wide && <button ref={closeButton} className="chat-history-close" aria-label="关闭历史会话"
+          onClick={closeDrawer}><X size={17} /></button>}
         <button data-tone="info" className="chat-new" disabled={busy} onClick={() => void select(null)}><Plus size={16} />新建会话</button>
         <ChatLibrary threads={threads} folders={folders} active={active} busy={busy}
-          onSelect={id => void select(id)} refresh={refresh} />
+          onSelect={id => void select(id)} refresh={refresh} onEditingChange={setEditing} />
         <details className="chat-settings"><summary>模型设置</summary>
           <p>在本机 backend/.env.chat 填写 CHAT_BASE_URL、CHAT_MODEL 和 CHAT_API_KEY，保存后重新读取。切换模型后会发送必要的对话上下文及查询摘要。</p>
           <button onClick={() => void refresh()}>重新读取</button></details>
       </aside>
-    </>}
-    <div className="chat-main">
+    <div className="chat-main" inert={!wide && historyVisible}>
       <header className="chat-header">
-        <button onClick={() => setDrawer(v => !v)} title="历史会话" aria-label="历史会话"><PanelLeft size={17} /></button>
+        <button ref={historyButton} aria-expanded={historyVisible} aria-controls="chat-history"
+          onClick={() => wide ? setSidebar(v => !v) : setDrawer(true)} title="历史会话" aria-label="历史会话"><PanelLeft size={17} /></button>
         <strong>Agent 问答</strong>
         <span>{threads.find(t => t.id === active)?.title}</span>
         <small>只读</small>
@@ -171,9 +255,9 @@ export default function ChatPage() {
         <div className="chat-ideas">{suggestions.map(([Icon, text]) =>
           <button key={text} onClick={() => void send(text)}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>
       </div></div> : <>
-        <div className="chat-log" ref={log} onScroll={e => {
-          const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
-        }}><div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} />)}</div></div>
+        <div className="chat-log" ref={log} role="region" tabIndex={0} aria-label="会话消息">
+          <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} />)}</div>
+        </div>
         <div className="chat-dock">{editor}</div>
       </>}
       <footer>{engine === 'local' ? '本地数据查询 · 不调用外部模型' : '模型可读取本次查询摘要 · 请勿输入凭据'}　·　Shift + Enter 换行</footer>

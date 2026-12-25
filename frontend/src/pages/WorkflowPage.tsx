@@ -22,6 +22,8 @@ export default function WorkflowPage() {
   const caps = useTaskPolling('capabilities', getWorkflowCapabilities, () => true);
   const recent = useTaskPolling(caps.value?.enabled ? 'recent' : null, listWorkflows, never, 5000);
   const detail = useTaskPolling(caps.value?.enabled ? selected : null, getWorkflow, never, 5000);
+  const controls = useRef<HTMLElement>(null);
+  const evidencePane = useRef<HTMLDivElement>(null);
   const [instrument, setInstrument] = useState('600519');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -30,6 +32,44 @@ export default function WorkflowPage() {
   useEffect(() => { command.current?.abort(); setBusy(false); setNotice(''); }, [selected]);
   const current = detail.value;
   const evidence = current?.evidence;
+  // Preserve the current report when scrolling transfers between the evidence
+  // pane and the document. The selected run and its open details stay mounted.
+  useEffect(() => {
+    const pane = evidencePane.current;
+    if (!pane) return;
+    const desktop = matchMedia('(min-width: 1181px), (min-width: 1101px) and (orientation: portrait)');
+    let local = desktop.matches;
+    let anchor: { section: Element; fraction: number } | undefined;
+    const remember = () => {
+      if (desktop.matches !== local) return;
+      const edge = local ? pane.getBoundingClientRect().top : 0;
+      anchor = undefined;
+      if (local ? pane.scrollTop === 0 : pane.getBoundingClientRect().top > 0) return;
+      for (const section of Array.from(pane.children)) {
+        const box = section.getBoundingClientRect();
+        if (box.bottom > edge) {
+          anchor = { section, fraction: (edge - box.top) / box.height };
+          break;
+        }
+      }
+    };
+    const transfer = () => {
+      local = desktop.matches;
+      if (!anchor?.section.isConnected) return;
+      const box = anchor.section.getBoundingClientRect();
+      const top = box.top + box.height * anchor.fraction;
+      if (local) pane.scrollTop += top - pane.getBoundingClientRect().top;
+      else window.scrollBy(0, top);
+    };
+    pane.addEventListener('scroll', remember);
+    window.addEventListener('scroll', remember);
+    desktop.addEventListener('change', transfer);
+    return () => {
+      pane.removeEventListener('scroll', remember);
+      window.removeEventListener('scroll', remember);
+      desktop.removeEventListener('change', transfer);
+    };
+  }, [current?.run.run_id]);
   const budget = evidence?.budget;
   const run = current?.run;
   const refresh = () => { recent.refresh(); detail.refresh(); };
@@ -70,16 +110,16 @@ export default function WorkflowPage() {
       {!selected && <p className="wf-empty">选择一项活动查看证据，或新建一项模拟研究。页面不填充演示结果。</p>}
       {selected && !current && !detail.error && <p role="status">正在读取工作流…</p>}
       {current && run && evidence && <>
-        <section className="wf-status"><div><h2>{run.request.instrument_id.split(':').at(-1)} <span className="wf-badge">{label(run.state)}</span></h2><p>{label(run.stage)} · 第 {run.generation + 1} 轮</p><p data-testid="workflow-reason">{run.reason ? label(run.reason) : '等待服务端推进'}</p><small>活动 {run.run_id} · 最近更新 {new Date(run.updated_at).toLocaleString('zh-CN')}</small></div>
+        <section className="wf-status" aria-label="当前研究活动" ref={controls} tabIndex={-1}><div><h2>{run.request.instrument_id.split(':').at(-1)} <span className="wf-badge">{label(run.state)}</span></h2><p>{label(run.stage)} · 第 {run.generation + 1} 轮</p><p data-testid="workflow-reason">{run.reason ? label(run.reason) : '等待服务端推进'}</p><small>活动 {run.run_id} · 最近更新 {new Date(run.updated_at).toLocaleString('zh-CN')}</small></div>
           <div className="wf-actions"><button data-tone="stop" disabled={busy || terminal.has(run.state) || run.state === 'PAUSED'} onClick={() => void execute('pause')}>暂停研究</button><button data-tone="start" disabled={busy || !['PAUSED','WAITING','OBSERVING'].includes(run.state)} onClick={() => void execute('resume')}>恢复研究</button><button data-tone="stop" disabled={busy || terminal.has(run.state)} onClick={() => void execute('cancel')}>取消研究</button></div></section>
-        <div className="wf-grid"><section className="wf-panel wf-flow"><h2>执行顺序</h2><ol>{workflowStages.map((stage, index) => {
+        <div className="wf-grid"><section className="wf-panel wf-flow" aria-label="执行顺序" tabIndex={0}><h2>执行顺序</h2><ol>{workflowStages.map((stage, index) => {
           const step = [...current.steps].reverse().find((item) => item.stage === stage && item.generation === run.generation);
           return <li key={stage} className={stage === run.stage ? 'is-current' : ''} aria-current={stage === run.stage ? 'step' : undefined}><span className="wf-number">{String(index + 1).padStart(2, '0')}</span><div><strong>{label(stage)}</strong><small>{step ? label(step.state) : '尚未进入'}{stage === 'DATA_CHECK' && evidence.range_delivery ? ` · D0 ${label(evidence.range_delivery.state)} · CH ${evidence.range_delivery.projection_state ?? '待投影'}` : ''}</small></div></li>;
         })}</ol><p className="wf-muted">回测归因可返回第 3 / 4 步；实际收盘归因创建后继版本，重新验证后显式交接。</p></section>
-        <div className="wf-content"><section className="wf-panel"><h2>模型预算与资源</h2>{budget ? <><dl className="wf-facts"><div><dt>本轮共享上限</dt><dd>¥{money(budget.authorized_cny)}</dd></div><div><dt>累计费用上界</dt><dd>¥{money(budget.committed_cny)}</dd></div><div><dt>在途预留</dt><dd>¥{money(budget.reserved_cny)}</dd></div><div><dt>模型请求</dt><dd>{budget.model_calls} / {budget.max_model_requests}</dd></div><div><dt>活动数</dt><dd>{budget.activities} / {budget.max_runs}</dd></div><div><dt>累计回测</dt><dd>{budget.backtests} / {budget.max_backtests}</dd></div></dl><p className="wf-muted">费用按价格上界估算，非供应商账单；未知调用保留预留。后继活动共享额度。原 A 活动上限 {budget.base_max_runs ?? budget.max_runs}；已审核追加 PA 活动 {budget.pa_additional_activities ?? 0}。</p></> : <p>尚未关联模型预算。请由操作员使用既有授权完成关联。</p>}</section>
+        <div className="wf-content" ref={evidencePane} role="region" aria-label="研究结果与证据" tabIndex={0}><section className="wf-panel"><h2>模型预算与资源</h2>{budget ? <><dl className="wf-facts"><div><dt>本轮共享上限</dt><dd>¥{money(budget.authorized_cny)}</dd></div><div><dt>累计费用上界</dt><dd>¥{money(budget.committed_cny)}</dd></div><div><dt>在途预留</dt><dd>¥{money(budget.reserved_cny)}</dd></div><div><dt>模型请求</dt><dd>{budget.model_calls} / {budget.max_model_requests}</dd></div><div><dt>活动数</dt><dd>{budget.activities} / {budget.max_runs}</dd></div><div><dt>累计回测</dt><dd>{budget.backtests} / {budget.max_backtests}</dd></div></dl><p className="wf-muted">费用按价格上界估算，非供应商账单；未知调用保留预留。后继活动共享额度。原 A 活动上限 {budget.base_max_runs ?? budget.max_runs}；已审核追加 PA 活动 {budget.pa_additional_activities ?? 0}。</p></> : <p>尚未关联模型预算。请由操作员使用既有授权完成关联。</p>}</section>
         <section className="wf-panel"><h2>研究结果</h2>{evidence.reports.length === 0 && <p>尚无已接纳研究报告。</p>}
-          {factorReports.map((report) => <details key={report.result_id}><summary>第 {report.generation + 1} 轮 · {rows(report.summary.candidates).length} 个因子候选 · CH {label(report.projection_state)}</summary><div className="wf-table"><table><thead><tr><th>角色</th><th>公式</th><th>选择段净收益</th></tr></thead><tbody>{rows(report.summary.candidates).map((candidate, i) => <tr key={i}><td>{label(String(candidate.role))}</td><td><code>{String(candidate.formula)}</code></td><td>{money(record(record(record(candidate.role_reports).selection).metrics).net_profit)}</td></tr>)}</tbody></table></div></details>)}
-          {trials.length > 0 && <details><summary>{trials.length} 个组合回测结果</summary><div className="wf-table"><table><thead><tr><th>轮次 / 包</th><th>训练净收益</th><th>选择净收益</th><th>选择段资格</th></tr></thead><tbody>{trials.map((trial, i) => <tr key={i}><td>{Number(trial.generation) + 1} / {String(trial.bundle_hash).slice(0, 10)}</td><td>{money(record(record(record(trial.train).header).metrics).net_profit)}</td><td>{money(record(record(record(trial.selection).header).metrics).net_profit)}</td><td>{record(record(trial.selection).qualification).passed ? '通过' : '未通过'}</td></tr>)}</tbody></table></div></details>}
+          {factorReports.map((report) => <details key={report.result_id}><summary>第 {report.generation + 1} 轮 · {rows(report.summary.candidates).length} 个因子候选 · CH {label(report.projection_state)}</summary><div className="wf-table" role="region" aria-label="因子候选表" tabIndex={0}><table><thead><tr><th>角色</th><th>公式</th><th>选择段净收益</th></tr></thead><tbody>{rows(report.summary.candidates).map((candidate, i) => <tr key={i}><td>{label(String(candidate.role))}</td><td><code>{String(candidate.formula)}</code></td><td>{money(record(record(record(candidate.role_reports).selection).metrics).net_profit)}</td></tr>)}</tbody></table></div></details>)}
+          {trials.length > 0 && <details><summary>{trials.length} 个组合回测结果</summary><div className="wf-table" role="region" aria-label="组合回测结果表" tabIndex={0}><table><thead><tr><th>轮次 / 包</th><th>训练净收益</th><th>选择净收益</th><th>选择段资格</th></tr></thead><tbody>{trials.map((trial, i) => <tr key={i}><td>{Number(trial.generation) + 1} / {String(trial.bundle_hash).slice(0, 10)}</td><td>{money(record(record(record(trial.train).header).metrics).net_profit)}</td><td>{money(record(record(record(trial.selection).header).metrics).net_profit)}</td><td>{record(record(trial.selection).qualification).passed ? '通过' : '未通过'}</td></tr>)}</tbody></table></div></details>}
           <p>独立资格：{current.bundle_qualification ? (current.bundle_qualification.passed ? `技术验证通过，有效至 ${new Date(current.bundle_qualification.valid_to).toLocaleString('zh-CN')}` : '未通过') : '尚未形成'}。</p>
           {evidence.future_input && <p>后继未来样本：{evidence.future_input.snapshot_id ? '已冻结独立输入' : '已声明，等待新范围交付'}。</p>}
           <details><summary>组合、研究设计与报告证据</summary><pre>{JSON.stringify({ study: current.study_design, combination: current.combination_set, reports: evidence.reports }, null, 2)}</pre></details>
@@ -90,6 +130,7 @@ export default function WorkflowPage() {
           {evidence.paper && (parent || child) && <details><summary>显式版本交接</summary><p>仅允许直接父子版本；两个账户均须平仓、无在途委托、账务一致且目标资格有效。各账户保留原有资金。</p><div className="wf-actions">{parent && <button disabled={busy} onClick={() => void execute('paper-version/promote')}>切入当前后继版本</button>}{child && <button disabled={busy} onClick={() => void execute('paper-version/rollback')}>回退到当前父版本</button>}</div></details>}
         </section>
         <details className="wf-panel"><summary>数据交付与模型调用凭据摘要</summary><pre>{JSON.stringify({ data: current.data_requirement, range: evidence.range_delivery, model: evidence.model_calls, observed_at: evidence.observed_at }, null, 2)}</pre></details>
+        <button type="button" className="wf-return" onClick={() => controls.current?.focus()}>返回研究控制区</button>
         </div></div>
       </>}
     </>}

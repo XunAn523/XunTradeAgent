@@ -438,12 +438,14 @@ export default function WatchlistPage() {
     <div className="watchlist-layout">
       <section className="watchlist-table-card">
         <div className="watchlist-table-card__header"><span>{category === 'ALL' ? '跨市场自选' : `${categoryLabel} · ${activeGroupLabel}`}</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的 · 覆盖 ${marketCount} 个市场 · ${liveRefreshActive ? '实时 3 秒' : '降频 60 秒'}`}</small></div>
-        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>板块</th><th>市场 / 类型</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
+        <div className="watchlist-table-wrap" tabIndex={0} role="region" aria-label="自选资产行情表"><table className="watchlist-table"><thead><tr><th>标的</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>板块</th><th>市场 / 类型</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
           const change = Number(item.quote?.change_percent);
           const positive = Number.isFinite(change) && change >= 0;
           const priceDigits = item.quote_currency === 'CNY' ? 2 : 4;
           return <tr key={item.instrument_id} className={selected?.instrument_id === item.instrument_id ? 'is-selected' : ''} onClick={() => setSelectedId(item.instrument_id)}>
-            <td><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></td>
+            <td><button type="button" className="watchlist-instrument" aria-pressed={selected?.instrument_id === item.instrument_id}>
+              <strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small>
+            </button></td>
             <td>{formatNumber(item.quote?.last, priceDigits)} <small>{item.quote_currency}</small></td>
             <td className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(change) ? <>{positive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{positive ? '+' : ''}{formatNumber(item.quote?.change_percent)}%</> : '—'}</td>
             <td>{formatCompact(item.quote?.volume)}</td>
@@ -467,12 +469,12 @@ export default function WatchlistPage() {
           <span className="demo-tag" title={selected.provider_id}>{selected.provider_id}</span>
         </div>
         <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div></div>
-        <div className="watchlist-detail__chart-stack">
+        <div className="watchlist-detail__chart-stack" role="region" aria-label="标的预览图" tabIndex={0}>
           <DetailKlineCard title="当前分钟 K 线" timeframe="1m" item={selected} state={minuteChart} />
           <DetailKlineCard title="日 K 线" timeframe="1d" item={selected} state={dailyChart} />
         </div>
         <label className="watchlist-group-select"><span>所属板块（{categories.find((item) => item.id === marketScopeForItem(selected))?.label ?? assetLabels[selected.asset_class]}）</span><select value={selected.group_id ?? ''} disabled={mutationBusy} onChange={(event) => void moveSelectedItem(event.target.value || null)}><option value="">未归入板块</option>{selectedItemGroups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
-        <dl className="watchlist-spec"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
+        <dl className="watchlist-spec" tabIndex={0} aria-label="标的资料"><div><dt>instrument_id</dt><dd><code>{selected.instrument_id}</code></dd></div><div><dt>市场 / 交易所</dt><dd>{selected.venue_id}</dd></div><div><dt>资产类别</dt><dd>{assetLabels[selected.asset_class]}</dd></div><div><dt>报价货币</dt><dd>{selected.quote_currency}</dd></div><div><dt>数据源</dt><dd>{selected.provider_id}</dd></div><div><dt>加入时间</dt><dd>{new Date(selected.added_at).toLocaleString('zh-CN', { hour12: false })}</dd></div></dl>
         <div className="watchlist-detail__note"><Clock3 size={15} /><p>市场类型是一级归属，板块仅在同一市场内组织自选；不影响统一标的、Provider 映射、行情查询或后续交易信号。</p></div>
         <div className="watchlist-detail__actions"><button type="button" className="secondary-button" onClick={() => navigate(`/market?${new URLSearchParams({ instrument_id: selected.instrument_id, provider_id: selected.provider_id, symbol: selected.symbol })}`)}>查看行情 <CandlestickChart size={15} /></button><button data-tone="info" type="button" className="primary-button" onClick={() => navigate('/terminal')}>打开交易终端 <ChevronRight size={15} /></button></div>
       </aside> : <aside className="watchlist-detail watchlist-detail--empty"><Star size={22} /><strong>从行情页添加自选</strong><span>选择标的后点击收藏按钮，再通过这里归入自定义板块。</span></aside>}
