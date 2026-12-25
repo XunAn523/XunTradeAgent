@@ -37,13 +37,14 @@ def test_daylight_replay_and_theme_persistence():
                     '--chart-down', '--color-border-default']
                 .map(key => style.getPropertyValue(key).trim().toLowerCase());
         }""")
-        assert palette == ["#f5f4f1", "#44342a", "#d07d33", "#cf222e", "#e7dfd6"]
+        assert palette == ["#f5f4f1", "#3f3b37", "#d07d33", "#cf222e", "#e8e8e6"]
         assert page.locator("body").evaluate(
             "el => getComputedStyle(el).backgroundColor"
         ) == "rgb(245, 244, 241)"
         background = "el => getComputedStyle(el).backgroundColor"
-        for selector in (".research-run-button", ".reference-logo"):
-            assert page.locator(selector).evaluate(background) == "rgb(113, 71, 47)"
+        assert page.locator(".reference-logo").evaluate(background) == "rgb(69, 64, 60)"
+        start = page.locator(".research-run-button")
+        assert start.is_disabled()
         search = page.get_by_placeholder("搜索 600519 或模拟标的名称")
         search.fill("600519")
         page.locator('button[role="option"]').first.click()
@@ -54,7 +55,7 @@ def test_daylight_replay_and_theme_persistence():
         assert "600519" in instrument
         # The canvas must repaint both candles and translucent volume bars.
         grid = page.locator(".interactive-candle-chart__grid").first
-        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(231, 223, 214)"
+        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(232, 232, 230)"
         read_candle = """(canvas, volumeAlpha) => {
           const {width, height} = canvas;
           const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
@@ -70,31 +71,57 @@ def test_daylight_replay_and_theme_persistence():
           return body && volumePixels > 30 ? color : null;
         }"""
         assert canvas.evaluate(read_candle, 0.25) == "#1a7f37"
+        assert start.evaluate(background) == "rgb(26, 127, 55)"
+        badge = page.locator(".interactive-candle-chart__last-box").first
+        direction = badge.evaluate("el => el.parentElement.dataset.candle")
+        assert direction in {"up", "down"}
+        up = direction == "up"
+        fill = "el => getComputedStyle(el).fill"
+        line = page.locator(".interactive-candle-chart__last-price").first
+        assert badge.evaluate(fill) == ("rgb(26, 127, 55)" if up else "rgb(207, 34, 46)")
+        assert line.evaluate("el => getComputedStyle(el).stroke") == badge.evaluate(fill)
         page.get_by_role("button", name="切换到夜间模式").click()
         assert root.get_attribute("data-theme") == "dark"
-        assert page.locator("body").evaluate(background) == "rgb(49, 42, 38)"
-        for selector in (".research-run-button", ".reference-logo"):
-            assert page.locator(selector).evaluate(background) == "rgb(243, 201, 153)"
-        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(87, 75, 66)"
+        assert page.locator("body").evaluate(background) == "rgb(48, 46, 44)"
+        assert page.locator(".reference-logo").evaluate(background) == "rgb(236, 236, 234)"
+        assert start.evaluate(background) == "rgb(115, 216, 143)"
+        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(80, 81, 83)"
         assert canvas.evaluate(read_candle, 0.30) == "#3fb950"
         assert search.input_value() == instrument
         # A narrower panel must leave enough space for the label and its background.
-        badge = page.locator(".interactive-candle-chart__last-box").first
         page.set_viewport_size({"width": 1280, "height": 800})
         page.wait_for_function("""() => {
             const badge = document.querySelector('.interactive-candle-chart__last-box');
             return badge && badge.getBoundingClientRect().right <=
                 badge.ownerSVGElement.getBoundingClientRect().right + 0.5;
         }""")
-        assert badge.evaluate("el => getComputedStyle(el).fill") == "rgb(243, 201, 153)"
+        assert badge.evaluate(fill) == ("rgb(115, 216, 143)" if up else "rgb(255, 146, 139)")
+        assert line.evaluate("el => getComputedStyle(el).stroke") == (
+            "rgb(63, 185, 80)" if up else "rgb(248, 81, 73)"
+        )
         page.reload()
         page.get_by_role("button", name="切换到日间模式").wait_for()
         assert root.get_attribute("data-theme") == "dark"
-        assert root.evaluate(background) == "rgb(49, 42, 38)"
+        assert root.evaluate(background) == "rgb(48, 46, 44)"
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_role("button", name="切换到日间模式").click()
         assert root.get_attribute("data-theme") == "light"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Check the enabled chat control without sending any questions.
+        page.goto(url.rstrip("/") + "/chat")
+        page.get_by_role("button", name="历史会话", exact=True).click()
+        page.mouse.move(375, 12)  # The drawer opened under the pointer.
+        assert page.locator(".chat-new").evaluate(background) == "rgb(39, 93, 155)"
+        overlay = page.get_by_role("button", name="关闭历史会话")
+        assert overlay.evaluate(background).startswith("rgba(")
+        overlay.click(position={"x": 330, "y": 90})
+        page.locator(".chat-editor textarea").fill("主题测试")
+        send = page.get_by_role("button", name="发送问题")
+        playwright.expect(send).to_be_enabled()
+        assert send.evaluate(background) == "rgb(39, 93, 155)"
+        page.get_by_role("button", name="切换到夜间模式").click()
+        assert send.evaluate(background) == "rgb(157, 194, 255)"
 
         # A browser may refuse both the initial read and subsequent writes.
         page.add_init_script("""Object.defineProperty(window, 'localStorage', {

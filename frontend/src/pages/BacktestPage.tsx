@@ -102,9 +102,9 @@ export default function BacktestPage() {
         {!frozen && <><label>初始现金<input value={cash} onChange={(event) => setCash(event.target.value)} /></label><label>初始持仓数量<input value={position} onChange={(event) => setPosition(event.target.value)} /></label><label>佣金率<input value={commission} onChange={(event) => setCommission(event.target.value)} /></label><label>最低佣金<input value={minimumFee} onChange={(event) => setMinimumFee(event.target.value)} /></label><label>卖出税率<input value={tax} onChange={(event) => setTax(event.target.value)} /></label><label>滑点（bps）<input value={slippage} onChange={(event) => setSlippage(event.target.value)} /></label></>}
       </fieldset>
       {frozen && <p>沿用原独立验证的快照、初始现金、费用和映射，初始持仓为零；该留出段已经使用，复现不构成新的独立检验。</p>}
-      <div className="research-actions"><button disabled={!valid || busy} onClick={() => void start()}>创建回测任务</button><span role="status">{notice}</span></div>
+      <div className="research-actions"><button data-tone="start" disabled={!valid || busy} onClick={() => void start()}>创建回测任务</button><span role="status">{notice}</span></div>
     </section>
-    <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
+    <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button data-tone="stop" disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
       {taskId && <p data-testid="replay-status">{taskId} · {task.value?.state ?? '读取中'} · 尝试 {task.value?.attempt_count ?? '—'}{task.value?.error_reason && ` · ${task.value.error_reason}`}</p>}
       {task.error && <p className="research-error" role="alert">{task.error} <button onClick={task.refresh}>重新读取</button></p>}
       <div className="research-history">{history.map((item) => <button key={item.run_id} aria-pressed={taskId === item.run_id} onClick={() => selectRun(item.run_id)}>{item.state} · r{item.request.revision} · {item.run_id.slice(-8)}</button>)}</div>

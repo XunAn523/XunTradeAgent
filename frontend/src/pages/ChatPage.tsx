@@ -131,8 +131,8 @@ export default function ChatPage() {
       <select aria-label="问答模型" value={engine} onChange={e => setEngine(e.target.value)}>
         <option value="local">本地查询</option><option value="openai" disabled={!model}>{model ?? '未配置模型'}</option>
       </select>
-      {busy ? <button className="chat-send" aria-label="停止生成" onClick={() => abort.current?.abort()}><Square size={15} fill="currentColor" /></button>
-        : <button className="chat-send" aria-label="发送问题" disabled={!input.trim() || loading} onClick={() => void send()}><ArrowUp size={20} /></button>}
+      {busy ? <button data-tone="stop" className="chat-send" aria-label="停止生成" onClick={() => abort.current?.abort()}><Square size={15} fill="currentColor" /></button>
+        : <button data-tone="info" className="chat-send" aria-label="发送问题" disabled={!input.trim() || loading} onClick={() => void send()}><ArrowUp size={20} /></button>}
     </div>
   </div>;
 
@@ -140,7 +140,7 @@ export default function ChatPage() {
     {drawer && <>
       <button className="chat-scrim" aria-label="关闭历史会话" onClick={() => setDrawer(false)} />
       <aside className="chat-history">
-        <button className="chat-new" disabled={busy} onClick={() => void select(null)}><Plus size={16} />新建会话</button>
+        <button data-tone="info" className="chat-new" disabled={busy} onClick={() => void select(null)}><Plus size={16} />新建会话</button>
         <label className="chat-search"><Search size={14} /><input aria-label="搜索会话" placeholder="搜索会话" value={search} onChange={e => setSearch(e.target.value)} /></label>
         <h3><Clock3 size={13} />最近会话</h3>
         <nav>{threads.filter(t => t.title.toLowerCase().includes(search.toLowerCase())).map(t =>

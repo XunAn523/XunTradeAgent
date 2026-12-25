@@ -38,7 +38,7 @@ export default function MiningTask({ runId, onFactor, onTerminal }: { runId: str
     catch (error) { if (!current.signal.aborted) setNotice(error instanceof Error ? error.message : '取消失败'); }
     finally { if (!current.signal.aborted) setBusy(false); }
   };
-  return <section className="research-panel" aria-label="挖掘任务详情"><header><h3>当前任务 · {runId}</h3><button disabled={!value || isMiningTerminal(value.run) || busy || value.run.cancel_requested} onClick={() => void cancel()}>取消挖掘任务</button></header>
+  return <section className="research-panel" aria-label="挖掘任务详情"><header><h3>当前任务 · {runId}</h3><button data-tone="stop" disabled={!value || isMiningTerminal(value.run) || busy || value.run.cancel_requested} onClick={() => void cancel()}>取消挖掘任务</button></header>
     {state.error && <p role="alert" className="research-error">{state.error} <button onClick={state.refresh}>重新读取</button></p>}
     {notice && <p className="research-error">{notice}</p>}
     {value && <><p data-testid="mining-status">{value.run.state} · {value.run.stage} · attempt {value.run.attempt_count} · 已消费尝试 {value.run.trial_count}</p>

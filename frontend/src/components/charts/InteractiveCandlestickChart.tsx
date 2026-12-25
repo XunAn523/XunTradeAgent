@@ -682,7 +682,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
           {draft && drawAnnotation(draft)}
         </g>
         {layout.subPanes.map(drawSubPane)}
-        {latest && <g><line x1={CHART.left} x2={plotRight} y1={yForPrice(latest.close)} y2={yForPrice(latest.close)} className="interactive-candle-chart__last-price" /><rect x={plotRight + fixedSvgLength(4)} y={yForPrice(latest.close) - fixedSvgLength(10)} width={fixedSvgLength(78)} height={fixedSvgLength(20)} className="interactive-candle-chart__last-box" /><text x={plotRight + fixedSvgLength(43)} y={yForPrice(latest.close) + fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__last-text">{formatPrice(latest.close, precision)}</text></g>}
+        {latest && <g data-candle={latest.close >= latest.open ? 'up' : 'down'}><line x1={CHART.left} x2={plotRight} y1={yForPrice(latest.close)} y2={yForPrice(latest.close)} className="interactive-candle-chart__last-price" /><rect x={plotRight + fixedSvgLength(4)} y={yForPrice(latest.close) - fixedSvgLength(10)} width={fixedSvgLength(78)} height={fixedSvgLength(20)} className="interactive-candle-chart__last-box" /><text x={plotRight + fixedSvgLength(43)} y={yForPrice(latest.close) + fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__last-text">{formatPrice(latest.close, precision)}</text></g>}
         {hover && (() => {
           const closeY = yForPrice(hover.bar.close);
           const timeLabel = formatTime(hover.bar.time);

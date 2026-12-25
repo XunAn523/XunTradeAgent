@@ -3,15 +3,16 @@
 .tick-controls :is(input,select,button), .tick-tab {background:var(--color-bg-card); color:var(--color-text-primary); border:1px solid var(--color-border-default); padding:3px; min-width:0; min-height:28px; font:inherit;}
 .tick-controls input {flex:1; width:105px; min-width:94px;}
 .tick-controls button,.tick-tab {cursor:pointer;}
+.tick-controls button {min-width:26px;}
 .tick-tab {font-size:11px; padding-inline:6px;}
-.tick-tab:hover, .tick-controls button:hover {background:var(--color-accent-soft);}
+.tick-tab:hover {background:var(--color-info-soft);}
 .tick-scroll {overflow:auto; min-height:72px; flex:1; background:var(--color-bg-card);}
 .tick-scroll table {width:100%; border-collapse:collapse; text-align:right; font-variant-numeric:tabular-nums;}
 .tick-scroll :is(td,th) {padding:5px 3px; white-space:nowrap; border-bottom:1px solid var(--color-border-muted);}
 .tick-scroll th {position:sticky; top:0; background:var(--color-bg-elevated); font-weight:600;}
 .tick-scroll tbody tr:nth-child(even) {background:var(--color-bg-card-hover);}
-.tick-scroll td[data-side="BUY"] {color:var(--color-profit); font-weight:600;}
-.tick-scroll td[data-side="SELL"] {color:var(--color-loss); font-weight:600;}
+.tick-scroll .tick-bid,.tick-scroll td[data-side="BUY"] {color:var(--color-profit); font-weight:600;}
+.tick-scroll .tick-ask,.tick-scroll td[data-side="SELL"] {color:var(--color-loss); font-weight:600;}
 .tick-scroll tbody tr:hover {background:var(--color-bg-hover);}
 .tick-history small,.tick-caption {color:var(--color-text-secondary); font-size:11px; line-height:1.5;}
 @media(max-width:767px){.tick-scroll {max-height:140px;}}

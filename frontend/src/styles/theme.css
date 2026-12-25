@@ -46,9 +46,18 @@
   height: 28px;
   margin-right: 8px;
   padding: 4px;
-  color: var(--color-focus);
+  color: var(--color-info);
+  background: var(--color-info-soft);
   border-color: transparent;
   border-radius: 6px;
+}
+.workspace-page .workspace-card .lucide-flask-conical {
+  color: var(--color-identity-1-fg);
+  background: var(--color-identity-1-bg);
+}
+.workspace-page .workspace-card .lucide-workflow {
+  color: var(--color-identity-6-fg);
+  background: var(--color-identity-6-bg);
 }
 .workspace-page .workspace-card strong { font-size: 14px; }
 .workspace-page .workspace-card p { font-size: 13px; color: var(--color-text-secondary); }
@@ -57,7 +66,7 @@
 .workspace-page .strategy-summary span { font-size: 12px; font-weight: 600; }
 
 /* Pair existing trading controls with LangAlpha's surface and annotation roles. */
-:root { accent-color: var(--color-btn-primary-bg); }
+:root { accent-color: var(--color-info); }
 :root[data-theme] .reference-rail {
   background: hsl(var(--sidebar-bg));
   border-color: hsl(var(--sidebar-border));
@@ -79,7 +88,7 @@
   color: hsl(var(--sidebar-icon-selected));
 }
 .reference-rail :is(.reference-nav__item, .reference-nav__more).is-active {
-  background: var(--color-accent-soft);
+  background: var(--color-info-soft);
 }
 .reference-rail .reference-nav__item.is-active::before {
   border-radius: 2px;
@@ -145,10 +154,68 @@
   color: var(--color-btn-primary-text);
   background: var(--color-btn-primary-bg);
 }
-.app-main .terminal-order { color: var(--color-btn-primary-text); }
-.app-main .terminal-order--buy { background: var(--color-profit); }
-.app-main .terminal-order--sell { background: var(--color-loss); }
-.app-main .terminal-order:disabled { opacity: .6; cursor: not-allowed; }
+/* A tone identifies what a control does. Neutral buttons keep the page palette. */
+button[data-tone="start"] {
+  --action-fill: var(--color-action-start);
+  --action-soft: var(--color-profit-soft);
+}
+button[data-tone="stop"] {
+  --action-fill: var(--color-action-stop);
+  --action-soft: var(--color-loss-soft);
+}
+button[data-tone="info"] {
+  --action-fill: var(--color-action-info);
+  --action-soft: var(--color-info-soft);
+}
+.app-main button[data-tone] {
+  color: var(--color-action-text);
+  background: var(--action-fill);
+  border-color: transparent;
+}
+.app-main button[data-tone]:enabled:hover {
+  background: color-mix(in srgb, var(--action-fill) 90%, var(--color-text-primary));
+  filter: none;
+}
+.app-main button[data-tone]:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background: var(--action-soft);
+  color: var(--color-text-tertiary);
+  border-color: var(--color-border-muted);
+  filter: none;
+}
+.app-main button.terminal-order--buy:disabled { color: var(--color-profit); }
+.app-main button.terminal-order--sell:disabled { color: var(--color-loss); }
+.app-main .watchlist-summary__idle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.watchlist-summary__idle .status-dot { background: var(--color-icon-muted); }
+.app-main .research-model-status.is-local i {
+  background: var(--color-info-line);
+  box-shadow: 0 0 0 3px var(--color-info-soft);
+}
+.app-main .research-live-turn-tabs button.is-active {
+  color: var(--color-info);
+  border-bottom-color: var(--color-info-line);
+}
+.app-main .terminal-symbol.is-selected::before { background: var(--color-info-line); }
+.app-main :is(.watchlist-group-card.is-active, .market-quick-jump__item.is-active,
+  .market-scope-switch button.is-active, .market-timeframe-control button.is-active,
+  .terminal-timeframes button.is-active, .research-timeframes button.is-active,
+  .interactive-candle-chart__toolbar button.is-active, .tick-tab,
+  .research-data-button:not(.is-validated), .terminal-dock__tabs button.is-active) {
+  color: var(--color-info);
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
+}
+.app-main :is(.market-depth-grid__side--ask > div:not(.market-depth-grid__head),
+  .terminal-order-book__side.is-ask .terminal-order-book__level) { background: var(--color-loss-soft); }
+.app-main :is(.market-depth-grid__side--bid > div:not(.market-depth-grid__head),
+  .terminal-order-book__side.is-bid .terminal-order-book__level) { background: var(--color-profit-soft); }
 .app-main .research-context-meter b { background: var(--color-accent-primary); }
 .app-main .research-stage-tab.is-active {
   color: var(--color-text-primary);
@@ -156,19 +223,19 @@
   border-color: var(--color-border-default);
 }
 .app-main .research-stage-tab.is-active .research-stage-tab__number {
-  color: var(--color-text-primary);
-  background: var(--color-accent-soft);
+  color: var(--color-info);
+  background: var(--color-info-soft);
 }
 .app-main .terminal-symbol.is-selected,
 .app-main .watchlist-table tbody tr.is-selected {
-  background: var(--color-accent-soft);
+  background: var(--color-info-soft);
   color: var(--color-text-primary);
-  box-shadow: inset 3px 0 var(--color-accent-primary);
+  box-shadow: inset 3px 0 var(--color-info-line);
 }
 .app-main .wf-flow li.is-current .wf-number {
   color: var(--color-text-primary);
-  background: var(--color-accent-soft);
-  border-color: var(--color-accent-overlay);
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
 }
 .app-main :is(.terminal-toolbar, .terminal-panel__title, .terminal-quote-strip,
   .interactive-candle-chart__toolbar, .axis-series-chart__toolbar, .watchlist-table th,
@@ -194,10 +261,17 @@
 .app-main :is(.interactive-candle-chart__axis, .terminal-chart__axis,
   .interactive-candle-chart__axis-title, .axis-series-chart__axis) { fill: var(--color-text-secondary); }
 .app-main .interactive-candle-chart__background { fill: var(--color-bg-card); }
-.app-main :is(.interactive-candle-chart__crosshair-axis-box, .axis-series-chart__crosshair rect,
-  .interactive-candle-chart__last-box, .terminal-chart__quote-box) { fill: var(--color-btn-primary-bg); }
+/* The right-hand badge tracks the final visible candle, including after panning.
+   A pointer's crosshair is a separate, non-directional price/time readout. */
+[data-candle="up"] { --price-line: var(--chart-up); --price-fill: var(--color-action-start); }
+[data-candle="down"] { --price-line: var(--chart-down); --price-fill: var(--color-action-stop); }
+.app-main :is(.interactive-candle-chart__last-price, .terminal-chart__quote-line) { stroke: var(--price-line); }
+.app-main :is(.interactive-candle-chart__last-box, .terminal-chart__quote-box) { fill: var(--price-fill); }
+.app-main :is(.interactive-candle-chart__crosshair-axis-box, .axis-series-chart__crosshair rect) {
+  fill: var(--color-action-info);
+}
 .app-main :is(.interactive-candle-chart__crosshair-axis-text, .axis-series-chart__crosshair text,
-  .interactive-candle-chart__last-text, .terminal-chart__quote-text) { fill: var(--color-btn-primary-text); }
+  .interactive-candle-chart__last-text, .terminal-chart__quote-text) { fill: var(--color-action-text); }
 .app-main .interactive-candle-chart__indicator-ma5 { stroke: var(--chart-ma5); }
 .app-main .interactive-candle-chart__indicator-ma10 { stroke: var(--chart-ma10); }
 .app-main .interactive-candle-chart__indicator-ma20 { stroke: var(--chart-ma20); }
@@ -299,8 +373,9 @@
 }
 .app-main .watchlist-filters button { white-space: nowrap; }
 .app-main .watchlist-filters button.is-active {
-  color: var(--color-focus);
-  border-color: var(--color-accent-overlay);
+  color: var(--color-info);
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
   font-weight: 600;
 }
 @media (max-width: 767px) {
@@ -322,8 +397,8 @@
     box-shadow: 1px 0 var(--color-border-default);
   }
   .watchlist-table .is-selected td:first-child {
-    background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-card);
-    box-shadow: inset 3px 0 var(--color-accent-primary), 1px 0 var(--color-border-default);
+    background: linear-gradient(var(--color-info-soft), var(--color-info-soft)), var(--color-bg-card);
+    box-shadow: inset 3px 0 var(--color-info-line), 1px 0 var(--color-border-default);
   }
 }
 @media (max-width: 520px) {

@@ -540,7 +540,7 @@ export default function ResearchRunPage() {
             <input type="number" min="1" max="5000" step="1" inputMode="numeric" value={klineCount} onChange={(event) => { setKlineCount(event.target.value); resetInputState(); }} aria-label="获取K线数量" aria-invalid={!hasValidKlineCount} disabled={dataSnapshotState === 'loading'} />
             <span>根</span>
           </label>
-          <button type="button" className="primary-button research-run-button" onClick={runAnalysis} disabled={!canStart} title={!snapshot ? '请先获取并验证数据' : !objective.trim() ? '请填写研究目标' : undefined}>
+          <button data-tone="start" type="button" className="primary-button research-run-button" onClick={runAnalysis} disabled={!canStart} title={!snapshot ? '请先获取并验证数据' : !objective.trim() ? '请填写研究目标' : undefined}>
             {isRunning ? <CircleDashed size={15} /> : <Play size={15} />}
             {isRunning ? '分析中' : '开始分析'}
           </button>
@@ -710,7 +710,7 @@ export default function ResearchRunPage() {
         </main>
 
         <aside className="decision-pane decision-pane--workbench">
-          <header className="decision-pane__header"><div><span className="eyebrow">DECISION REVIEW</span><strong>决策审阅</strong></div><span className="status-chip status-chip--success"><Check size={13} /> {run?.signal?.status === 'observation_only' ? '观察性' : run ? '可审阅' : '待分析'}</span></header>
+          <header className="decision-pane__header"><div><span className="eyebrow">DECISION REVIEW</span><strong>决策审阅</strong></div><span className={run ? 'status-chip status-chip--success' : 'status-chip'}>{run && <Check size={13} />} {run?.signal?.status === 'observation_only' ? '观察性' : run ? '可审阅' : '待分析'}</span></header>
           <section className="decision-score-card"><div><span>市场诊断置信度</span><strong>{run?.diagnosis?.confidence ?? '—'}<small>/100</small></strong></div><div><span>交易决策置信度</span><strong>{run?.decision?.confidence ?? '—'}<small>/100</small></strong></div></section>
           <section className="decision-diagnosis-card"><header><Gauge size={15} /><span>市场诊断摘要</span></header><dl><div><dt>方向</dt><dd className={run?.diagnosis?.trend.direction === 'BEARISH' ? 'is-loss' : 'is-profit'}>{run?.diagnosis?.trend.label ?? '—'}</dd></div><div><dt>支撑</dt><dd>{run?.diagnosis?.key_levels.support ?? '—'}</dd></div><div><dt>波动</dt><dd>{run?.diagnosis?.volatility.label ?? '—'}</dd></div></dl></section>
           <section className="decision-trace-card"><header><Workflow size={15} /><span>准入路径</span></header>{run?.decision?.decision_trace?.length ? run.decision.decision_trace.slice(-4).map((node, index, nodes) => <div className="decision-trace-node" key={`${node.node_id}-${index}`}><span>{node.node_id}</span><strong>{node.question} · {node.answer}</strong>{index < nodes.length - 1 && <i />}</div>) : <p className="research-empty-state">尚未生成后端决策树。</p>}</section>

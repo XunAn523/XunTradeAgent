@@ -9,15 +9,13 @@
 .chat-page svg {flex:none;}
 .chat-page .chat-scrim {display:none;}
 .chat-history {width:238px; flex:none; display:flex; flex-direction:column; padding:18px 12px; background:var(--color-bg-canvas); border-right:1px solid var(--color-border-default);}
-.chat-history .chat-new, .chat-page .chat-send {background:var(--color-btn-primary-bg); color:var(--color-btn-primary-text);}
-.chat-history .chat-new:enabled:hover, .chat-page .chat-send:enabled:hover {background:var(--color-btn-primary-hover);}
 .chat-new {font-weight:550; min-height:36px;}
 .chat-search {display:flex; align-items:center; margin:12px 0 22px; color:var(--color-text-secondary); gap:9px; padding:8px; font-size:13px; border-bottom:1px solid var(--color-border-default);}
 .chat-history h3 {display:flex; align-items:center; gap:7px; color:var(--color-text-secondary); font-size:12px; font-weight:500; margin:0 8px 10px;}
 .chat-history nav {flex:1; overflow:auto;}
 .chat-history nav button {width:100%; padding:10px; font-size:13px; justify-content:start; color:var(--color-text-secondary);}
-.chat-history nav button[aria-current=true] {color:var(--color-text-primary); background:var(--color-accent-soft);}
-.chat-history nav button[aria-current=true] svg {color:var(--color-accent-primary);}
+.chat-history nav button[aria-current=true] {color:var(--color-text-primary); background:var(--color-info-soft);}
+.chat-history nav button[aria-current=true] svg {color:var(--color-info);}
 .chat-history nav span, .chat-header span, .chat-source summary span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .chat-history p,.chat-settings {font-size:12px; line-height:1.7; color:var(--color-text-secondary); margin:6px 8px; overflow-wrap:anywhere;}
 .chat-settings {border-top:1px solid var(--color-border-default); padding-top:12px;}
@@ -35,7 +33,7 @@
 .chat-title svg,.chat-name svg {color:var(--color-accent-primary);}
 .chat-title h1 {font-size:clamp(24px,2.4vw,34px); line-height:1.35; font-family:'Songti SC','SimSun',serif; font-weight:600; margin:0;}
 .chat-editor {background:var(--color-bg-card); border:1px solid var(--color-border-input); border-radius:18px; box-shadow:var(--shadow-card); padding:16px 14px 12px;}
-.chat-editor:focus-within {border-color:var(--color-focus); box-shadow:0 0 0 3px var(--color-accent-soft), var(--shadow-card);}
+.chat-editor:focus-within {border-color:var(--color-focus); box-shadow:0 0 0 3px var(--color-info-soft), var(--shadow-card);}
 .chat-editor textarea {display:block; width:100%; min-height:66px; padding:2px 6px; line-height:1.7; resize:none; font-size:15px;}
 .app-main .chat-page .chat-editor :is(textarea,input):focus-visible {outline:none;}
 .chat-controls {display:flex; gap:10px; align-items:center; color:var(--color-text-secondary); font-size:12px; margin-top:10px;}
@@ -43,12 +41,14 @@
 .chat-controls > select {margin-left:auto; max-width:36%;}
 .chat-controls input {width:98px; padding:5px; border-bottom:1px solid var(--color-border-muted);}
 .chat-page .chat-send {height:34px; width:34px; flex:none; border-radius:50%;}
-.chat-page .chat-send:disabled {opacity:.38;}
 .chat-ideas {display:grid; grid-template-columns:1fr 1fr; gap:4px 20px; margin-top:23px;}
 .chat-ideas button {padding:13px 12px; font-size:13px; color:var(--color-text-secondary); text-align:left;}
 .chat-ideas button span {flex:1;}
 .chat-ideas button svg:last-child {opacity:.6;}
-.chat-ideas button:hover svg {color:var(--color-accent-primary);}
+.chat-ideas .lucide-chart-candlestick, .chat-ideas .lucide-candlestick-chart {color:var(--color-profit);}
+.chat-ideas .lucide-star {color:var(--color-accent-primary);}
+.chat-ideas .lucide-flask-conical {color:var(--color-identity-6-fg);}
+.chat-ideas .lucide-history, .chat-ideas button:hover svg:last-child {color:var(--color-info);}
 .chat-main footer {text-align:center; padding:12px 10px; font-size:11px; color:var(--color-text-secondary);}
 .chat-dock, .chat-log > div {width:min(100%,780px); margin:0 auto;}
 .chat-dock {padding:12px 20px 0;}
@@ -64,7 +64,7 @@
 .chat-source summary svg:nth-last-child(2) {color:var(--color-profit);}
 .chat-source[open] summary svg:last-child {transform:rotate(180deg);}
 .chat-source p {white-space:pre-wrap; padding:10px; background:var(--color-bg-tool-card);}
-.chat-source a {color:var(--color-text-primary);}
+.chat-source a {color:var(--color-info);}
 .chat-source time {margin-left:14px; color:var(--color-text-secondary);}
 @media(max-width:849px) {
   .chat-history {position:absolute; inset:0 auto 0 0; z-index:3;}

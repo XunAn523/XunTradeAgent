@@ -5,7 +5,7 @@
   --workspace-width: 272px;
   --context-width: 336px;
   --chart-average: var(--chart-ma20);
-  --chart-series: var(--color-info);
+  --chart-series: var(--color-info-line);
   --chart-sar: var(--chart-ma200);
   --radius: 8px;
   --radius-lg: 12px;
