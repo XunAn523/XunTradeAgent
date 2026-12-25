@@ -2,9 +2,10 @@ import { fetchResponse, requestJson } from './http';
 
 export type Folder = { id: string; name: string };
 export type Thread = { id: string; title: string; folder_id: string | null; updated_at: string };
+export type ChatTool = 'auto' | 'market' | 'ticks' | 'watchlist' | 'factors' | 'backtests';
 export type Citation = { tool: string; label: string; source: string; path: string; summary: string;
   status: 'ok' | 'empty' | 'failed'; checked?: string };
-export type Turn = { id: string; question: string; answer: string; sources: Citation[]; engine: string;
+export type Turn = { id: string; question: string; answer: string; sources: Citation[]; engine: 'openai' | 'local';
   state: 'running' | 'completed' | 'stopped' | 'failed'; pending?: string };
 export type ChatEvent = { type: 'start'; thread: string; id: string } | { type: 'text'; text: string }
   | { type: 'tool'; label: string } | { type: 'source'; source: Citation }
@@ -33,7 +34,7 @@ export const deleteFolder = (id: string) =>
 export const history = (id: string, signal: AbortSignal) =>
   requestJson<{ items: Turn[] }>('/v1/chat/threads/' + id, { headers, signal });
 
-export async function ask(payload: { thread_id: string | null; question: string; tool: string; engine: string; symbol: string },
+export async function ask(payload: { thread_id: string | null; question: string; tool: ChatTool; engine: 'openai'; symbol: string },
   signal: AbortSignal, receive: (event: ChatEvent) => void) {
   const response = await fetchResponse('/v1/chat/ask', {
     signal, method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },

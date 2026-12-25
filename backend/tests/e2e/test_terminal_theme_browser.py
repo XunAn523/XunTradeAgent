@@ -108,7 +108,10 @@ def test_daylight_replay_and_theme_persistence():
         assert root.get_attribute("data-theme") == "light"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-        # Check the enabled chat control without sending any questions.
+        # Test a configured provider even on a host with no credentials.
+        page.route("**/v1/chat/threads", lambda route: route.fulfill(
+            json={"items": [], "folders": [], "model": "offline-test"}))
+        page.route("**/v1/chat/ask", lambda route: route.abort())
         page.goto(url.rstrip("/") + "/chat")
         page.get_by_role("button", name="历史会话", exact=True).click()
         page.mouse.move(140, 220)  # Keep the pointer off the new chat action.

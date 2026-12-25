@@ -1,4 +1,4 @@
-"""OpenAI-compatible text streaming, opt-in per question. No tools execute here."""
+"""OpenAI-compatible text streaming for model-only chat. No tools execute here."""
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit

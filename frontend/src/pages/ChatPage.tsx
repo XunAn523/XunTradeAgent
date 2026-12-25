@@ -1,19 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUp, ArrowUpRight, ChartCandlestick, Check, ChevronDown, FlaskConical,
-  History, ListChecks, LoaderCircle, PanelLeft, Plus, SlidersHorizontal, Sparkles,
+  History, ListChecks, LoaderCircle, PanelLeft, Plus, RefreshCw, SlidersHorizontal, Sparkles,
   Square, Star, X } from 'lucide-react';
-import { ask, history, listThreads, type Citation, type Folder, type Thread, type Turn } from '../services/chat';
+import { ask, history, listThreads, type ChatTool, type Citation, type Folder, type Thread, type Turn } from '../services/chat';
 import ChatLibrary from './ChatLibrary';
 import './ChatPage.css';
 
 const suggestions = [
-  [ChartCandlestick, '查看 600519 最近的成交 Tick'],
-  [Star, '我的自选里有哪些标的？'],
-  [FlaskConical, '哪些因子已经通过验证？'],
-  [History, '列出最近的策略回测'],
+  [ChartCandlestick, '查看 600519 最近的成交 Tick', 'ticks'],
+  [Star, '我的自选里有哪些标的？', 'watchlist'],
+  [FlaskConical, '哪些因子已经通过验证？', 'factors'],
+  [History, '列出最近的策略回测', 'backtests'],
 ] as const;
-const tools = [['auto', '自动选择'], ['market', '行情'], ['ticks', 'Tick'], ['watchlist', '自选'], ['factors', '因子'], ['backtests', '回测']];
+const tools: [ChatTool, string][] = [
+  ['auto', '自动选择'], ['market', '行情'], ['ticks', 'Tick'],
+  ['watchlist', '自选'], ['factors', '因子'], ['backtests', '回测'],
+];
 
 function Source({ item, index }: { item: Citation; index: number }) {
   return <details className="chat-source">
@@ -30,7 +33,8 @@ function Source({ item, index }: { item: Citation; index: number }) {
 function Message({ turn }: { turn: Turn }) {
   return <article className="chat-message" data-turn-id={turn.id}>
     <div className="chat-question">{turn.question}</div>
-    <div className="chat-name"><Sparkles size={17} />{turn.engine === 'local' ? '本地查询' : 'Agent'}
+    <div className="chat-name">{turn.engine === 'openai'
+      ? <><Sparkles size={17} />Agent</> : <><History size={17} />历史记录</>}
       {turn.state === 'stopped' && <small>已停止</small>}{turn.state === 'failed' && <small>未完成</small>}</div>
     {turn.sources.map((source, index) => <Source key={index} item={source} index={index} />)}
     {turn.pending && <div className="chat-progress"><LoaderCircle size={14} /> 正在读取{turn.pending}</div>}
@@ -42,14 +46,15 @@ function Message({ turn }: { turn: Turn }) {
 export default function ChatPage() {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [model, setModel] = useState<string | null>(null);
+  const [reading, setReading] = useState(true);
+  const [readFailed, setReadFailed] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [messages, setMessages] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [folders, setFolders] = useState<Folder[]>([]);
   const latestRefresh = useRef(0);
   const [symbol, setSymbol] = useState('');
-  const [engine, setEngine] = useState('local');
-  const [tool, setTool] = useState('auto');
+  const [tool, setTool] = useState<ChatTool>('auto');
   const [wide, setWide] = useState(() => matchMedia('(min-width: 850px)').matches);
   const [sidebar, setSidebar] = useState(true);
   const [drawer, setDrawer] = useState(false);
@@ -66,6 +71,7 @@ export default function ChatPage() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const welcome = !messages.length && !loading;
+  const canSend = Boolean(model && input.trim() && !reading && !busy && !loading);
 
   // The desktop preference and the temporary overlay have independent lifetimes.
   useEffect(() => {
@@ -127,12 +133,16 @@ export default function ChatPage() {
 
   async function refresh() {
     const version = ++latestRefresh.current;
+    setReading(true);
     try {
       const data = await listThreads();
       if (version !== latestRefresh.current) return;
-      setThreads(data.items); setFolders(data.folders); setModel(data.model);
+      setThreads(data.items); setFolders(data.folders); setModel(data.model?.trim() || null);
+      setReadFailed(false);
     } catch {
-      if (version === latestRefresh.current) setError('历史会话读取失败，请检查本机服务。');
+      if (version === latestRefresh.current) { setModel(null); setReadFailed(true); }
+    } finally {
+      if (version === latestRefresh.current) setReading(false);
     }
   }
   useEffect(() => { void refresh(); return () => abort.current?.abort(); }, []);
@@ -164,7 +174,7 @@ export default function ChatPage() {
     abort.current?.abort();
     const current = new AbortController();
     abort.current = current;
-    setActive(id); setError(''); setMessages([]); setInput(''); setSymbol(''); setTool('auto'); setEngine('local');
+    setActive(id); setError(''); setMessages([]); setInput(''); setSymbol(''); setTool('auto');
     setLoading(Boolean(id)); follow.current = true;
     if (!wide && drawer) closeDrawer();
     if (!id) { composer.current?.focus(); return; }
@@ -175,20 +185,20 @@ export default function ChatPage() {
     finally { if (!current.signal.aborted) setLoading(false); }
   }
 
-  async function send(value = input) {
-    const question = value.trim();
-    if (!question || busy || loading) return;
+  async function send() {
+    if (!canSend) return;
+    const question = input.trim();
     const current = new AbortController();
     abort.current = current;
     follow.current = true;
     setBusy(true); setError(''); setInput('');
-    const turn: Turn = { id: crypto.randomUUID(), question, answer: '', state: 'running', sources: [], engine };
+    const turn: Turn = { id: crypto.randomUUID(), question, answer: '', state: 'running', sources: [], engine: 'openai' };
     setMessages(prev => [...prev, turn]);
     function change(fn: (t: Turn) => Turn) {
       setMessages(prev => [...prev.slice(0, -1), fn(prev[prev.length - 1])]);
     }
     try {
-      await ask({ question, thread_id: active, tool, engine, symbol }, current.signal, event => {
+      await ask({ question, thread_id: active, tool, engine: 'openai', symbol }, current.signal, event => {
         if (event.type === 'start') {
           setActive(event.thread);
           change(t => ({ ...t, id: event.id }));
@@ -208,20 +218,25 @@ export default function ChatPage() {
   }
 
   const editor = <div className="chat-editor">
-    <textarea ref={composer} rows={2} aria-label="输入问题" placeholder="问行情、逐笔明细、因子或回测…" maxLength={3000}
+    <textarea ref={composer} rows={2} aria-label="输入问题" aria-describedby="chat-notice" placeholder="问行情、逐笔明细、因子或回测…" maxLength={3000}
       value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
       }} />
     <div className="chat-controls">
-      <label><SlidersHorizontal size={14} /><select aria-label="选择工具" value={tool} onChange={e => setTool(e.target.value)}>
+      <label><SlidersHorizontal size={14} /><select aria-label="选择工具" value={tool} onChange={e => setTool(e.target.value as ChatTool)}>
         {tools.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
       <input aria-label="指定标的" placeholder="标的（可选）" value={symbol} maxLength={32} onChange={e => setSymbol(e.target.value)} />
-      <select aria-label="问答模型" value={engine} onChange={e => setEngine(e.target.value)}>
-        <option value="local">本地查询</option><option value="openai" disabled={!model}>{model ?? '未配置模型'}</option>
-      </select>
+      <output className="chat-model" aria-label="问答模型" title={model ?? undefined}>
+        {model ?? (reading ? '正在读取模型…' : readFailed ? '模型状态未知' : '未配置模型')}
+      </output>
       {busy ? <button data-tone="stop" className="chat-send" aria-label="停止生成" onClick={() => abort.current?.abort()}><Square size={15} fill="currentColor" /></button>
-        : <button data-tone="info" className="chat-send" aria-label="发送问题" disabled={!input.trim() || loading} onClick={() => void send()}><ArrowUp size={20} /></button>}
+        : <button data-tone="info" className="chat-send" aria-label="发送问题" disabled={!canSend} onClick={() => void send()}><ArrowUp size={20} /></button>}
     </div>
+    {!model && !reading && <div className="chat-model-help" role="status">
+      <span>{readFailed ? '无法读取模型配置和会话列表，请检查本机服务。'
+        : <>请在本机 <code>backend/.env.chat</code> 填写 CHAT_BASE_URL、CHAT_MODEL 和 CHAT_API_KEY，保存后重新读取。</>}</span>
+      <button type="button" onClick={() => void refresh()}><RefreshCw size={13} />重新读取</button>
+    </div>}
   </div>;
 
   return <div className={'chat-page' + (historyVisible ? ' has-history' : '')}>
@@ -236,8 +251,8 @@ export default function ChatPage() {
         <ChatLibrary threads={threads} folders={folders} active={active} busy={busy}
           onSelect={id => void select(id)} refresh={refresh} onEditingChange={setEditing} />
         <details className="chat-settings"><summary>模型设置</summary>
-          <p>在本机 backend/.env.chat 填写 CHAT_BASE_URL、CHAT_MODEL 和 CHAT_API_KEY，保存后重新读取。切换模型后会发送必要的对话上下文及查询摘要。</p>
-          <button onClick={() => void refresh()}>重新读取</button></details>
+          <p>在本机 backend/.env.chat 填写 CHAT_BASE_URL、CHAT_MODEL 和 CHAT_API_KEY，保存后重新读取。请勿在对话中输入密钥。</p>
+          <button disabled={reading} onClick={() => void refresh()}>{reading ? '读取中…' : '重新读取模型配置'}</button></details>
       </aside>
     <div className="chat-main" inert={!wide && historyVisible}>
       <header className="chat-header">
@@ -252,15 +267,17 @@ export default function ChatPage() {
       {welcome ? <div className="chat-welcome"><div>
         <div className="chat-title"><Sparkles size={30} strokeWidth={1.65} /><h1>今天想研究什么？</h1></div>
         {editor}
-        <div className="chat-ideas">{suggestions.map(([Icon, text]) =>
-          <button key={text} onClick={() => void send(text)}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>
+        <div className="chat-ideas">{suggestions.map(([Icon, text, kind]) =>
+          <button key={text} title="填入示例问题" onClick={() => {
+            setTool(kind); setInput(text); composer.current?.focus();
+          }}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>
       </div></div> : <>
         <div className="chat-log" ref={log} role="region" tabIndex={0} aria-label="会话消息">
           <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} />)}</div>
         </div>
         <div className="chat-dock">{editor}</div>
       </>}
-      <footer>{engine === 'local' ? '本地数据查询 · 不调用外部模型' : '模型可读取本次查询摘要 · 请勿输入凭据'}　·　Shift + Enter 换行</footer>
+      <footer id="chat-notice"><strong>每次发送都可能产生模型费用。</strong>模型会收到问题、必要上下文和查询摘要，请勿输入凭据。　Shift + Enter 换行</footer>
     </div>
   </div>;
 }

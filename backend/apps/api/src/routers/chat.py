@@ -22,7 +22,9 @@ class Question(BaseModel):
     question: str = Field(min_length=1, max_length=3000)
     symbol: str = Field(default="", max_length=32)
     tool: Literal["auto", "watchlist", "market", "ticks", "factors", "backtests"] = "auto"
-    engine: Literal["local", "openai"] = "local"
+    # Old clients omitted the engine to request a free local response.
+    # Require explicit intent before sending a question to any provider.
+    engine: Literal["openai"]
 
 
 class FolderName(BaseModel):
@@ -107,27 +109,17 @@ def event(kind, **data):
     return json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n"
 
 
-async def local_reply(sources):
-    if sources:
-        text = "\n\n".join(f"[{i}] " + item["summary"].rstrip() for i, item in enumerate(sources, 1))
-    else:
-        text = ("当前使用本地只读查询。可以问我“600519 最近的成交 Tick”“我的自选有哪些”或“最近的回测”。"
-                "要进行开放式多轮问答，请先配置兼容模型并在输入框下方切换。")
-    for start in range(0, len(text), 16):
-        yield text[start:start + 16]
-        await asyncio.sleep(0.018)
-
-
 @router.post("/ask")
 async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header()):
     store = storage(request)
-    config = chat_stream.configuration() if payload.engine == "openai" else None
-    if payload.engine == "openai" and not config:
+    config = chat_stream.configuration()
+    if not config:
         raise HTTPException(409, "请先填写本机 backend/.env.chat。")
     if chat_stream.PRIVATE.search(payload.question + " " + payload.symbol):
         raise HTTPException(422, "请移除凭据、账号和订单信息后再提问。")
     thread, turn = payload.thread_id or uuid4(), uuid4()
     past = await store.turns(x_chat_browser, thread) if payload.thread_id else []
+    past = [row for row in past if row["engine"] == "openai" and row["state"] == "completed"]
     try:
         await store.begin(x_chat_browser, thread, turn, payload.question, payload.engine, not payload.thread_id)
     except LookupError:
@@ -157,8 +149,7 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                     sources.append(source)
                     yield event("source", source=source)
                 prompt = payload.question + ("\n指定标的 " + payload.symbol if payload.symbol else "")
-                tokens = (chat_stream.stream(config, chat_stream.messages(past, prompt, sources))
-                          if config else local_reply(sources))
+                tokens = chat_stream.stream(config, chat_stream.messages(past, prompt, sources))
                 async for text in tokens:
                     if len(answer) + len(text) > 24000:
                         raise ValueError("Output bound exceeded")

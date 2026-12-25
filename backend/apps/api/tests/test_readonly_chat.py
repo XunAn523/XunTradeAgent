@@ -57,6 +57,23 @@ def test_model_configuration_and_limits(tmp_path, monkeypatch):
     assert "private" not in str(chat_stream.messages(past, "hello", []))
 
 
+def test_missing_engine_local_engine_and_missing_provider_never_create_turns(monkeypatch):
+    app = FastAPI()
+    app.include_router(chat.router)
+    store = SimpleNamespace(begin=AsyncMock(), turns=AsyncMock())
+    app.state.chat_history = store
+    monkeypatch.setattr(chat_stream, "configuration", lambda: None)
+    with TestClient(app) as client:
+        for engine, status in [(None, 422), ("local", 422), ("openai", 409)]:
+            body = {"question": "看一下我的自选"}
+            if engine:
+                body["engine"] = engine
+            response = client.post("/v1/chat/ask", json=body, headers={"X-Chat-Browser": str(uuid4())})
+            assert response.status_code == status
+    store.begin.assert_not_awaited()
+    store.turns.assert_not_awaited()
+
+
 def test_compatible_stream_with_readonly_tool_and_no_network(monkeypatch):
     store = SimpleNamespace(begin=AsyncMock(), finish=AsyncMock(), turns=AsyncMock(return_value=[]))
     config = chat_stream.ChatConfig("https://test.invalid/v1/chat/completions", "offline", "test-credential")
