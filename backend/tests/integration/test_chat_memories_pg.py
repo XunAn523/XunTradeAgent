@@ -1,12 +1,16 @@
 """Exercise the real prompt builder, transport double and a disposable PG store."""
+import asyncio
 import json
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI
+import asyncpg
 import httpx
+import pytest
 
 from apps.api.src.routers import chat
 from platforms.agent_trading_hub.adapters.repositories.chat_history import ChatHistory
+from platforms.agent_trading_hub.adapters.repositories import chat_memories as notes
 
 
 async def test_memory_consent_recall_forgetting_and_thread_boundary(fresh_database_url, monkeypatch):
@@ -80,3 +84,104 @@ async def test_memory_consent_recall_forgetting_and_thread_boundary(fresh_databa
             assert "最初研究目标" not in calls[-1]
     finally:
         await store.close()
+
+
+async def test_private_vectors_only_after_opt_in_and_within_one_browser(fresh_database_url, monkeypatch):
+    owner, other = uuid4(), uuid4()
+    calls = []
+    unit = [1.0] + [0.0] * (notes.local_bge.DIMENSION - 1)
+    text = "合成行情和实盘资格要分开验证"
+    async with asyncpg.create_pool(fresh_database_url, min_size=1, max_size=1) as pool:
+        async def vector(value):
+            calls.append(value)
+            # A single connection must be free even while the encoder is running.
+            assert await asyncio.wait_for(pool.fetchval("select 1"), 1) == 1
+            return unit
+
+        monkeypatch.setattr(notes.local_bge, "vector", vector)
+        item = await notes.save(pool, owner, "research", text)
+        ident = item["id"]
+        assert set(item) == {"id", "text", "kind", "updated_at"}
+        assert not await notes.recall(pool, owner, "花园")
+        await notes.configure(pool, other, True)
+        pref = await notes.save(pool, other, "preference", "只用表格")
+        assert not await notes.save(pool, other, None, "非法编辑", ident)
+        assert text not in str(await notes.recall(pool, other, "花园"))
+        assert not calls
+        await notes.configure(pool, owner, True)
+        assert calls == [text]
+        sql = "select embedding,embedding_space from core.chat_saved_memories where id=$1"
+        assert tuple(await pool.fetchrow(sql, ident)) == (unit, notes.local_bge.SPACE)
+        assert tuple(await pool.fetchrow(sql, pref["id"])) == (None, None)
+        cards = await notes.recall(pool, owner, "花园")
+        assert text in cards[0]["summary"] and calls == [text, "花园"]
+        assert notes.local_bge.SPACE not in str(cards) and "embedding" not in str(cards)
+        assert (await notes.read(pool, owner))["items"] == [item]
+        await pool.execute("update core.chat_saved_memories set embedding_space='old-v1' where id=$1", ident)
+        assert not await notes.recall(pool, owner, "花园")
+        assert calls == [text, "花园"]
+        await notes.configure(pool, owner, False)
+        await notes.save(pool, owner, None, "止盈因子要核查波动率", ident)
+        assert tuple(await pool.fetchrow(sql, ident)) == (None, None)
+        assert not await notes.recall(pool, owner, "止盈因子")
+        assert calls == [text, "花园"]
+        await notes.configure(pool, owner, True)
+        assert calls[-1] == "止盈因子要核查波动率"
+        await notes.save(pool, owner, None, "止损因子", ident)
+        assert calls[-1] == "止损因子"
+        assert tuple(await pool.fetchrow(sql, ident)) == (unit, notes.local_bge.SPACE)
+        monkeypatch.setattr(notes.local_bge, "vector", unavailable)
+        edited = await notes.save(pool, owner, None, "止盈因子要核查波动率", ident)
+        assert tuple(await pool.fetchrow(sql, ident)) == (None, None)
+        assert edited["text"] in str(await notes.recall(pool, owner, "如何研究止盈因子"))
+        assert await notes.remove(pool, owner, ident)
+        assert not await pool.fetchrow(sql, ident)
+
+
+async def unavailable(_):
+    raise OSError("controlled local model failure")
+
+
+async def test_note_vector_revocation_edit_races_and_pg_contract(fresh_database_url, monkeypatch):
+    owner = uuid4()
+    unit = [1.0] + [0.0] * (notes.local_bge.DIMENSION - 1)
+    async with asyncpg.create_pool(fresh_database_url, min_size=1, max_size=1) as pool:
+        await notes.configure(pool, owner, True)
+        monkeypatch.setattr(notes.local_bge, "vector", unavailable)
+        row = await notes.save(pool, owner, "research", "初始方法")
+        pref = await notes.save(pool, owner, "preference", "首选表格")
+        ident = row["id"]
+        update = "update core.chat_saved_memories set embedding=$2, embedding_space=$3 where id=$1"
+        for record, value, space in (
+            (pref["id"], unit, "v1"), (ident, unit, None), (ident, unit, ""),
+            (ident, [1.0], "v1"), (ident, [0.0] * 1024, "v1"),
+            (ident, [float("nan"), *unit[1:]], "v1"), (ident, [None, *unit[1:]], "v1"),
+        ):
+            with pytest.raises(asyncpg.CheckViolationError):
+                await pool.execute(update, record, value, space)
+
+        async def edit_while_encoding(_):
+            await pool.execute("update core.chat_saved_memories set content='并发编辑' where id=$1", ident)
+            return unit
+
+        monkeypatch.setattr(notes.local_bge, "vector", edit_while_encoding)
+        await notes.save(pool, owner, None, "修改前", ident)
+        sql = "select content,embedding from core.chat_saved_memories where id=$1"
+        assert tuple(await pool.fetchrow(sql, ident)) == ("并发编辑", None)
+        await pool.execute(update, ident, unit, notes.local_bge.SPACE)
+        await pool.execute("update core.chat_saved_memories set content='旧客户端编辑' where id=$1", ident)
+        assert tuple(await pool.fetchrow(sql, ident)) == ("旧客户端编辑", None)
+
+        async def revoke_while_encoding(_):
+            await notes.configure(pool, owner, False)
+            return unit
+
+        monkeypatch.setattr(notes.local_bge, "vector", revoke_while_encoding)
+        await notes.save(pool, owner, None, "关闭前", ident)
+        assert tuple(await pool.fetchrow(sql, ident)) == ("关闭前", None)
+        await pool.execute(update, ident, unit, notes.local_bge.SPACE)
+        await notes.configure(pool, owner, True)
+        assert await notes.recall(pool, owner, "花园") == []
+        assert not (await notes.read(pool, owner))["enabled"]
+        await notes.remove(pool, owner)
+        assert not await pool.fetchrow(sql, ident)
