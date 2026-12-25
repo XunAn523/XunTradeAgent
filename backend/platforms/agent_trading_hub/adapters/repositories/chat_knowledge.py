@@ -1,5 +1,6 @@
 """PostgreSQL inverted vector index. Only the release command publishes vectors."""
 from platforms.agent_trading_hub.application import chat_knowledge as kb
+from platforms.agent_trading_hub.application.hybrid_search import fuse
 
 
 async def publish(conn):
@@ -37,5 +38,5 @@ async def search(pool, question):
             group by v.chunk_id having sum(q.weight * v.weight) >= $4
               and (count(*) >= 2 or bool_or(v.term like '@%'))
             order by score desc, v.chunk_id limit $5
-        """, list(vector), list(vector.values()), kb.REVISION, kb.MIN_SCORE, kb.TOP_K)
-    return [(r["chunk_id"], r["score"]) for r in rows]
+        """, list(vector), list(vector.values()), kb.REVISION, kb.MIN_SCORE, len(kb.SECTIONS))
+    return fuse(question, [(r["chunk_id"], r["score"]) for r in rows])
