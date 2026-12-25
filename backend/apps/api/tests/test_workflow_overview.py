@@ -21,4 +21,8 @@ def test_status_reports_only_reason_codes_and_does_not_elevate_waits():
     assert "private" not in str(describe("A", True, row))
     assert "预算" in action("A", "WAITING", "FACTOR_SEARCH", "MODEL_BUDGET_REQUIRED")
     assert "观望" in action("PA", "OBSERVING", "RECONCILIATION", "PA_NO_TRADE")
+    assert "观望" in action("PA", "STOPPED", "RECONCILIATION", "PA_NO_TRADE")
+    assert "阻断" in action("PA", "STOPPED", "RECONCILIATION", None)
+    assert "投影" in action("A", "WAITING", "FACTOR_SEARCH", "ROLE_PROJECTION_PENDING")
+    assert "人工复核" in action("A", "WAITING", "FACTOR_SEARCH", "ROLE_COMPUTE_REVIEW_REQUIRED")
     assert "不代表" in action("A", "COMPLETED", "RECONCILIATION", None)

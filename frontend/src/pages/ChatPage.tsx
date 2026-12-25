@@ -87,6 +87,7 @@ export default function ChatPage() {
     const requested = params.get('flow');
     if (requested !== 'A' && requested !== 'PA') return;
     setTool('memory');
+    setSymbol('');
     setFlow(requested);
     setRunId(params.get('run_id') ?? '');
   }, [params]);
@@ -271,6 +272,7 @@ export default function ChatPage() {
     <div className="chat-controls">
       <label><SlidersHorizontal size={14} /><select aria-label="选择工具" value={tool} disabled={busy} onChange={e => {
         setTool(e.target.value as ChatTool);
+        if (e.target.value === 'memory') setSymbol('');
         if (reviewing) { clearReviewLink(); setRunId(''); }
       }}>
         {tools.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>

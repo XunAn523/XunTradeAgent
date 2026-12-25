@@ -85,6 +85,8 @@ async def test_missing_future_and_invalid_evidence_are_not_disclosed():
         data.diagnosis.update(change)
         assert set(await data.read()) == {"policy"}
     assert "未决" in (await data.read(LATER))["reconciliation"]
+    data.reconciliation["pending"] = False
+    assert "不能据此认定已平仓" in (await data.read(LATER))["reconciliation"]
     data.reconciliation["review"] = SECRET
     assert "reconciliation" not in await data.read(LATER)
 

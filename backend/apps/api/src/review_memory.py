@@ -2,7 +2,7 @@
 import re
 from uuid import UUID
 
-from apps.api.src.workflow_overview import action
+from apps.api.src.workflow_overview import PA_STAGE, action
 from platforms.agent_trading_hub.application import chat_knowledge as kb
 from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.workflow_hub.application import memory_a, memory_pa
@@ -13,11 +13,8 @@ _STATUS = {
     "A": """select state,stage,reason,updated_at,statement_timestamp() as cutoff
         from workflow.runs where tenant_id=$1 and run_id=$2::uuid
         and updated_at <= statement_timestamp()""",
-    "PA": """select r.state,r.reason,r.updated_at,statement_timestamp() as cutoff,
-        case when r.state='ANALYZING' and not exists(
-            select 1 from pa.stage_results where run_id=r.run_id and stage='DIAGNOSIS'
-        ) then 'DIAGNOSIS' when r.state in ('OBSERVING','STOPPED') then 'RECONCILIATION'
-        else 'DECISION' end as stage
+    "PA": f"""select r.state,r.reason,r.updated_at,statement_timestamp() as cutoff,
+        {PA_STAGE} as stage
         from pa.runs r join pa.account_bindings b on b.account_id=r.account_id and b.tenant_id=r.tenant_id
         where r.tenant_id=$1 and r.run_id=$2::uuid and b.provider_id='parquet_replay'
         and r.updated_at <= statement_timestamp()""",
@@ -67,7 +64,7 @@ async def review(pool, flow, run_id, question):
     facts = await module.collect(pool, identifier, cutoff)
     # A second read prevents joining a previously viewed state to a newer decision.
     current = await pool.fetchrow(_STATUS[flow], LOCAL_TENANT_ID, identifier)
-    if not current or current["updated_at"] != status["updated_at"]:
+    if not current or any(current[k] != status[k] for k in ("updated_at", "stage", "state", "reason")):
         return []
     if any(not re.fullmatch("[A-Z_]{1,48}", status[field]) for field in ("stage", "state")):
         return []

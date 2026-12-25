@@ -134,8 +134,11 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
     thread, turn = payload.thread_id or uuid4(), uuid4()
     past = await store.turns(x_chat_browser, thread) if payload.thread_id else []
     # Never reuse private run facts on an unrelated turn, even in the same thread.
-    past = [row for row in past if row["engine"] == "openai" and row["state"] == "completed"
-            and not any(s.get("tool") == "memory" for s in row["sources"])]
+    # A review also cuts off the previous market context. A pronoun in a
+    # later question must not silently resolve to an asset from before it.
+    boundary = next((i + 1 for i in range(len(past) - 1, -1, -1)
+                     if any(s.get("tool") == "memory" for s in past[i]["sources"])), 0)
+    past = [row for row in past[boundary:] if row["engine"] == "openai" and row["state"] == "completed"]
     if payload.tool == "memory":
         past = []
         enabled = "workflow_repository" if payload.flow == "A" else "pa_inputs"

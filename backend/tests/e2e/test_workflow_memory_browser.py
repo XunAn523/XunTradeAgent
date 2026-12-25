@@ -54,6 +54,10 @@ def test_overview_to_scoped_review(preview, flow, width):
         ],
     }
 
+    if flow == "PA":
+        overview["flows"][0].update(state="STOPPED", reason="PA_NO_TRADE",
+                                    stage="RECONCILIATION", next_step="核对本轮对账")
+
     def intercept(route):
         req = route.request
         path = urlsplit(req.url).path.rstrip("/")
@@ -85,7 +89,7 @@ def test_overview_to_scoped_review(preview, flow, width):
         summary = page.locator(".workspace-flows summary")
         expect(summary).to_contain_text("尚无运行")
         summary.click()
-        expect(page.locator(".workspace-flows")).to_contain_text("检查行情交付")
+        expect(page.locator(".workspace-flows")).to_contain_text("检查行情交付" if flow == "A" else "本轮观望")
         expect(page.get_by_role("link", name=f"问答复盘 · {other}")).to_have_count(0)
         page.get_by_role("link", name=f"问答复盘 · {flow}", exact=True).click()
         tool = page.get_by_label("选择工具", exact=True)
@@ -117,6 +121,11 @@ def test_overview_to_scoped_review(preview, flow, width):
         expect(page.locator(".chat-answer")).to_have_count(2)
         assert len(requests) == 2
         assert requests[1]["tool"] == "knowledge" and "flow" not in requests[1] and "run_id" not in requests[1]
+        symbol = page.get_by_label("指定标的", exact=True)
+        symbol.fill("600519")
+        tool.select_option("memory")
+        tool.select_option("auto")
+        expect(symbol).to_have_value("")
         assert not errors
     finally:
         page.close()

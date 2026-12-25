@@ -8,14 +8,20 @@ from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 
 _A = """select run_id,state,stage,reason,updated_at from workflow.runs
     where tenant_id=$1 order by created_at desc, run_id desc limit 1"""
-_PA = """select r.run_id,coalesce(r.state,d.state) as state,
+# The diagnosis row is written before its projection has been verified. Only
+# the durable decision dispatch proves that PAAnalysis validated that projection.
+PA_STAGE = """case
+    when r.state='ANALYZING' and not exists (
+        select from core.dispatch_tasks t where t.tenant_id=r.tenant_id
+        and t.kind='pa-workflow' and t.aggregate_id=r.run_id::text
+        and t.idempotency_key=r.run_id::text || ':DECISION'
+        and t.payload->>'phase'='DECISION' and t.payload->>'request_id'=r.run_id::text
+    ) then 'DIAGNOSIS'
+    when r.state in ('OBSERVING','STOPPED') then 'RECONCILIATION'
+    else 'DECISION' end"""
+_PA = f"""select r.run_id,coalesce(r.state,d.state) as state,
     case when r.run_id is null then 'DATA_CHECK'
-         when r.state='ANALYZING' and exists(
-             select 1 from pa.stage_results s where s.run_id=r.run_id and s.stage='DIAGNOSIS'
-         ) then 'DECISION'
-         when r.state='ANALYZING' then 'DIAGNOSIS'
-         when r.state in ('OBSERVING','STOPPED') then 'RECONCILIATION'
-         else 'DECISION' end as stage,
+         else {PA_STAGE} end as stage,
     case when r.run_id is null then d.reason else r.reason end as reason,
     greatest(r.updated_at,d.updated_at) as updated_at
     from pa.data_requests d full join pa.runs r
@@ -30,14 +36,18 @@ def action(flow, state, stage, reason):
     if state == "NO_RUN":
         return ("在量化工作流核对合成数据范围并新建研究。" if flow == "A"
                 else "在 Agent 研究中确认模拟环境与审批方式。")
-    if state in {"CANCELLED", "STOPPED", "FAILED", "PAUSED", "BUDGET_EXHAUSTED"}:
+    if flow == "PA" and state in {"STOPPED", "OBSERVING"} and reason == "PA_NO_TRADE":
+        return "保留观望结论并核对本轮对账。观望不计作自然开平仓往返。"
+    if state in {"CANCELLED", "STOPPED", "FAILED", "PAUSED"}:
         return "检查最后一份回执与阻断原因，避免重复提交。"
     if state in {"COMPLETED", "NO_QUALIFIED_CANDIDATE"}:
         return "核对研究结论与资格，完成本轮不代表双流程验收通过。"
-    if "BUDGET" in (reason or ""):
+    if state == "BUDGET_EXHAUSTED" or "BUDGET" in (reason or ""):
         return "等待独立预算授权。问答配置不会授权工作流收费。"
-    if reason == "PA_NO_TRADE":
-        return "保留观望结论并核对本轮对账，等待下一次有效信号。"
+    if flow == "A" and reason == "ROLE_PROJECTION_PENDING":
+        return "因子结果正在等待时序投影核对，暂不重复提交计算。"
+    if flow == "A" and reason == "ROLE_COMPUTE_REVIEW_REQUIRED":
+        return "因子计算需要人工复核，请检查计算回执与输入版本。"
     if state == "WAITING_APPROVAL":
         return "核对计划版本与有效期，审批前不执行。"
     if stage == "DATA_CHECK" or state == "WAITING_DATA":

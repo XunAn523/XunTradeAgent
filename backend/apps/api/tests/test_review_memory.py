@@ -48,6 +48,13 @@ async def test_new_state_requires_a_new_read(monkeypatch):
     assert await review_memory.review(pool, "A", RUN, "开仓") == []
 
 
+async def test_stage_change_without_updated_at_is_not_a_stable_snapshot(monkeypatch):
+    status = dict(cutoff=NOW, updated_at=NOW, state="ANALYZING", stage="DIAGNOSIS", reason=None)
+    pool = SimpleNamespace(fetchrow=AsyncMock(side_effect=[status, dict(status, stage="DECISION")]))
+    monkeypatch.setattr(review_memory.memory_pa, "collect", AsyncMock(return_value=[]))
+    assert await review_memory.review(pool, "PA", RUN, "解释诊断") == []
+
+
 def test_memory_never_leaks_into_next_turn_and_missing_scope_never_calls_provider(monkeypatch):
     app = FastAPI()
     app.include_router(chat.router)
@@ -55,7 +62,8 @@ def test_memory_never_leaks_into_next_turn_and_missing_scope_never_calls_provide
                     sources=[dict(tool="memory", run_id=str(uuid4()))])
     pool = SimpleNamespace(fetchrow=AsyncMock(return_value=None))
     store = SimpleNamespace(pool=AsyncMock(return_value=pool), begin=AsyncMock(), finish=AsyncMock(),
-                            turns=AsyncMock(return_value=[previous]))
+                            turns=AsyncMock(return_value=[dict(previous, question="600519行情",
+                                sources=[dict(tool="market", instrument_id="600519")]), previous]))
     app.state.chat_history = store
     app.state.workflow_repository = object()
     monkeypatch.setattr(chat.chat_stream, "configuration", lambda: object())
@@ -85,3 +93,4 @@ def test_memory_never_leaks_into_next_turn_and_missing_scope_never_calls_provide
                     json=dict(engine="openai", question="你好", thread_id=body["thread_id"]))
         assert len(calls) == 2 and "禁止混入" not in str(calls)
         assert "合成研究" not in calls[-1]
+        assert "600519" not in calls[-1]

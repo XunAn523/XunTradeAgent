@@ -16,6 +16,8 @@ const names: Record<string, string> = {
   RECONCILIATION: '收盘对账', DIAGNOSIS: '市场诊断', DECISION: '决策计划',
   MODEL_BUDGET_REQUIRED: '等待关联模型预算', PA_MODEL_BUDGET_REQUIRED: '等待关联 PA 预算',
   PA_CONFIRMATION_REQUIRED: '等待人工确认计划', DATA_RANGE_DELIVERY_REQUIRED: '等待行情交付',
+  PA_NO_TRADE: '本轮无交易计划', ROLE_PROJECTION_PENDING: '等待因子时序投影',
+  ROLE_COMPUTE_REVIEW_REQUIRED: '因子计算待复核',
   FUTURE_REVIEWED_CALENDAR_REQUIRED: '等待审核交易日历', FUTURE_RANGE_PENDING: '等待未来行情',
   PAPER_ACTUAL_TRADING_DATES_PENDING: '等待实际交易日收盘',
 };
@@ -23,6 +25,7 @@ const label = (value: string) => names[value] ?? value;
 
 function stateText(flow: FlowStatus) {
   if (!flow.enabled) return '未启用';
+  if (flow.flow === 'PA' && flow.state === 'STOPPED' && flow.reason === 'PA_NO_TRADE') return '本轮观望';
   if (['NO_RUN', 'NO_RUNS', 'EMPTY', 'NOT_STARTED', 'IDLE'].includes(flow.state) && !flow.run_id) return '尚无运行';
   return label(flow.state) || (flow.run_id ? '状态未知' : '尚无运行');
 }
@@ -66,7 +69,7 @@ function FlowOverview() {
         {item.next_step && <p>下一步　{label(item.next_step)}</p>}
       </article>;
     })}</div>}
-    <footer>{data && <span>知识库版本　{data.knowledge.revision || '未知'}</span>}
+    <footer>{data && <span title={data.knowledge.revision}>知识库版本　{data.knowledge.revision?.slice(0, 10) || '未知'}</span>}
       <button type="button" disabled={!data && !failed} onClick={() => setRevision(n => n + 1)}>刷新流程状态</button>
     </footer>
   </details>;

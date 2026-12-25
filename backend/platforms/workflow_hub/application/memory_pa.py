@@ -193,7 +193,8 @@ async def collect(pool, run_id: str, as_of: datetime) -> list[dict]:
         except (ValueError, TypeError):
             return facts
         if observed.utcoffset() is not None and observed <= as_of:
-            state = "仍有未决事项。" if reconciliation["pending"] else "本次未发现未决事项。"
+            state = ("本轮仍有未决委托。" if reconciliation["pending"]
+                     else "本轮对账未见未结委托，不能据此认定已平仓或保护已解除。")
             review = _REVIEW[reconciliation["review"]]
             text = f"已记录描述性对账。{state}建议{review}，不自动改写提示词或风控。"
             facts.append(_fact(run, "reconciliation", "PA 对账复盘", text,

@@ -26,6 +26,7 @@ async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monk
         request = PAStart(account_id=f.account, instrument_id="EQUITY:CN.SSE:600519", objective=marker)
         created = await f.pa.create_request(request, "pa-memory-controlled", provider.metadata())
         identifier = str(created["request_id"])
+        observed_stages = set()
 
         async def process(grant):
             phase = grant["payload"]["phase"]
@@ -34,7 +35,14 @@ async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monk
             if phase == "RECONCILIATION":
                 return await feedback.execute(grant)
             assert phase in {"DIAGNOSIS", "DECISION"}
-            return await analysis.execute(grant)
+            done = await analysis.execute(grant)
+            if phase == "DIAGNOSIS":
+                from apps.api.src.workflow_overview import overview
+                dashboard = await overview(pool, quant=True, pa=True)
+                stage = dashboard["flows"][1]["stage"]
+                assert stage == ("DECISION" if done else "DIAGNOSIS")
+                observed_stages.add(stage)
+            return done
 
         handlers = {"pa-workflow": process, "market-background": source.execute,
                     "projection": analysis.analytics.project}
@@ -66,6 +74,8 @@ async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monk
         from apps.api.src.review_memory import review
         sources = await review(pool, "PA", identifier, "诊断与决策")
         assert sources[0]["source"] == "PA · 运行状态"
+        assert "观望" in sources[0]["summary"] and "不计作" in sources[0]["summary"]
+        assert "不能据此认定已平仓" in facts[-1]["text"]
         assert {s["kind"] for s in sources[1:]} == {"policy", "decision", "diagnosis", "reconciliation"}
         assert marker not in str(sources)
         assert not await review(pool, "A", identifier, "复盘")
@@ -73,6 +83,7 @@ async def test_pa_memory_visibility_and_redaction(execution_case, tmp_path, monk
         assert all(item["observed_at"] <= now and item["path"] == "/research" for item in facts)
         assert all("替身" in item["text"] for item in facts[1:3])
         assert "NO_TRADE" in facts[2]["text"]
+        assert observed_stages == {"DIAGNOSIS", "DECISION"}
         assert all(value not in str(facts) for value in (
             marker, f.account, "account_context", "cash", "quantity", "order_id", "prompt_version",
             "持仓", "订单", "账户", "entry_price", "trade_action", "model_configuration_hash",
