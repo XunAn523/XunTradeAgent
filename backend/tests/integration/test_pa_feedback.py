@@ -19,7 +19,15 @@ async def audit(f,identifier,*,cause='CONTROLLED_AUDIT'):
         if (await f.pool.fetchval('select state from core.dispatch_tasks where dispatch_id=$1::uuid',task))=='SUCCEEDED':
             return await f.pool.fetchrow('select * from pa.reconciliations where run_id=$1::uuid and cause_key=$2',identifier,cause)
         await f.pa.recover_due()
-        row=await f.pool.fetchrow("select * from core.dispatch_tasks where kind=any($1::text[]) and state in ('PENDING','WAITING') and eligible_at<=clock_timestamp() and (kind='projection' or payload->>'phase'='RECONCILIATION') order by created_at limit 1",list(handlers))
+        # Two independent production consumers share this single test driver.
+        # A retried reconciliation must not starve its own projection when
+        # broker round trips take longer than the retry interval.
+        row=await f.pool.fetchrow("""
+            select * from core.dispatch_tasks
+            where kind=any($1::text[]) and state in ('PENDING','WAITING')
+              and eligible_at<=clock_timestamp() and (kind='projection' or payload->>'phase'='RECONCILIATION')
+            order by delivery_count,created_at,dispatch_id limit 1
+        """,list(handlers))
         if row is None:await asyncio.sleep(.05);continue
         async def checked(grant):
             try:return await handlers[row['kind']](grant)
