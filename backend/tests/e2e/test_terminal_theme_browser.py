@@ -30,6 +30,16 @@ def test_daylight_replay_and_theme_persistence():
         assert root.get_attribute("data-theme") == "light"
         source = page.locator("select").filter(has_text="内置模拟数据")
         source.select_option(value="parquet_replay")
+        # Check resolved roles after the route stylesheet has loaded.
+        palette = page.evaluate("""() => {
+            const style = getComputedStyle(document.documentElement);
+            return ['--color-bg-page', '--color-text-primary', '--day-accent', '--chart-down']
+                .map(key => style.getPropertyValue(key).trim().toLowerCase());
+        }""")
+        assert palette == ["#f4f4f4", "#1f1f1e", "#d07d33", "#cf222e"]
+        assert page.locator(".research-run-button").evaluate(
+            "button => getComputedStyle(button).backgroundColor"
+        ) == "rgb(31, 29, 26)"
         search = page.get_by_placeholder("搜索 600519 或模拟标的名称")
         search.fill("600519")
         page.locator('button[role="option"]').first.click()
@@ -51,7 +61,7 @@ def test_daylight_replay_and_theme_persistence():
           return null;
         }"""
         day = canvas.evaluate(read_candle)
-        assert day
+        assert day == "#1a7f37"
         page.get_by_role("button", name="切换到夜间模式").click()
         assert root.get_attribute("data-theme") == "dark"
         night = canvas.evaluate(read_candle)

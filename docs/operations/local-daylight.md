@@ -34,7 +34,16 @@
 
 首次访问使用日间主题。桌面在左侧 XT 下方切换，移动端在底栏右侧切换。偏好保存在当前站点的 `xuntrade.theme`，清除站点数据后恢复日间。禁止浏览器存储时，仅当前页面的选择有效。
 
-参考 [MT5 图表颜色设置](https://www.metatrader5.com/en/terminal/help/charts_advanced/charts_settings) 的白底方案，在本项目中独立定义色值。主面板白色、工具条浅灰、选中项浅蓝。图表采用浅色虚线网格，涨跌蜡烛分别为 `#169b80` 和 `#df525a`，均线为 `#315eb8`。买卖按钮使用蓝、红和方向文字，禁用态保留。文本与蜡烛分别取色，避免细字在白底失去对比度。
+当前日间主题按照项目第三方声明中的 [LangAlpha Web 浅色 CSS](https://github.com/ginlix-ai/LangAlpha/blob/main/web/src/styles/tokens.css) 与[设计说明](https://github.com/ginlix-ai/LangAlpha/blob/main/DESIGN.md) 调整，使用现有组件与本地数据。夜间配色保持原样。
+
+| 界面元素 | 日间色值与验收要求 |
+| --- | --- |
+| 工作区与面板 | 背景 `#F4F4F4`、白色面板、`#E6E6E6` 分隔线。搜索建议使用白底，悬停行有清晰标记 |
+| 文字与主按钮 | 正文 `#1F1F1E`、次要文字 `#5F5E5A`，主按钮为 `#1F1D1A` 底和 `#FAF9F7` 字 |
+| 导航与提示 | 选中项用中性灰底，位置标记为 `#FFAA21`，模拟数据提示左边线为 `#D07D33` |
+| 行情 | 涨跌蜡烛和买卖操作使用 `#1A7F37`、`#CF222E`，EMA 指标线使用 `#2A78D6`。切换主题后当前图表和选中标的保留 |
+
+股票目录已按[公开来源增补](public-equity-catalog.md)。可在[市场行情](http://127.0.0.1:5177/market)输入“万科A”或“920000.BJ”检查选项。目录支持检索，行情仍由所选来源按需获取。顶部提示只说明 Paper 稳定性验证使用合成行情。
 
 修改配色时先检查 `frontend/src/design-system/tokens.css`、`frontend/src/styles/daylight.css` 和 `CandlestickPaint.tsx`。Canvas 需要在主题变化时重新绘制，SVG 使用 CSS 变量。以下测试需要运行中的本地服务、后端 browser 依赖和 Microsoft Edge。测试仅验证内置模拟快照，不提交订单或请求模型。
 

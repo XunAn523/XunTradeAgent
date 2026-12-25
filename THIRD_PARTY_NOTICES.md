@@ -11,6 +11,8 @@
 
 ## LangAlpha Web
 
+- Daylight palette reference: [LangAlpha Web theme tokens](https://github.com/ginlix-ai/LangAlpha/blob/main/web/src/styles/tokens.css) and [design guidance](https://github.com/ginlix-ai/LangAlpha/blob/main/DESIGN.md). The light theme in `frontend/src/styles/daylight.css` maps selected public color values onto existing XunTradeAgent components. No upstream services are required.
+
 - Source project: `D:\荨安\XunTardeAgent\参考\LangAlpha\web`
 - Source snapshot: local reference copy inspected on 2026-07-31; the supplied reference directory does not contain Git revision metadata.
 - License: Apache License 2.0; source license at `D:\荨安\XunTardeAgent\参考\LangAlpha\LICENSE`.

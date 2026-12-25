@@ -651,7 +651,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <rect x="0" y="0" width={CHART.width} height={layout.height} className="interactive-candle-chart__background" />
         <line x1={plotRight} x2={plotRight} y1={layout.priceTop} y2={dataPaneBottom} className="interactive-candle-chart__axis-line" />
         <line x1={CHART.left} x2={plotRight} y1={layout.axisY - 10} y2={layout.axisY - 10} className="interactive-candle-chart__axis-line" />
-        <text x={plotRight + 10} y={layout.priceTop - 2} className="interactive-candle-chart__axis-title">价格</text>
+        <text x={plotRight - 4} y={layout.priceTop - 2} textAnchor="end" className="interactive-candle-chart__axis-title">价格</text>
         <text x={CHART.left} y={layout.axisY + 22} className="interactive-candle-chart__axis-title">时间</text>
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={layout.priceTop + layout.priceHeight * fraction} y2={layout.priceTop + layout.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={layout.priceTop + layout.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         {mainChartReadouts.map((readout, index) => <text key={readout.key} x={CHART.left + 6} y={layout.priceTop + 16 + index * 14} className={`interactive-candle-chart__indicator-readout interactive-candle-chart__indicator-readout--${readout.key}`}>{readout.text}</text>)}
@@ -701,7 +701,14 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
             <text x={timeLabelX + timeLabelWidth / 2} y={layout.axisY - fixedSvgLength(4)} textAnchor="middle" className="interactive-candle-chart__crosshair-axis-text">{timeLabel}</text>
           </g>;
         })()}
-        {timeGrid.map((fraction) => { const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1); const bar = visible[index]; return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={layout.axisY} textAnchor="middle" className="interactive-candle-chart__axis">{formatTime(bar.time)}</text> : null; })}
+        {timeGrid.map((fraction) => {
+          const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1);
+          const bar = visible[index];
+          return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={layout.axisY}
+            textAnchor={fraction === 0 ? 'start' : 'middle'} className="interactive-candle-chart__axis">
+            {formatTime(bar.time)}
+          </text> : null;
+        })}
         <text x={CHART.left} y={layout.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
     </div>
