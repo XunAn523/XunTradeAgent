@@ -435,18 +435,18 @@ export default function WatchlistPage() {
     <div className="watchlist-layout">
       <section className="watchlist-table-card">
         <div className="watchlist-table-card__header"><span>{category === 'ALL' ? '跨市场自选' : `${categoryLabel} · ${activeGroupLabel}`}</span><small>{loading ? '正在同步…' : `${filtered.length} 个标的 · 覆盖 ${marketCount} 个市场 · ${liveRefreshActive ? '实时 3 秒' : '降频 60 秒'}`}</small></div>
-        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>板块</th><th>市场 / 类型</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
+        <div className="watchlist-table-wrap"><table className="watchlist-table"><thead><tr><th>标的</th><th>最新价</th><th>涨跌幅</th><th>成交量</th><th>成交额</th><th>板块</th><th>市场 / 类型</th><th>状态</th><th aria-label="操作" /></tr></thead><tbody>{filtered.map((item) => {
           const change = Number(item.quote?.change_percent);
           const positive = Number.isFinite(change) && change >= 0;
           const priceDigits = item.quote_currency === 'CNY' ? 2 : 4;
           return <tr key={item.instrument_id} className={selected?.instrument_id === item.instrument_id ? 'is-selected' : ''} onClick={() => setSelectedId(item.instrument_id)}>
             <td><strong>{formatInstrumentSymbol(item.symbol, item.venue_id)}</strong><small>{item.display_name}</small></td>
-            <td><span className="watchlist-group-tag">{item.group_id ? groupNames.get(item.group_id) ?? '已删除板块' : '未分类'}</span></td>
-            <td><span className="watchlist-market-tag">{item.venue_id}</span><small>{assetLabels[item.asset_class]}</small></td>
             <td>{formatNumber(item.quote?.last, priceDigits)} <small>{item.quote_currency}</small></td>
             <td className={positive ? 'is-positive' : 'is-negative'}>{Number.isFinite(change) ? <>{positive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{positive ? '+' : ''}{formatNumber(item.quote?.change_percent)}%</> : '—'}</td>
             <td>{formatCompact(item.quote?.volume)}</td>
             <td>{formatCompact(item.quote?.turnover)}</td>
+            <td><span className="watchlist-group-tag">{item.group_id ? groupNames.get(item.group_id) ?? '已删除板块' : '未分类'}</span></td>
+            <td><span className="watchlist-market-tag">{item.venue_id}</span><small>{assetLabels[item.asset_class]}</small></td>
             <td><span className={`watchlist-session${item.quote ? ' is-live' : ''}`}><i />{item.quote ? '已刷新' : '待获取'}</span></td>
             <td><button type="button" className="watchlist-star is-starred" aria-label={`移除 ${formatInstrumentSymbol(item.symbol, item.venue_id)} 自选`} disabled={mutationBusy} onClick={(event) => { event.stopPropagation(); void removeItem(item); }}><Star size={16} fill="currentColor" /></button></td>
           </tr>;

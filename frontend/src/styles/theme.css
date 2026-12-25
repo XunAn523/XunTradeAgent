@@ -46,9 +46,15 @@
   height: 28px;
   margin-right: 8px;
   padding: 4px;
+  color: var(--color-focus);
+  border-color: transparent;
+  border-radius: 6px;
 }
-.workspace-page .workspace-card p { font-size: 12px; }
-.workspace-page .strategy-summary :is(span, small) { font-size: 11px; }
+.workspace-page .workspace-card strong { font-size: 14px; }
+.workspace-page .workspace-card p { font-size: 13px; color: var(--color-text-secondary); }
+.workspace-page .strategy-summary > div { background: var(--color-bg-tool-card); padding-block: 14px; }
+.workspace-page .strategy-summary strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.workspace-page .strategy-summary span { font-size: 12px; font-weight: 600; }
 
 /* Pair existing trading controls with LangAlpha's surface and annotation roles. */
 :root { accent-color: var(--color-btn-primary-bg); }
@@ -60,15 +66,23 @@
   background: var(--color-btn-primary-bg);
   color: var(--color-btn-primary-text);
   border-color: transparent;
+  border-radius: 8px;
+  font-size: 15px;
+  letter-spacing: .04em;
 }
 .reference-rail :is(.reference-nav__item, .reference-nav__more, .theme-toggle) {
   color: hsl(var(--sidebar-icon));
+  border-radius: 6px;
 }
 .reference-rail :is(.reference-nav__item, .reference-nav__more, .theme-toggle):is(.is-active, :hover, :focus-visible) {
   background: hsl(var(--sidebar-hover));
   color: hsl(var(--sidebar-icon-selected));
 }
+.reference-rail :is(.reference-nav__item, .reference-nav__more).is-active {
+  background: var(--color-accent-soft);
+}
 .reference-rail .reference-nav__item.is-active::before {
+  border-radius: 2px;
   left: 0;
   background: hsl(var(--sidebar-indicator));
 }
@@ -91,14 +105,20 @@
   background: var(--color-accent-primary);
 }
 
-.app-main ::-webkit-scrollbar-thumb { background: var(--color-art-line-lo); }
+/* Tint the native date glyph while retaining its keyboard and pointer behavior. */
+@media (forced-colors: none) {
+  input::-webkit-calendar-picker-indicator { filter: brightness(0) invert(.84) sepia(.4); }
+  :root[data-theme="light"] input::-webkit-calendar-picker-indicator {
+    filter: brightness(0) invert(.3) sepia(.8) saturate(1.8);
+  }
+}
 .app-main :is(input, select, textarea)::placeholder { color: var(--color-text-muted); opacity: 1; }
 .app-main :is(input, select, textarea):focus-visible {
-  outline: 2px solid var(--color-text-primary);
+  outline: 2px solid var(--color-focus);
   outline-offset: -1px;
 }
 .app-main :is(.market-search-field, .market-instrument-autocomplete) > label:focus-within {
-  outline: 1px solid var(--color-text-primary);
+  outline: 2px solid var(--color-focus);
   outline-offset: -1px;
 }
 .app-main :is(.market-search-field, .market-instrument-autocomplete) > label input:focus-visible {
@@ -116,7 +136,7 @@
   background: var(--color-bg-hover);
 }
 .app-main .market-search-suggestions :is(strong, span) { font-size: 12px; }
-.app-main .market-search-suggestions small { font-size: 10px; color: var(--color-text-secondary); }
+.app-main .market-search-suggestions small { font-size: 11px; color: var(--color-text-secondary); }
 .app-main .market-search-suggestions::-webkit-scrollbar-thumb {
   background: var(--color-art-line-lo);
   border-color: var(--color-bg-elevated);
@@ -159,7 +179,7 @@
   background: var(--color-bg-card-hover);
 }
 .app-main :is(.watchlist-table, .wf-table table, .research-table, .terminal-table) tbody tr:hover:not(.is-selected) {
-  background: var(--color-bg-tool-card);
+  background: var(--color-bg-hover);
 }
 
 /* MarketView chart surfaces use the card, grid and secondary text colors.
@@ -206,4 +226,110 @@
   background: var(--color-bg-card);
   color: var(--color-text-primary);
   font: inherit;
+}
+
+/* Keep secondary text readable in the compact data panels. */
+.app-main :is(.market-source-picker > span, .market-quick-jump header span,
+  .market-instrument-strip__market, .market-instrument-strip code, .market-instrument-strip__quote span,
+  .market-instrument-strip__quote em, .market-chart-meta span, .market-depth-grid__last span,
+  .watchlist-summary span, .watchlist-summary small, .watchlist-market-level > span,
+  .watchlist-filters button, .watchlist-filters small, .watchlist-group-level > span,
+  .watchlist-group-card strong, .watchlist-group-card small, .watchlist-catalog-source select,
+  .watchlist-toolbar__context, .watchlist-table-card__header small, .watchlist-table th,
+  .watchlist-table small, .watchlist-group-tag, .watchlist-market-tag, .watchlist-session,
+  .watchlist-detail__asset span, .watchlist-detail-chart header span, .watchlist-detail-chart header small,
+  .watchlist-detail-chart__state, .watchlist-group-select span, .watchlist-group-select select,
+  .watchlist-spec dt, .watchlist-spec dd, .watchlist-spec code, .watchlist-detail__note p,
+  .interactive-candle-chart__toolbar button, .interactive-candle-chart__actions > span,
+  .interactive-candle-chart--compact .interactive-candle-chart__readout, .interactive-candle-chart__readout) {
+  font-size: 11px;
+}
+.app-main .terminal-watchlist { display: flex; flex-direction: column; }
+.app-main .terminal-watchlist__footer {
+  position: static;
+  margin-top: auto;
+  padding: 9px 10px;
+  border-top: 1px solid var(--color-border-muted);
+}
+.app-main :is(.terminal-market-state, .terminal-symbol small, .terminal-watchlist__footer,
+  .terminal-order-book__columns, .terminal-order-book__level, .terminal-timeframes button,
+  .terminal-chart-panel__header span, .terminal-quote-strip strong, .terminal-field small,
+  .terminal-symbol-switch select, .terminal-ticket__quote span, .terminal-order-book header strong,
+  .terminal-order-book header span, .terminal-order-book footer, .terminal-risk span, .terminal-risk small,
+  .terminal-dock__tabs button, .terminal-dock__tabs span, .terminal-dock__notice, .terminal-table th) {
+  font-size: 11px;
+}
+.app-main :is(.research-model-select span, .research-model-select select, .research-model-status,
+  .research-model-capability, .research-timeframes button, .research-bar-count-input span,
+  .research-bar-count-input input, .research-run-gate, .pa-actions small, .research-context-meter span,
+  .research-stage-tab small, .research-stage-tab em, .research-composer > div > span,
+  .research-context-meter strong, .research-stage-tab__number, .research-stage-card header span,
+  .research-diagnosis-grid span, .research-diagnosis-grid p, .research-reasoning-card header span,
+  .research-reasoning-card header small, .research-reasoning-card__empty, .research-tool-row__state,
+  .research-tool-row__copy small, .research-tool-row__copy strong, .research-tool-row__label,
+  .research-kline-card header small, .research-live-turn-card__header small, .research-live-turn-tabs button,
+  .research-live-log__empty, .decision-score-card span, .decision-score-card small,
+  .decision-diagnosis-card dt, .decision-diagnosis-card dd, .standard-signal-card small,
+  .standard-signal-card__direction span, .standard-signal-card dt, .standard-signal-card dd, .audit-card p) {
+  font-size: 11px;
+}
+.app-main :is(.strategy-authoring-create label span, .strategy-authoring-create label input,
+  .strategy-authoring-create > span, .strategy-registry__title small, .strategy-authoring-route header small,
+  .strategy-authoring-route label span, .strategy-authoring-route select, .strategy-authoring-route__scope span,
+  .strategy-authoring-route__scope small, .strategy-authoring-route__bindings span,
+  .strategy-authoring-route__bindings .is-empty) {
+  font-size: 11px;
+}
+
+.app-main :is(.terminal-symbol strong, .terminal-symbol > span:not(:first-child),
+  .market-instrument-autocomplete label input, .terminal-order, .watchlist-table, .watchlist-table strong) {
+  font-size: 12px;
+}
+.app-main :is(.terminal-symbol, .watchlist-table) { color: var(--color-text-primary); }
+.app-main :is(.terminal-quote-strip, .terminal-ticket__quote, .watchlist-spec, .research-table) {
+  font-variant-numeric: tabular-nums;
+}
+.app-main .watchlist-table { min-width: 720px; }
+.app-main .watchlist-table :is(th, td):nth-child(n+2):nth-child(-n+5) { text-align: right; }
+.app-main .watchlist-table :is(th, td):nth-child(8) { text-align: center; }
+
+/* Give the market names space to wrap at word boundaries. */
+@media (min-width: 768px) {
+  .app-main :is(.watchlist-market-level, .watchlist-group-level) > span { width: 128px; }
+}
+.app-main .watchlist-filters button { white-space: nowrap; }
+.app-main .watchlist-filters button.is-active {
+  color: var(--color-focus);
+  border-color: var(--color-accent-overlay);
+  font-weight: 600;
+}
+@media (max-width: 767px) {
+  .app-main .watchlist-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .app-main .watchlist-summary > div { padding: 8px !important; }
+  .app-main .watchlist-summary strong { min-height: 22px; }
+  .app-main .watchlist-summary small { line-height: 1.45; white-space: normal; text-wrap: balance; }
+  .app-main .watchlist-groups > header { flex-direction: row; align-items: center; }
+  .app-main .watchlist-market-level .watchlist-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .app-main .watchlist-market-level .watchlist-filters button { min-height: 32px; }
+  .watchlist-table :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--color-bg-card);
+    box-shadow: 1px 0 var(--color-border-default);
+  }
+  .watchlist-table .is-selected td:first-child {
+    background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-card);
+    box-shadow: inset 3px 0 var(--color-accent-primary), 1px 0 var(--color-border-default);
+  }
+}
+@media (max-width: 520px) {
+  .app-main .terminal-symbol-list {
+    grid-template-columns: 1fr;
+    max-height: 276px;
+    overflow-y: auto;
+  }
 }

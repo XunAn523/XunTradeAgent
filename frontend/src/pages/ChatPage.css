@@ -10,7 +10,7 @@
 .chat-page .chat-scrim {display:none;}
 .chat-history {width:238px; flex:none; display:flex; flex-direction:column; padding:18px 12px; background:var(--color-bg-canvas); border-right:1px solid var(--color-border-default);}
 .chat-history .chat-new, .chat-page .chat-send {background:var(--color-btn-primary-bg); color:var(--color-btn-primary-text);}
-.chat-history .chat-new:enabled:hover, .chat-page .chat-send:enabled:hover {background:var(--color-btn-primary-bg); opacity:.85;}
+.chat-history .chat-new:enabled:hover, .chat-page .chat-send:enabled:hover {background:var(--color-btn-primary-hover);}
 .chat-new {font-weight:550; min-height:36px;}
 .chat-search {display:flex; align-items:center; margin:12px 0 22px; color:var(--color-text-secondary); gap:9px; padding:8px; font-size:13px; border-bottom:1px solid var(--color-border-default);}
 .chat-history h3 {display:flex; align-items:center; gap:7px; color:var(--color-text-secondary); font-size:12px; font-weight:500; margin:0 8px 10px;}
@@ -35,7 +35,7 @@
 .chat-title svg,.chat-name svg {color:var(--color-accent-primary);}
 .chat-title h1 {font-size:clamp(24px,2.4vw,34px); line-height:1.35; font-family:'Songti SC','SimSun',serif; font-weight:600; margin:0;}
 .chat-editor {background:var(--color-bg-card); border:1px solid var(--color-border-input); border-radius:18px; box-shadow:var(--shadow-card); padding:16px 14px 12px;}
-.chat-editor:focus-within {border-color:var(--color-accent-overlay);}
+.chat-editor:focus-within {border-color:var(--color-focus); box-shadow:0 0 0 3px var(--color-accent-soft), var(--shadow-card);}
 .chat-editor textarea {display:block; width:100%; min-height:66px; padding:2px 6px; line-height:1.7; resize:none; font-size:15px;}
 .app-main .chat-page .chat-editor :is(textarea,input):focus-visible {outline:none;}
 .chat-controls {display:flex; gap:10px; align-items:center; color:var(--color-text-secondary); font-size:12px; margin-top:10px;}
@@ -82,5 +82,5 @@
   .chat-welcome > div {padding:28px 0;}
   .chat-title {margin-bottom:22px;}
   .chat-message {font-size:14px;}
-  .chat-main footer {font-size:10px;}
+  .chat-main footer {font-size:11px;}
 }

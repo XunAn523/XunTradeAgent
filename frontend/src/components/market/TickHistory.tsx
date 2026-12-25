@@ -63,7 +63,7 @@ export default function TickHistory({ source, instrument, initial }: {
       </tr></thead><tbody>
         {rows.map((row, i) => <tr key={i} title={date.format(row.time_ms) + ' ' + clock.format(row.time_ms)}>
           <td>{clock.format(row.time_ms)}</td>
-          {trade ? <><td>{row.px}</td><td>{row.qty ?? '—'}</td><td>{labels[row.side ?? ''] ?? '—'}</td></> :
+          {trade ? <><td>{row.px}</td><td>{row.qty ?? '—'}</td><td data-side={row.side}>{labels[row.side ?? ''] ?? '—'}</td></> :
             <><td title={'买量 ' + (row.bid_qty ?? '—')}>{row.bid ?? '—'}</td><td title={'卖量 ' + (row.ask_qty ?? '—')}>{row.ask ?? '—'}</td><td>{row.last ?? '—'}</td></>}
         </tr>)}
       </tbody></table></div>}

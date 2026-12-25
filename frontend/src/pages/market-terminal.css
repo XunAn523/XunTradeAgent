@@ -140,7 +140,7 @@
   margin-right: 3px;
   color: var(--color-text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: .06em;
 }
@@ -155,7 +155,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .interactive-candle-chart__indicator-panel button:hover,
@@ -255,7 +255,7 @@
 
 .market-side-panel > header > small,
 .market-side-panel > footer {
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .market-side-panel__state {
@@ -270,7 +270,7 @@
 .market-depth-grid__head,
 .market-trade-tape__head {
   padding-bottom: 4px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .market-depth-grid__head,
@@ -293,7 +293,7 @@
 }
 
 .market-depth-grid__last small {
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .market-trade-tape__head,
@@ -360,7 +360,7 @@
 
 .market-quick-jump__item small,
 .market-quick-jump__quote em {
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .interactive-candle-chart__volume-grid {

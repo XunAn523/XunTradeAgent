@@ -4,8 +4,6 @@
   --sidebar-width: 80px;
   --workspace-width: 272px;
   --context-width: 336px;
-  --chart-up: var(--color-profit);
-  --chart-down: var(--color-loss);
   --chart-average: var(--chart-ma20);
   --chart-series: var(--color-info);
   --chart-sar: var(--chart-ma200);

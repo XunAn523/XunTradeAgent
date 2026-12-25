@@ -37,13 +37,13 @@ def test_daylight_replay_and_theme_persistence():
                     '--chart-down', '--color-border-default']
                 .map(key => style.getPropertyValue(key).trim().toLowerCase());
         }""")
-        assert palette == ["#f5f4f1", "#1f1f1e", "#d07d33", "#cf222e", "#e8e8e6"]
+        assert palette == ["#f5f4f1", "#44342a", "#d07d33", "#cf222e", "#e7dfd6"]
         assert page.locator("body").evaluate(
             "el => getComputedStyle(el).backgroundColor"
         ) == "rgb(245, 244, 241)"
-        assert page.locator(".research-run-button").evaluate(
-            "button => getComputedStyle(button).backgroundColor"
-        ) == "rgb(31, 29, 26)"
+        background = "el => getComputedStyle(el).backgroundColor"
+        for selector in (".research-run-button", ".reference-logo"):
+            assert page.locator(selector).evaluate(background) == "rgb(113, 71, 47)"
         search = page.get_by_placeholder("搜索 600519 或模拟标的名称")
         search.fill("600519")
         page.locator('button[role="option"]').first.click()
@@ -54,7 +54,7 @@ def test_daylight_replay_and_theme_persistence():
         assert "600519" in instrument
         # The canvas must repaint both candles and translucent volume bars.
         grid = page.locator(".interactive-candle-chart__grid").first
-        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(232, 232, 230)"
+        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(231, 223, 214)"
         read_candle = """(canvas, volumeAlpha) => {
           const {width, height} = canvas;
           const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
@@ -72,12 +72,25 @@ def test_daylight_replay_and_theme_persistence():
         assert canvas.evaluate(read_candle, 0.25) == "#1a7f37"
         page.get_by_role("button", name="切换到夜间模式").click()
         assert root.get_attribute("data-theme") == "dark"
-        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(46, 48, 51)"
+        assert page.locator("body").evaluate(background) == "rgb(49, 42, 38)"
+        for selector in (".research-run-button", ".reference-logo"):
+            assert page.locator(selector).evaluate(background) == "rgb(243, 201, 153)"
+        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(87, 75, 66)"
         assert canvas.evaluate(read_candle, 0.30) == "#3fb950"
         assert search.input_value() == instrument
+        # A narrower panel must leave enough space for the label and its background.
+        badge = page.locator(".interactive-candle-chart__last-box").first
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.wait_for_function("""() => {
+            const badge = document.querySelector('.interactive-candle-chart__last-box');
+            return badge && badge.getBoundingClientRect().right <=
+                badge.ownerSVGElement.getBoundingClientRect().right + 0.5;
+        }""")
+        assert badge.evaluate("el => getComputedStyle(el).fill") == "rgb(243, 201, 153)"
         page.reload()
         page.get_by_role("button", name="切换到日间模式").wait_for()
         assert root.get_attribute("data-theme") == "dark"
+        assert root.evaluate(background) == "rgb(49, 42, 38)"
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_role("button", name="切换到日间模式").click()
         assert root.get_attribute("data-theme") == "light"

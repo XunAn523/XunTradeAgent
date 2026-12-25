@@ -336,7 +336,10 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const activeIndicatorSet = new Set(selectedIndicators);
   const activeSubIndicatorIds = SUB_INDICATOR_IDS.filter((id) => activeIndicatorSet.has(id));
   const layout = createChartLayout(activeSubIndicatorIds);
-  const plotRight = CHART.width - CHART.right;
+  // Keep labels and their boxes in the same coordinate system. Reserve
+  // room for the price badge even in the narrow watchlist preview.
+  const svgTextScale = Math.max(0.52, renderScale);
+  const plotRight = CHART.width - Math.max(CHART.right, 86 / svgTextScale);
   const plotWidth = plotRight - CHART.left;
   const priceBottom = layout.priceTop + layout.priceHeight;
   const candleStep = plotWidth / Math.max(1, visible.length);
@@ -387,10 +390,6 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume ?? 0));
   const precision = Math.min(8, Math.max(2, ...visible.map((bar) => (String(bar.close).split('.')[1]?.length ?? 0))));
   const latest = visible.at(-1) ?? series.at(-1);
-  // On wide work surfaces, keep terminal text in physical pixels instead of
-  // enlarging it along with the responsive SVG. Compact chart panels retain
-  // their existing reduction so labels still fit their constrained axis area.
-  const svgTextScale = Math.max(1, renderScale);
   const svgStyle = { '--chart-render-scale': svgTextScale } as CSSProperties;
   const fixedSvgLength = (cssPixels: number) => cssPixels / svgTextScale;
 
@@ -531,7 +530,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const detailBar = hover?.bar ?? latest;
   const priceGrid = [0, .25, .5, .75, 1];
   const volumeGrid = [0, .5, 1];
-  const timeGrid = [0, .25, .5, .75, 1];
+  const timeGrid = renderScale < 0.72 ? [0, .5, 1] : [0, .25, .5, .75, 1];
   const indicatorIndex = detailBar?.index ?? latest?.index ?? 0;
   const indicatorValue = (values: Array<number | null>) => values[indicatorIndex] ?? null;
   const formatIndicatorValue = (value: number | null) => value === null || !Number.isFinite(value) ? '—' : formatPrice(value, precision);
@@ -651,8 +650,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <rect x="0" y="0" width={CHART.width} height={layout.height} className="interactive-candle-chart__background" />
         <line x1={plotRight} x2={plotRight} y1={layout.priceTop} y2={dataPaneBottom} className="interactive-candle-chart__axis-line" />
         <line x1={CHART.left} x2={plotRight} y1={layout.axisY - 10} y2={layout.axisY - 10} className="interactive-candle-chart__axis-line" />
-        <text x={plotRight - 4} y={layout.priceTop - 2} textAnchor="end" className="interactive-candle-chart__axis-title">价格</text>
-        <text x={CHART.left} y={layout.axisY + 22} className="interactive-candle-chart__axis-title">时间</text>
+        <text x={plotRight - 4} y={fixedSvgLength(11)} textAnchor="end" className="interactive-candle-chart__axis-title">价格</text>
+        <text x={plotRight + 10} y={layout.axisY} className="interactive-candle-chart__axis-title">时间</text>
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={layout.priceTop + layout.priceHeight * fraction} y2={layout.priceTop + layout.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={layout.priceTop + layout.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         {mainChartReadouts.map((readout, index) => <text key={readout.key} x={CHART.left + 6} y={layout.priceTop + 16 + index * 14} className={`interactive-candle-chart__indicator-readout interactive-candle-chart__indicator-readout--${readout.key}`}>{readout.text}</text>)}
         <line x1={CHART.left} x2={plotRight} y1={layout.volumeTop - 15} y2={layout.volumeTop - 15} className="interactive-candle-chart__separator" />
@@ -705,11 +704,11 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
           const index = clamp(Math.floor(fraction * Math.max(0, visible.length - 1)), 0, visible.length - 1);
           const bar = visible[index];
           return bar ? <text key={`time-${fraction}`} x={xForIndex(bar.index)} y={layout.axisY}
-            textAnchor={fraction === 0 ? 'start' : 'middle'} className="interactive-candle-chart__axis">
+            textAnchor={fraction === 0 ? 'start' : fraction === 1 ? 'end' : 'middle'} className="interactive-candle-chart__axis">
             {formatTime(bar.time)}
           </text> : null;
         })}
-        <text x={CHART.left} y={layout.height - 18} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
+        <text x={CHART.left} y={layout.height - 4} className="interactive-candle-chart__hint">双击复位视图；画线模式下，标注仅保留在当前浏览器页面。</text>
       </svg>
     </div>
     {detailBar && <div className="interactive-candle-chart__readout" aria-live="polite"><span>{formatTime(detailBar.time)}</span><span>开 <b>{formatPrice(detailBar.open, precision)}</b></span><span>高 <b>{formatPrice(detailBar.high, precision)}</b></span><span>低 <b>{formatPrice(detailBar.low, precision)}</b></span><span>收 <b>{formatPrice(detailBar.close, precision)}</b></span>{hasReportedVolume ? <span>量 <b>{detailBar.volume === null ? '—' : formatQuantity(detailBar.volume)} {detailBar.volumeUnit}</b></span> : <span>量 <b>数据源未提供</b></span>}<span>额 <b>{detailBar.turnover === null ? '—' : formatCompact(detailBar.turnover)}</b></span><span>{quoteCurrency}</span></div>}

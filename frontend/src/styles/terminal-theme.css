@@ -87,7 +87,7 @@
   background: var(--color-bg-card);
   color: var(--color-text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: .025em;
 }
 
@@ -108,7 +108,7 @@
 }
 
 .app-main .primary-button:hover:not(:disabled) {
-  background: var(--color-text-primary);
+  background: var(--color-btn-primary-hover);
 }
 
 .app-main .secondary-button,
@@ -121,14 +121,14 @@
   min-height: 22px;
   border-radius: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .app-main .eyebrow,
 .app-main .section-label {
   color: var(--color-text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: .1em;
 }
 
@@ -593,7 +593,7 @@
 
 .workspace-page .strategy-summary span,
 .workspace-page .strategy-summary small {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: .06em;
 }
 
@@ -666,7 +666,7 @@
 }
 
 .market-header > p {
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .market-header__stats {
@@ -1056,7 +1056,7 @@
   padding: 8px 14px;
   border-bottom: 1px solid var(--color-border-default);
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .order-card > p:last-child {
@@ -1722,7 +1722,7 @@
   overflow: hidden;
   max-width: min(760px, 65vw);
   margin: 2px 0 0;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1928,7 +1928,7 @@
 
 .watchlist-table th,
 .watchlist-table td {
-  padding-inline: 12px !important;
+  padding-inline: 8px !important;
 }
 
 .watchlist-detail--charts {
