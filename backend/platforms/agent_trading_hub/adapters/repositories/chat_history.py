@@ -22,10 +22,44 @@ class ChatHistory:
         if self._pool is not None:
             await self._pool.close()
 
-    async def threads(self, browser: UUID):
-        return [dict(row) for row in await (await self.pool()).fetch("""
-            select id,title,updated_at from core.chat_threads where browser_id=$1
-            order by updated_at desc limit 100""", browser)]
+    async def sidebar(self, browser: UUID):
+        # Read the complete title index and folder list from one snapshot.
+        # Message bodies stay behind the per-thread history endpoint.
+        async with (await self.pool()).acquire() as conn, conn.transaction(
+            isolation="repeatable_read", readonly=True
+        ):
+            folders = await conn.fetch("""
+                select id,name from core.chat_folders where browser_id=$1
+                order by lower(name),id""", browser)
+            threads = await conn.fetch("""
+                select id,title,folder_id,updated_at from core.chat_threads where browser_id=$1
+                order by updated_at desc,id""", browser)
+        return {"items": [dict(row) for row in threads], "folders": [dict(row) for row in folders]}
+
+    async def create_folder(self, browser: UUID, folder: UUID, name: str):
+        return dict(await (await self.pool()).fetchrow("""
+            insert into core.chat_folders(id,browser_id,name) values($1,$2,$3)
+            returning id,name""", folder, browser, name))
+
+    async def rename_folder(self, browser: UUID, folder: UUID, name: str):
+        row = await (await self.pool()).fetchrow("""
+            update core.chat_folders set name=$3 where browser_id=$1 and id=$2
+            returning id,name""", browser, folder, name)
+        return dict(row) if row else None
+
+    async def delete_folder(self, browser: UUID, folder: UUID):
+        return await (await self.pool()).fetchval("""
+            delete from core.chat_folders where browser_id=$1 and id=$2 returning id""", browser, folder)
+
+    async def update_thread(self, browser: UUID, thread: UUID, *, title: str | None,
+                            move: bool, folder_id: UUID | None):
+        # Omitted folder_id leaves the assignment intact. Explicit null unfiles it.
+        row = await (await self.pool()).fetchrow("""
+            update core.chat_threads set title=coalesce($3, title),
+                folder_id=case when $4 then $5::uuid else folder_id end
+            where browser_id=$1 and id=$2 returning id,title,folder_id,updated_at""",
+            browser, thread, title, move, folder_id)
+        return dict(row) if row else None
 
     async def turns(self, browser: UUID, thread: UUID):
         rows = await (await self.pool()).fetch("""
