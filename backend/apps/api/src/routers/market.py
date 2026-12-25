@@ -86,7 +86,6 @@ async def bars(
     try:
         return (await services.query_bars.execute(query)).to_dict()
     except CacheMissError:
-        await services.collector.request_bars(query, priority=priority)
         return JSONResponse(
             status_code=202,
             content={
@@ -102,10 +101,12 @@ async def order_book(
     provider_id: str,
     instrument_id: str,
     services: MarketGatewayServices = Depends(get_market_services),
+    cache_only: bool = False,
 ) -> dict[str, object] | JSONResponse:
     """Read cached depth and leave public-web collection to the worker queue."""
 
-    await services.collector.request_order_book(provider_id, instrument_id)
+    if not cache_only:
+        await services.collector.request_order_book(provider_id, instrument_id)
     try:
         return (await services.query_order_book.read_cached(provider_id, instrument_id)).to_dict()
     except CacheMissError:
@@ -138,10 +139,12 @@ async def trade_tape(
     instrument_id: str,
     limit: int = Query(default=10_000, ge=1, le=10_000),
     services: MarketGatewayServices = Depends(get_market_services),
+    cache_only: bool = False,
 ) -> dict[str, object] | JSONResponse:
     """Read cached public recent prints and enqueue one bounded refresh job."""
 
-    await services.collector.request_trade_tape(provider_id, instrument_id, limit)
+    if not cache_only:
+        await services.collector.request_trade_tape(provider_id, instrument_id, limit)
     try:
         return (
             await services.query_trade_tape.read_cached(provider_id, instrument_id, limit)

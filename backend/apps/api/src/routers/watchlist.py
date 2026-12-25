@@ -65,8 +65,10 @@ async def delete_watchlist_group(
 @router.get("/items")
 async def list_watchlist_items(
     services: MarketGatewayServices = Depends(get_market_services),
+    cache_only: bool = False,
 ) -> dict[str, object]:
-    await services.collector.request_watchlist_quotes()
+    if not cache_only:
+        await services.collector.request_watchlist_quotes()
     return {"items": await services.watchlist.list_items()}
 
 

@@ -29,6 +29,8 @@ import MarketInstrumentAutocomplete from '../components/market/MarketInstrumentA
 import InteractiveCandlestickChart from '../components/charts/InteractiveCandlestickChart';
 import { useRequestScope } from '../hooks/useRequestScope';
 import { useSerialPolling } from '../hooks/useSerialPolling';
+import { useWatchlistWarmup } from '../hooks/useWatchlistWarmup';
+import { requestDelay } from '../hooks/requestDelay';
 import PAWorkflowPanel from '../components/PAWorkflowPanel';
 
 const timeframeOptions: CanonicalTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1month'];
@@ -207,6 +209,7 @@ function OrderBookPanel({
 export default function TradingTerminalPage() {
   const [providers, setProviders] = useState<MarketProvider[]>([]);
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
+  useWatchlistWarmup(watchlist, setWatchlist);
   const [connections, setConnections] = useState<TradingConnection[]>([]);
   const [accounts, setAccounts] = useState<TradingAccountBinding[]>([]);
   const [accountsConnectionId, setAccountsConnectionId] = useState('');
@@ -290,10 +293,16 @@ export default function TradingTerminalPage() {
     const isCurrentTarget = () => request.current() && barsSelectionRef.current === dataKey;
     setLoadingBars(true);
     try {
-      const result = await getMarketBars(target.provider.provider_id, target.instrument.instrument_id, nextTimeframe, {
+      let result = await getMarketBars(target.provider.provider_id, target.instrument.instrument_id, nextTimeframe, {
         cachePolicy: refresh ? 'REFRESH' : 'CACHE_FIRST',
         signal: request.signal,
       });
+      for (let attempt = 0; isCurrentTarget() && isMarketCollectionPending(result) && attempt < 10; attempt++) {
+        setNotice(result.message);
+        await requestDelay(Math.max(500, result.retry_after_ms) + attempt * 180, request.signal);
+        result = await getMarketBars(target.provider.provider_id, target.instrument.instrument_id, nextTimeframe,
+          { cachePolicy: 'CACHE_ONLY', signal: request.signal });
+      }
       if (!isCurrentTarget()) return;
       if (isMarketCollectionPending(result)) {
         setNotice(result.message);
@@ -336,11 +345,15 @@ export default function TradingTerminalPage() {
     }
     setLoadingOrderBook(true);
     try {
-      const result = await getMarketOrderBook(
+      let result = await getMarketOrderBook(
         target.provider.provider_id,
         target.instrument.instrument_id,
         request.signal,
       );
+      for (let attempt = 0; isCurrentTarget() && isMarketCollectionPending(result) && attempt < 10; attempt++) {
+        await requestDelay(Math.max(500, result.retry_after_ms) + attempt * 180, request.signal);
+        result = await getMarketOrderBook(target.provider.provider_id, target.instrument.instrument_id, request.signal, true);
+      }
       if (!isCurrentTarget()) return;
       if (isMarketCollectionPending(result)) {
         setOrderBookMessage(result.message);
@@ -411,7 +424,8 @@ export default function TradingTerminalPage() {
         ]);
         if (!request.current()) return;
         const enabled = providerResult.providers.filter((provider) => provider.status === 'ENABLED');
-        const initialSource = enabled.find((provider) => provider.provider_id === 'eastmoney_public') ?? enabled[0];
+        const initialSource = enabled.find((provider) => provider.provider_id === 'tencent_cn_public')
+          ?? enabled.find((provider) => provider.provider_id === 'eastmoney_public') ?? enabled[0];
         setProviders(enabled);
         setWatchlist(watchlistResult.items);
         setConnections(connectionResult.connections);
@@ -495,14 +509,17 @@ export default function TradingTerminalPage() {
     ? LIVE_MARKET_POLL_INTERVAL_MS : IDLE_MARKET_POLL_INTERVAL_MS);
 
   const marketWatch = useMemo(() => {
-    const entries: Array<{ target: TerminalInstrument; last: number | null; changePercent: number | null; observedAt: string | null }> = [];
+    const entries: Array<{ target: TerminalInstrument; last: number | null; changePercent: number | null; observedAt: string | null; quoteProvider?: string }> = [];
     watchlist.forEach((item) => {
-      const provider = providers.find((candidate) => candidate.provider_id === item.provider_id);
+      const isChinaEquity = item.asset_class === 'EQUITY' && item.venue_id.startsWith('CN.');
+      const provider = source && isChinaEquity && ['tencent_cn_public', 'eastmoney_public'].includes(source.provider_id)
+        ? source : providers.find((candidate) => candidate.provider_id === item.provider_id);
       if (!provider) return;
       const isSelected = selected?.instrument.instrument_id === item.instrument_id
-        && selected.provider.provider_id === item.provider_id;
+        && selected.provider.provider_id === provider.provider_id;
       entries.push({
         target: watchlistTarget(item, provider),
+        quoteProvider: item.quote?.last ? item.quote.provider_id : provider.provider_id,
         last: isSelected ? asNumber(item.quote?.last) ?? lastPrice : asNumber(item.quote?.last),
         changePercent: isSelected ? asNumber(item.quote?.change_percent) ?? change : asNumber(item.quote?.change_percent),
         observedAt: isSelected ? item.quote?.observed_at ?? activeMarketMeta?.observedAt ?? null : item.quote?.observed_at ?? null,
@@ -519,7 +536,7 @@ export default function TradingTerminalPage() {
       observedAt: activeMarketMeta?.observedAt ?? null,
     });
     return entries;
-  }, [activeMarketMeta?.observedAt, change, lastPrice, providers, selected, watchlist]);
+  }, [activeMarketMeta?.observedAt, change, lastPrice, providers, selected, source, watchlist]);
 
   const marketWatchSessionOpen = useMemo(() => marketWatch.some(({ target }) => getRealtimePollingState({
     providerId: target.provider.provider_id,
@@ -534,6 +551,7 @@ export default function TradingTerminalPage() {
   const selectMarketWatch = (target: TerminalInstrument) => {
     instrumentSearchRequestId.current += 1;
     setSourceId(target.provider.provider_id);
+    if (target.instrument.venue_id === 'CN.BSE' && target.provider.provider_id === 'tencent_cn_public') setTimeframe('1d');
     activateInstrument(target);
     setQuery(target.instrument.symbol);
     setStopLoss('');
@@ -637,7 +655,7 @@ export default function TradingTerminalPage() {
       <div className="terminal-toolbar__group"><span className="terminal-toolbar__hint">图表内可滚轮缩放、左键平移及绘制标注</span><button type="button" className="terminal-icon-button" onClick={() => selected && void loadBars(selected, timeframe, true)} disabled={!selected || loadingBars} aria-label="刷新当前行情"><RefreshCw size={15} className={loadingBars ? 'is-spinning' : ''} /></button></div>
     </div>
     <div className="terminal-grid">
-      <aside className="terminal-panel terminal-watchlist"><div className="terminal-panel__title"><span>Market Watch</span><span className={`terminal-market-state${marketWatchSessionOpen ? ' is-open' : ''}`} title="交易所时段状态，仅作只读显示">{marketWatchSessionOpen ? 'OPEN' : 'CLOSED'}</span></div><div className="terminal-watchlist__columns"><span>品种</span><span>最新</span><span>涨跌</span></div><div className="terminal-symbol-list">{marketWatch.length ? marketWatch.map(({ target, last, changePercent, observedAt }) => <button key={`${target.provider.provider_id}:${target.instrument.instrument_id}`} type="button" className={`terminal-symbol${target.instrument.instrument_id === selected?.instrument.instrument_id && target.provider.provider_id === selected?.provider.provider_id ? ' is-selected' : ''}${changePercent !== null && changePercent < 0 ? ' is-negative' : ''}`} onClick={() => selectMarketWatch(target)}><span><strong>{formatInstrumentSymbol(target.instrument.symbol, target.instrument.venue_id)}</strong><small>{target.instrument.display_name} · {observedAt ? timestampLabel(observedAt) : '数据源未提供即时报价'}</small></span><span>{formatPrice(last)}</span><span>{changePercent === null ? '—' : `${changePercent >= 0 ? '+' : ''}${changePercent.toFixed(2)}%`}</span></button>) : <p className="terminal-watchlist__empty">搜索标的或在自选页添加品种后，会显示服务端行情快照。</p>}</div><div className="terminal-watchlist__footer"><ShieldCheck size={14} /> {marketWatchSessionOpen ? '交易时段按数据源节流刷新；时间为服务端观测时间' : '非交易时段保留最后服务端快照'}</div></aside>
+      <aside className="terminal-panel terminal-watchlist"><div className="terminal-panel__title"><span>Market Watch</span><span className={`terminal-market-state${marketWatchSessionOpen ? ' is-open' : ''}`} title="交易所时段状态，仅作只读显示">{marketWatchSessionOpen ? 'OPEN' : 'CLOSED'}</span></div><div className="terminal-watchlist__columns"><span>品种</span><span>最新</span><span>涨跌</span></div><div className="terminal-symbol-list">{marketWatch.length ? marketWatch.map(({ target, last, changePercent, observedAt, quoteProvider }) => <button key={`${target.provider.provider_id}:${target.instrument.instrument_id}`} type="button" className={`terminal-symbol${target.instrument.instrument_id === selected?.instrument.instrument_id && target.provider.provider_id === selected?.provider.provider_id ? ' is-selected' : ''}${changePercent !== null && changePercent < 0 ? ' is-negative' : ''}`} onClick={() => selectMarketWatch(target)}><span><strong>{formatInstrumentSymbol(target.instrument.symbol, target.instrument.venue_id)}</strong><small>{target.instrument.display_name}{quoteProvider === 'tencent_cn_public' ? ' · 腾讯' : quoteProvider === 'eastmoney_public' ? ' · 东财' : ''} · {observedAt ? timestampLabel(observedAt) : '数据源未提供即时报价'}</small></span><span>{formatPrice(last)}</span><span>{changePercent === null ? '—' : `${changePercent >= 0 ? '+' : ''}${changePercent.toFixed(2)}%`}</span></button>) : <p className="terminal-watchlist__empty">搜索标的或在自选页添加品种后，会显示服务端行情快照。</p>}</div><div className="terminal-watchlist__footer"><ShieldCheck size={14} /> {marketWatchSessionOpen ? '交易时段按数据源节流刷新；时间为服务端观测时间' : '非交易时段保留最后服务端快照'}</div></aside>
       <main className="terminal-chart-panel"><div className="terminal-chart-panel__header"><div><strong>{selected ? selected.instrument.display_name : '请选择交易标的'}</strong><span>{selected ? `${formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id)} · ${selected.instrument.venue_id} · ${providerLabel(selected.provider)}` : '等待市场数据连接'}</span></div><div className="terminal-timeframes">{availableTimeframes.map((item) => <button key={item} type="button" className={timeframe === item ? 'is-active' : ''} onClick={() => setTimeframe(item)}>{item}</button>)}</div></div><div className="terminal-quote-strip"><span>O <strong>{formatPrice(asNumber(latestBar?.open))}</strong></span><span>H <strong>{formatPrice(asNumber(latestBar?.high))}</strong></span><span>L <strong>{formatPrice(asNumber(latestBar?.low))}</strong></span><span>C <strong>{formatPrice(lastPrice)}</strong></span><span className={quoteClass}>{change === null ? '—' : `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`}</span></div>{activeBars.length && selected ? <InteractiveCandlestickChart bars={activeBars} name={selected.instrument.display_name} symbol={formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id)} timeframe={timeframe} quoteCurrency={selected.instrument.quote_currency} /> : <div className="terminal-chart-empty">{loadingBars ? <><LoaderCircle className="is-spinning" size={19} /> 正在读取服务端 K 线…</> : <><TriangleAlert size={19} /> {notice}</>}</div>}<div className="terminal-chart-panel__footer"><span>K 线与成交量来自服务端行情</span><span><i className="is-stop" /> 止损字段可空；提交时由后端重新取价并校验</span><span>服务端观测 {activeMarketMeta ? timestampLabel(activeMarketMeta.observedAt) : '—'} · {activeMarketMeta ? `${activeMarketMeta.freshness} / ${activeMarketMeta.cacheStatus}` : '未获取'}</span></div></main>
       <aside className="terminal-panel terminal-ticket"><div className="terminal-panel__title"><span>Order ticket</span><span className={`status-chip${activeConnection?.execution_mode === 'PAPER' ? ' status-chip--warning' : ' status-chip--success'}`}>{activeConnection?.execution_mode ?? '未选择连接'}</span></div><label className="terminal-field"><span>交易连接 <small>必须明确选择</small></span><select value={connectionId} onChange={(event) => setConnectionId(event.target.value)} aria-label="选择交易连接"><option value="">选择交易连接</option>{connections.map((connection) => <option key={connection.connection_id} value={connection.connection_id} disabled={connection.state !== 'ENABLED'}>{connection.display_name} · {connection.execution_mode} · {connection.state}</option>)}</select></label><label className="terminal-field"><span>交易账户 <small>连接下的账户绑定</small></span><select value={accountBindingId} onChange={(event) => setAccountBindingId(event.target.value)} disabled={!connectionId} aria-label="选择交易账户"><option value="">选择交易账户</option>{accounts.map((account) => <option key={account.account_binding_id} value={account.account_binding_id} disabled={account.state !== 'ENABLED'}>{account.account_alias} · {account.state}</option>)}</select></label><div className="terminal-ticket__symbol"><strong>{selected ? formatInstrumentSymbol(selected.instrument.symbol, selected.instrument.venue_id) : '—'}</strong><label className="terminal-symbol-switch"><select value={orderType} onChange={(event) => setOrderType(event.target.value as 'MARKET' | 'LIMIT')} aria-label="选择订单类型"><option value="MARKET">市价</option><option value="LIMIT">限价</option></select><ChevronDown size={14} /></label></div><div className="terminal-ticket__quote"><span>服务器参考价 <strong>{formatPrice(lastPrice)}</strong></span><span>行情状态 <strong>{liveSession ? '实时' : '缓存'}</strong></span></div><OrderBookPanel snapshot={activeOrderBook} loading={loadingOrderBook} message={orderBookMessage} /><label className="terminal-field"><span>数量（{selected?.instrument.volume_unit ?? '单位'}）</span><div className="terminal-stepper"><button type="button" onClick={() => adjustQuantity(-1)} aria-label="减少数量"><Minus size={14} /></button><input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" aria-label="订单数量" /><button type="button" onClick={() => adjustQuantity(1)} aria-label="增加数量"><Plus size={14} /></button></div></label>{orderType === 'LIMIT' && <label className="terminal-field"><span>限价 <b>必填</b></span><input value={limitPrice} onChange={(event) => setLimitPrice(event.target.value)} inputMode="decimal" aria-label="限价" /></label>}<label className="terminal-field"><span>止损价格 <small>字段必传 · 可为空</small></span><input value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} inputMode="decimal" aria-label="止损价格" /></label><label className="terminal-field"><span>止盈价格 <small>可选</small></span><input value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} inputMode="decimal" aria-label="止盈价格" /></label><div className="terminal-risk"><span>按服务器参考价估算的止损风险</span><strong>{risk === null ? '未设置止损' : formatPrice(risk)}</strong><small>{activeConnection?.execution_mode === 'PAPER' ? 'Paper Broker 会在后端重新取价与校验。' : '创建前会经统一 Adapter 工厂和服务器行情校验。'}</small></div><p className="terminal-ticket__disclaimer">{selected && !selected.provider.data_use?.allowed_uses.includes('ORDER_INTENT') ? '当前来源仅供观察和研究，未获 Paper 订单授权。' : '订单创建时将再次核对当前数据用途授权。'}</p><div className="terminal-ticket__actions"><button type="button" className="terminal-order terminal-order--sell" disabled={submitting || !selected?.provider.data_use?.allowed_uses.includes('ORDER_INTENT') || !lastPrice || !activeConnection || !activeAccount} onClick={() => void submitOrder('SELL')}>{submitting && side === 'SELL' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowDown size={16} />} SELL</button><button type="button" className="terminal-order terminal-order--buy" disabled={submitting || !selected?.provider.data_use?.allowed_uses.includes('ORDER_INTENT') || !lastPrice || !activeConnection || !activeAccount} onClick={() => void submitOrder('BUY')}>{submitting && side === 'BUY' ? <LoaderCircle className="is-spinning" size={16} /> : <ArrowUp size={16} />} BUY</button></div><p className="terminal-ticket__disclaimer"><X size={13} /> {activeConnection?.execution_mode === 'PAPER' ? '已接入 Local Paper Broker；不会发送到外部券商。' : activeConnection ? '外部连接尚未启用，只有 ENABLED 连接可受理订单。' : '先选择明确的交易连接与账户；不会自动选择券商。'}</p></aside>
     </div>

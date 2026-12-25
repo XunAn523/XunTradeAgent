@@ -92,7 +92,7 @@ export function isMarketCollectionPending(
 
 export type MarketBarsRequestOptions = {
   signal?: AbortSignal;
-  cachePolicy?: 'CACHE_FIRST' | 'REFRESH';
+  cachePolicy?: 'CACHE_FIRST' | 'REFRESH' | 'CACHE_ONLY';
   /** Render a bounded current window first; complete history can be requested explicitly. */
   limit?: number;
   collectionPriority?: 'INTERACTIVE' | 'BACKGROUND';
@@ -218,8 +218,8 @@ export function searchMarketInstruments(
   }, { signal });
 }
 
-export function listWatchlistItems(signal?: AbortSignal): Promise<{ items: WatchlistItem[] }> {
-  return request('/v1/watchlist/items', {}, { signal });
+export function listWatchlistItems(signal?: AbortSignal, cacheOnly = false): Promise<{ items: WatchlistItem[] }> {
+  return request('/v1/watchlist/items', cacheOnly ? { cache_only: 'true' } : {}, { signal });
 }
 
 export function addWatchlistItem(
@@ -305,8 +305,10 @@ export function getMarketOrderBook(
   providerId: string,
   instrumentId: string,
   signal?: AbortSignal,
+  cacheOnly = false,
 ): Promise<MarketOrderBook | MarketCollectionPending> {
   return request<MarketOrderBook | MarketCollectionPending>('/v1/market/order-book', {
+    cache_only: String(cacheOnly),
     provider_id: providerId,
     instrument_id: instrumentId,
   }, { signal });
@@ -317,8 +319,10 @@ export function getMarketTradeTape(
   instrumentId: string,
   limit = 10_000,
   signal?: AbortSignal,
+  cacheOnly = false,
 ): Promise<MarketTradeTape | MarketCollectionPending> {
   return request<MarketTradeTape | MarketCollectionPending>('/v1/market/trade-tape', {
+    cache_only: String(cacheOnly),
     provider_id: providerId,
     instrument_id: instrumentId,
     limit,

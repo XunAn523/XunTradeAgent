@@ -23,6 +23,7 @@ import MarketDepthTapePanel from '../components/market/MarketDepthTapePanel';
 import { useMarketDetails } from '../hooks/useMarketDetails';
 import { useRequestScope } from '../hooks/useRequestScope';
 import { useSerialPolling } from '../hooks/useSerialPolling';
+import { useWatchlistWarmup } from '../hooks/useWatchlistWarmup';
 import { requestDelay } from '../hooks/requestDelay';
 import { formatInstrumentSymbol } from '../features/market-canvas/instrumentDisplay';
 import {
@@ -142,6 +143,7 @@ export default function MarketCanvasPage() {
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [watchlistItems, setWatchlistItems] = useState<WatchlistItem[]>([]);
+  useWatchlistWarmup(watchlistItems, setWatchlistItems);
   const [loadingWatchlist, setLoadingWatchlist] = useState(false);
   const [selected, setSelected] = useState<CatalogInstrument | null>(null);
   const [barsResult, setBarsResult] = useState<MarketBarsResult | null>(null);
@@ -204,7 +206,7 @@ export default function MarketCanvasPage() {
     try {
       for (let attempt = 0; attempt < 24; attempt += 1) {
         const result = await getMarketBars(providerId, instrument.instrument_id, timeframe, {
-          cachePolicy: options.live ? 'REFRESH' : 'CACHE_FIRST', signal: request.signal,
+          cachePolicy: attempt ? 'CACHE_ONLY' : options.live ? 'REFRESH' : 'CACHE_FIRST', signal: request.signal,
         });
         if (!current()) return;
         if (!isMarketCollectionPending(result)) {

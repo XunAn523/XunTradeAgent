@@ -16,6 +16,38 @@ def client(monkeypatch):
         yield test_client
 
 
+def test_watchlist_cache_read_does_not_queue_another_collection(client: TestClient, monkeypatch) -> None:
+    calls = []
+
+    async def enqueue():
+        calls.append(True)
+
+    monkeypatch.setattr(client.app.state.market_services.collector, "request_watchlist_quotes", enqueue)
+    assert client.get("/v1/watchlist/items?cache_only=true").status_code == 200
+    assert calls == []
+    assert client.get("/v1/watchlist/items").status_code == 200
+    assert calls == [True]
+
+
+def test_cold_cache_followups_do_not_repeat_dispatch(client: TestClient, monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    collector = client.app.state.market_services.collector
+    for path, method, extra in [
+        ("order-book", "request_order_book", {"cache_only": "true"}),
+        ("trade-tape", "request_trade_tape", {"cache_only": "true"}),
+        ("bars", "request_bars", {"cache_policy": "CACHE_ONLY", "timeframe": "1d"}),
+    ]:
+        enqueue = AsyncMock()
+        monkeypatch.setattr(collector, method, enqueue)
+        params = {"provider_id": "tencent_cn_public", "instrument_id": "EQUITY:CN.SSE:600519"}
+        if path == "bars":
+            params["timeframe"] = "1d"
+        assert client.get("/v1/market/" + path, params=params).status_code == 202
+        assert client.get("/v1/market/" + path, params={**params, **extra}).status_code == 202
+        enqueue.assert_awaited_once()
+
+
 def test_market_catalog_api_does_not_expose_provider_private_parameters(client: TestClient) -> None:
     response = client.get(
         "/v1/market/instruments",
