@@ -1,0 +1,209 @@
+.theme-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 36px;
+  width: 58px;
+  margin: 0 10px 8px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+.theme-toggle span { display: none; }
+.reference-nav__item { column-gap: 0; }
+.theme-toggle:hover, .theme-toggle:focus-visible {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+@media (min-width: 768px) {
+  .workspace-page .strategy-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .workspace-page .workspace-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .reference-rail { height: 100vh; overflow-y: auto; overflow-x: hidden; }
+  .reference-rail:hover .reference-nav__item { column-gap: 11px; }
+  .reference-logo { flex-shrink: 0; margin-bottom: 6px; }
+  .reference-rail:hover .theme-toggle {
+    width: auto;
+    justify-content: start;
+    padding-left: 16px;
+  }
+  .reference-rail:hover .theme-toggle span { display: inline; font-size: 12px; font-weight: 600; }
+}
+@media (max-width: 767px) {
+  .theme-toggle { order: 1; width: 44px; height: 44px; margin: 0 6px 0 0; }
+  .reference-rail .reference-nav { flex: 1; min-width: 0; padding: 0; }
+  .terminal-toolbar .terminal-toolbar__hint { display: none; }
+  .terminal-toolbar .terminal-toolbar__group--search { flex: 1; min-width: 0; }
+  .workspace-page .strategy-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.workspace-page .workspace-card svg {
+  vertical-align: middle;
+  width: 28px;
+  height: 28px;
+  margin-right: 8px;
+  padding: 4px;
+}
+.workspace-page .workspace-card p { font-size: 12px; }
+.workspace-page .strategy-summary :is(span, small) { font-size: 11px; }
+
+/* Pair existing trading controls with LangAlpha's surface and annotation roles. */
+:root { accent-color: var(--color-btn-primary-bg); }
+:root[data-theme] .reference-rail {
+  background: hsl(var(--sidebar-bg));
+  border-color: hsl(var(--sidebar-border));
+}
+.reference-rail .reference-logo {
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-text);
+  border-color: transparent;
+}
+.reference-rail :is(.reference-nav__item, .reference-nav__more, .theme-toggle) {
+  color: hsl(var(--sidebar-icon));
+}
+.reference-rail :is(.reference-nav__item, .reference-nav__more, .theme-toggle):is(.is-active, :hover, :focus-visible) {
+  background: hsl(var(--sidebar-hover));
+  color: hsl(var(--sidebar-icon-selected));
+}
+.reference-rail .reference-nav__item.is-active::before {
+  left: 0;
+  background: hsl(var(--sidebar-indicator));
+}
+.reference-rail:hover .reference-nav__group { background: transparent; }
+.reference-rail .reference-mobile-menu { background: var(--color-bg-elevated); }
+.reference-rail .reference-mobile-menu a.active { color: var(--color-text-primary); }
+.app-main .synthetic-data-banner {
+  color: var(--color-text-secondary);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-canvas);
+}
+.synthetic-data-banner::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--color-accent-primary);
+}
+
+.app-main ::-webkit-scrollbar-thumb { background: var(--color-art-line-lo); }
+.app-main :is(input, select, textarea)::placeholder { color: var(--color-text-muted); opacity: 1; }
+.app-main :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: -1px;
+}
+.app-main :is(.market-search-field, .market-instrument-autocomplete) > label:focus-within {
+  outline: 1px solid var(--color-text-primary);
+  outline-offset: -1px;
+}
+.app-main :is(.market-search-field, .market-instrument-autocomplete) > label input:focus-visible {
+  outline: none;
+}
+.app-main .market-search-suggestions {
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-card);
+}
+.app-main .market-search-suggestions button {
+  background: var(--color-bg-elevated);
+  border-bottom-color: var(--color-border-default);
+}
+.app-main .market-search-suggestions button:is(:hover, :focus-visible) {
+  background: var(--color-bg-hover);
+}
+.app-main .market-search-suggestions :is(strong, span) { font-size: 12px; }
+.app-main .market-search-suggestions small { font-size: 10px; color: var(--color-text-secondary); }
+.app-main .market-search-suggestions::-webkit-scrollbar-thumb {
+  background: var(--color-art-line-lo);
+  border-color: var(--color-bg-elevated);
+}
+.app-main :is(.primary-button, .send-button) {
+  color: var(--color-btn-primary-text);
+  background: var(--color-btn-primary-bg);
+}
+.app-main .terminal-order { color: var(--color-btn-primary-text); }
+.app-main .terminal-order--buy { background: var(--color-profit); }
+.app-main .terminal-order--sell { background: var(--color-loss); }
+.app-main .terminal-order:disabled { opacity: .6; cursor: not-allowed; }
+.app-main .research-context-meter b { background: var(--color-accent-primary); }
+.app-main .research-stage-tab.is-active {
+  color: var(--color-text-primary);
+  background: var(--color-bg-card);
+  border-color: var(--color-border-default);
+}
+.app-main .research-stage-tab.is-active .research-stage-tab__number {
+  color: var(--color-text-primary);
+  background: var(--color-accent-soft);
+}
+.app-main .terminal-symbol.is-selected,
+.app-main .watchlist-table tbody tr.is-selected {
+  background: var(--color-accent-soft);
+  color: var(--color-text-primary);
+  box-shadow: inset 3px 0 var(--color-accent-primary);
+}
+.app-main .wf-flow li.is-current .wf-number {
+  color: var(--color-text-primary);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent-overlay);
+}
+.app-main :is(.terminal-toolbar, .terminal-panel__title, .terminal-quote-strip,
+  .interactive-candle-chart__toolbar, .axis-series-chart__toolbar, .watchlist-table th,
+  .wf-table th, .market-chart-meta, .terminal-chart-panel__footer) {
+  background: var(--color-bg-tool-card);
+}
+.app-main :is(.watchlist-table, .wf-table table, .research-table, .terminal-table) tbody tr:nth-child(even):not(.is-selected) {
+  background: var(--color-bg-card-hover);
+}
+.app-main :is(.watchlist-table, .wf-table table, .research-table, .terminal-table) tbody tr:hover:not(.is-selected) {
+  background: var(--color-bg-tool-card);
+}
+
+/* MarketView chart surfaces use the card, grid and secondary text colors.
+   Reserve bright line colors for plots, never for fine labels. */
+.app-main :is(.terminal-chart, .terminal-chart-panel, .interactive-candle-chart__surface,
+  .interactive-candle-chart__svg, .axis-series-chart, .workspace-card) { background: var(--color-bg-card); }
+.app-main :is(.interactive-candle-chart__grid, .interactive-candle-chart__volume-grid,
+  .interactive-candle-chart__sub-grid, .terminal-chart__grid, .axis-series-chart__grid) {
+  stroke: var(--color-border-default);
+  stroke-dasharray: 2 3;
+}
+.app-main :is(.interactive-candle-chart__axis, .terminal-chart__axis,
+  .interactive-candle-chart__axis-title, .axis-series-chart__axis) { fill: var(--color-text-secondary); }
+.app-main .interactive-candle-chart__background { fill: var(--color-bg-card); }
+.app-main :is(.interactive-candle-chart__crosshair-axis-box, .axis-series-chart__crosshair rect,
+  .interactive-candle-chart__last-box, .terminal-chart__quote-box) { fill: var(--color-btn-primary-bg); }
+.app-main :is(.interactive-candle-chart__crosshair-axis-text, .axis-series-chart__crosshair text,
+  .interactive-candle-chart__last-text, .terminal-chart__quote-text) { fill: var(--color-btn-primary-text); }
+.app-main .interactive-candle-chart__indicator-ma5 { stroke: var(--chart-ma5); }
+.app-main .interactive-candle-chart__indicator-ma10 { stroke: var(--chart-ma10); }
+.app-main .interactive-candle-chart__indicator-ma20 { stroke: var(--chart-ma20); }
+.app-main .interactive-candle-chart__indicator-ma30 { stroke: var(--chart-ma50); }
+.app-main .interactive-candle-chart__indicator-ma60 { stroke: var(--chart-ma100); }
+.app-main .interactive-candle-chart__indicator-ema { stroke: var(--chart-average); }
+.app-main .interactive-candle-chart__indicator-sar { fill: var(--chart-sar); }
+.app-main .interactive-candle-chart__indicator-rsi { stroke: var(--color-accent-primary); }
+.app-main :is(.interactive-candle-chart__indicator-macd, .interactive-candle-chart__indicator-d) {
+  stroke: var(--chart-ma50);
+}
+.app-main .interactive-candle-chart__indicator-signal { stroke: var(--chart-ma200); }
+.app-main .interactive-candle-chart__indicator-vwap { stroke: var(--chart-ma5); }
+.app-main .wf-page :is(.wf-panel, .wf-banner, select, button, pre) { border-radius: 2px; }
+.app-main .terminal-toolbar__hint { color: var(--color-text-secondary); font-size: 12px; }
+.app-main :is(.terminal-panel__title, .terminal-chart-empty, .terminal-watchlist__empty,
+  .terminal-field, .terminal-risk p, .terminal-ticket__quote, .terminal-table, .terminal-source-control select,
+  .research-data-button, .research-stage-tab, .research-stage-tab strong) { font-size: 12px; }
+.app-main :is(.terminal-ticket__disclaimer, .terminal-field > span, .terminal-chart-panel__footer,
+  .terminal-quote-strip, .terminal-watchlist__columns, .terminal-order-book__state) { font-size: 11px; }
+.app-main .terminal-field select {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border-input);
+  background: var(--color-bg-card);
+  color: var(--color-text-primary);
+  font: inherit;
+}

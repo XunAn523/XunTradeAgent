@@ -1,31 +1,14 @@
+@import './langalpha-colors.css';
+
 :root {
   --sidebar-width: 80px;
   --workspace-width: 272px;
   --context-width: 336px;
-  --color-bg-page: #000000;
-  --color-bg-card: #0a0a0a;
-  --color-bg-elevated: #1a1a1a;
-  --color-bg-hover: rgba(255, 255, 255, 0.04);
-  --color-bg-subtle: rgba(255, 255, 255, 0.02);
-  --color-border-muted: rgba(255, 255, 255, 0.08);
-  --color-border-default: #1a1a1a;
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #999999;
-  --color-text-tertiary: rgba(255, 255, 255, 0.6);
-  --color-accent-primary: #4161a4;
-  --color-accent-soft: rgba(65, 97, 164, 0.2);
-  --color-accent-light: #7f9bca;
-  --color-profit: #0fedbe;
-  --color-profit-soft: rgba(15, 237, 190, 0.12);
-  --color-loss: #ff383c;
-  --color-loss-soft: rgba(255, 56, 60, 0.12);
-  --color-warning: #eab308;
-  --color-warning-soft: rgba(234, 179, 8, 0.12);
   --chart-up: var(--color-profit);
   --chart-down: var(--color-loss);
-  --chart-average: #7f9bca;
-  --chart-series: #73b9ff;
-  --chart-sar: #f1c96b;
+  --chart-average: var(--chart-ma20);
+  --chart-series: var(--color-info);
+  --chart-sar: var(--chart-ma200);
   --radius: 8px;
   --radius-lg: 12px;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;

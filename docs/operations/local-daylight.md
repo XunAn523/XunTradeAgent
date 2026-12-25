@@ -1,4 +1,4 @@
-# 本机 Paper 部署与日间主题验收
+# 本机 Paper 部署与暖色主题验收
 
 ## 访问与启动
 
@@ -30,22 +30,36 @@
 
 这是独立的本机 Paper 环境。东财公共行情仅供行情观察和研究。Paper 稳定性验证采用合成行情，不将观察数据自动用作订单输入。未迁入旧机器的历史账本和模型密钥，未启用付费模型、自动策略路由或实盘券商下单。
 
-## 日间主题与回归检查
+## LangAlpha 暖色主题与回归检查
 
 首次访问使用日间主题。桌面在左侧 XT 下方切换，移动端在底栏右侧切换。偏好保存在当前站点的 `xuntrade.theme`，清除站点数据后恢复日间。禁止浏览器存储时，仅当前页面的选择有效。
 
-当前日间主题按照项目第三方声明中的 [LangAlpha Web 浅色 CSS](https://github.com/ginlix-ai/LangAlpha/blob/main/web/src/styles/tokens.css) 与[设计说明](https://github.com/ginlix-ai/LangAlpha/blob/main/DESIGN.md) 调整，使用现有组件与本地数据。夜间配色保持原样。
+配色固定到 LangAlpha Web [`45b3a8c` 的设计说明](https://github.com/ginlix-ai/LangAlpha/blob/45b3a8c54147c8ed6797bc42be672419d6066714/DESIGN.md)。后续[灰色主题改动](https://github.com/ginlix-ai/LangAlpha/commit/afe365ad2e5a32895f5f779c5d5bc2ea9aff17e8)改变了画布底色。复核时使用同一版本的 [CSS 变量](https://github.com/ginlix-ai/LangAlpha/blob/45b3a8c54147c8ed6797bc42be672419d6066714/web/src/styles/tokens.css)和 [MarketView 图表常量](https://github.com/ginlix-ai/LangAlpha/blob/45b3a8c54147c8ed6797bc42be672419d6066714/web/src/pages/MarketView/utils/chartConstants.ts)。授权说明和许可证见[第三方声明](../../THIRD_PARTY_NOTICES.md#langalpha-web)。
 
-| 界面元素 | 日间色值与验收要求 |
+| 界面元素 | 日间暖纸色 | 夜间炭灰色 |
+| --- | --- | --- |
+| 画布、卡片、分隔线 | `#F5F4F1`、`#FFFFFF`、`#E8E8E6` | `hsl(0 0% 9.8%)`、`hsl(220 4% 14.5%)`、`#2E3033` |
+| 侧栏、选中指示条 | `hsl(60 9% 96.5%)`、`hsl(28 63% 51%)` | `hsl(0 0% 12.5%)`、`hsl(28 78% 60%)` |
+| 正文、次要文字 | `#1F1F1E`、`#5F5E5A` | `#E6E6E4`、`#9B9FA6` |
+| 主按钮底色、文字 | `#1F1D1A`、`#FAF9F7` | `#ECECEA`、`#1A1B1D` |
+| 选中标的边线、提示圆点、RSI | `#D07D33` | `#E9954A` |
+| 上涨、下跌、成交量透明度 | `#1A7F37`、`#CF222E`、25% 不透明度 | `#3FB950`、`#F85149`、30% 不透明度 |
+
+均线沿用本项目的周期。MA5、MA10、MA20 取上游同周期色值，MA30 和 MA60 依次使用上游 MA50 的蓝色 `#3B82F6` 和 MA100 的紫色 `#A78BFA`。本次只调整显示颜色。
+
+### 配色验收步骤
+
+| 步骤 | 验收标准 |
 | --- | --- |
-| 工作区与面板 | 背景 `#F4F4F4`、白色面板、`#E6E6E6` 分隔线。搜索建议使用白底，悬停行有清晰标记 |
-| 文字与主按钮 | 正文 `#1F1F1E`、次要文字 `#5F5E5A`，主按钮为 `#1F1D1A` 底和 `#FAF9F7` 字 |
-| 导航与提示 | 选中项用中性灰底，位置标记为 `#FFAA21`，模拟数据提示左边线为 `#D07D33` |
-| 行情 | 涨跌蜡烛和买卖操作使用 `#1A7F37`、`#CF222E`，EMA 指标线使用 `#2A78D6`。切换主题后当前图表和选中标的保留 |
+| 1. 比对来源 | [本地调色板](../../frontend/src/design-system/langalpha-colors.css)中的变量可逐条对应固定版本的 CSS 或图表常量。前端组件引用这些变量，首屏在加载前按保存的主题设置底色 |
+| 2. 构建 | 在 `frontend` 执行 `pnpm build` 和 `pnpm check:bundle`，类型检查、构建和入口体积检查均通过 |
+| 3. 检查布局 | 在 1440 和 390 像素宽度分别访问总览、行情、自选、研究、工作流、策略、因子、回测、终端、Paper、运行与恢复。每页切换日夜，无整页横向溢出，展开面板的文字、输入框和按钮可辨识 |
+| 4. 验证交互 | 搜索结果背景不透出下层内容，悬停、焦点和选中行有区分。选中标的后切换主题，K 线、网格和成交量同步重绘。标的保持不变，刷新后主题保留 |
+| 5. 验证服务 | 本机预览可访问，`/readyz` 返回 `ready` 和 `PAPER`，不触发模型调用或下单 |
 
 股票目录已按[公开来源增补](public-equity-catalog.md)。可在[市场行情](http://127.0.0.1:5177/market)输入“万科A”或“920000.BJ”检查选项。目录支持检索，行情仍由所选来源按需获取。顶部提示只说明 Paper 稳定性验证使用合成行情。
 
-修改配色时先检查 `frontend/src/design-system/tokens.css`、`frontend/src/styles/daylight.css` 和 `CandlestickPaint.tsx`。Canvas 需要在主题变化时重新绘制，SVG 使用 CSS 变量。以下测试需要运行中的本地服务、后端 browser 依赖和 Microsoft Edge。测试仅验证内置模拟快照，不提交订单或请求模型。
+修改配色时先检查 `frontend/src/design-system/tokens.css`、`frontend/src/styles/theme.css` 和 `CandlestickPaint.tsx`。Canvas 需要在主题变化时重新绘制，SVG 使用 CSS 变量。以下测试需要运行中的本地服务、后端 browser 依赖和 Microsoft Edge。测试仅验证内置模拟快照，不提交订单或请求模型。
 
 ```powershell
 Set-Location 'H:\CodeX\XunTradeAgent\backend'

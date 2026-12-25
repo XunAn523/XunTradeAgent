@@ -1,0 +1,115 @@
+/* Color values adapted from LangAlpha Web (Apache-2.0).
+   ginlix-ai/LangAlpha @ 45b3a8c54147c8ed6797bc42be672419d6066714
+   web/src/styles/tokens.css, web/src/pages/MarketView/utils/chartConstants.ts
+   Local changes: select paint roles only, use the chart's explicit amber and
+   volume colors, and retain the host application's typography and layout.
+   See THIRD_PARTY_NOTICES.md and docs/licenses/LangAlpha-Apache-2.0.txt. */
+:root {
+  color-scheme: dark;
+  --background: 0 0% 9.8%;
+  --card: 220 4% 14.5%;
+  --color-bg-page: hsl(var(--background));
+  --color-bg-card: hsl(var(--card));
+  --color-bg-canvas: var(--color-bg-page);
+  --color-bg-tool-card: #232426;
+  --color-bg-card-hover: hsl(220 4% 17%);
+  --color-bg-elevated: #2A2B2E;
+  --color-bg-code: #1E1F21;
+  --color-bg-surface: rgba(255, 255, 255, 0.06);
+  --color-bg-hover: rgba(255, 255, 255, 0.05);
+  --color-bg-subtle: rgba(255, 255, 255, 0.03);
+  --color-border-muted: rgba(255, 255, 255, 0.08);
+  --color-border-default: #2E3033;
+  --color-border-input: #34363A;
+  --color-text-primary: #E6E6E4;
+  --color-text-secondary: #9B9FA6;
+  --color-text-tertiary: rgba(230, 230, 228, 0.62);
+  --color-text-muted: #B9BDC2;
+  --color-icon-muted: #8A8F96;
+  --color-accent-soft: rgba(233, 149, 74, 0.14);
+  --color-accent-overlay: rgba(233, 149, 74, 0.75);
+  --color-btn-primary-bg: #ECECEA;
+  --color-btn-primary-text: #1A1B1D;
+  --color-profit: #3FB950;
+  --color-profit-soft: rgba(63, 185, 80, 0.16);
+  --color-profit-border: rgba(63, 185, 80, 0.3);
+  --color-loss: #F85149;
+  --color-loss-soft: rgba(248, 81, 73, 0.12);
+  --color-border-loss: rgba(248, 81, 73, 0.3);
+  --color-warning: #D8B04C;
+  --color-warning-soft: rgba(216, 176, 76, 0.12);
+  --color-info: #6E9EF7;
+  --color-status-modified-border: rgba(216, 176, 76, 0.5);
+  --color-art-line-lo: #48484C;
+  --color-identity-1-fg: hsl(175, 45%, 60%);
+  --color-identity-6-fg: hsl(275, 55%, 76%);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.25);
+  --sidebar-bg: 0 0% 12.5%;
+  --sidebar-border: 0 0% 100% / 0.08;
+  --sidebar-hover: 0 0% 100% / 0.06;
+  --sidebar-icon: 0 0% 100% / 0.60;
+  --sidebar-icon-selected: 0 0% 100%;
+  --sidebar-indicator: 28 78% 60%;
+  --color-accent-primary: #E9954A;
+  --chart-volume-up: rgba(63,185,80,0.3);
+  --chart-volume-down: rgba(248,81,73,0.3);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: 0 0% 100%;
+  --card: 0 0% 100%;
+  --color-bg-canvas: #F5F4F1;
+  --color-bg-tool-card: #F5F4F1;
+  --color-bg-card-hover: #FAFAF8;
+  --color-bg-elevated: #F7F7F6;
+  --color-bg-code: #F4F4F2;
+  --color-bg-surface: #F4F4F2;
+  --color-bg-hover: rgba(0, 0, 0, 0.04);
+  --color-bg-subtle: rgba(0, 0, 0, 0.02);
+  --color-border-muted: rgba(31, 31, 30, 0.08);
+  --color-border-default: #E8E8E6;
+  --color-border-input: #E3E3E1;
+  --color-text-primary: #1F1F1E;
+  --color-text-secondary: #5F5E5A;
+  --color-text-tertiary: #716F6B;
+  --color-text-muted: #6B6A66;
+  --color-icon-muted: #8C8B87;
+  --color-accent-soft: rgba(208, 125, 51, 0.10);
+  --color-accent-overlay: rgba(208, 125, 51, 0.65);
+  --color-btn-primary-bg: #1F1D1A;
+  --color-btn-primary-text: #FAF9F7;
+  --color-profit: #1A7F37;
+  --color-profit-soft: rgba(26, 127, 55, 0.08);
+  --color-profit-border: rgba(26, 127, 55, 0.15);
+  --color-loss: #CF222E;
+  --color-loss-soft: rgba(207, 34, 46, 0.07);
+  --color-border-loss: rgba(207, 34, 46, 0.18);
+  --color-warning: #B45309;
+  --color-warning-soft: rgba(180, 83, 9, 0.08);
+  --color-info: #4477D4;
+  --color-status-modified-border: rgba(180, 83, 9, 0.3);
+  --color-art-line-lo: #B4B4B8;
+  --color-identity-1-fg: hsl(175, 60%, 26%);
+  --color-identity-6-fg: hsl(275, 45%, 40%);
+  --shadow-card: 0 1px 2px rgba(31, 29, 26, 0.04), 0 2px 8px rgba(31, 29, 26, 0.05);
+  --sidebar-bg: 60 9% 96.5%;
+  --sidebar-border: 60 2% 12% / 0.07;
+  --sidebar-hover: 60 2% 12% / 0.04;
+  --sidebar-icon: 60 2% 12% / 0.50;
+  --sidebar-icon-selected: 60 2% 12%;
+  --sidebar-indicator: 28 63% 51%;
+  --color-accent-primary: #D07D33;
+  --chart-volume-up: rgba(26,127,55,0.25);
+  --chart-volume-down: rgba(207,34,46,0.25);
+}
+
+/* MarketView MA_CONFIGS, in period order. */
+:root {
+  --chart-ma5: #22d3ee;
+  --chart-ma10: #34d399;
+  --chart-ma20: #fbbf24;
+  --chart-ma50: #3b82f6;
+  --chart-ma100: #a78bfa;
+  --chart-ma200: #f59e0b;
+}

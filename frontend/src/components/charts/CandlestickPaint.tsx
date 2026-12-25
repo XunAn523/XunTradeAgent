@@ -28,6 +28,8 @@ function CandlestickPaint(props: Props) {
     const styles = getComputedStyle(canvas);
     const profit = styles.getPropertyValue('--chart-up').trim(), loss = styles.getPropertyValue('--chart-down').trim();
     const sar = styles.getPropertyValue('--chart-sar').trim();
+    const volumeUp = styles.getPropertyValue('--chart-volume-up').trim();
+    const volumeDown = styles.getPropertyValue('--chart-volume-down').trim();
     const xFor = (index: number) => 8 + (index - props.start + .5) * props.step;
     const yFor = (price: number) => props.priceTop + (props.priceMax - price) / (props.priceMax - props.priceMin) * props.priceHeight;
     const clip = (top: number, height: number, draw: () => void) => {
@@ -58,11 +60,10 @@ function CandlestickPaint(props: Props) {
       }
     });
     clip(props.volumeTop, props.volumeHeight, () => {
-      context.globalAlpha = .58;
       for (const bar of props.bars) {
         if (bar.volume === null) continue;
         const barHeight = bar.volume / props.volumeMax * props.volumeHeight;
-        context.fillStyle = bar.close >= bar.open ? profit : loss;
+        context.fillStyle = bar.close >= bar.open ? volumeUp : volumeDown;
         context.fillRect(xFor(bar.index) - props.candleWidth / 2, props.volumeTop + props.volumeHeight - barHeight,
           props.candleWidth, Math.max(1, barHeight));
       }

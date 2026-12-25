@@ -11,7 +11,13 @@
 
 ## LangAlpha Web
 
-- Daylight palette reference: [LangAlpha Web theme tokens](https://github.com/ginlix-ai/LangAlpha/blob/main/web/src/styles/tokens.css) and [design guidance](https://github.com/ginlix-ai/LangAlpha/blob/main/DESIGN.md). The light theme in `frontend/src/styles/daylight.css` maps selected public color values onto existing XunTradeAgent components. No upstream services are required.
+### Warm paper and charcoal palettes
+
+- Version [`45b3a8c`](https://github.com/ginlix-ai/LangAlpha/blob/45b3a8c54147c8ed6797bc42be672419d6066714/DESIGN.md) of ginlix-ai/LangAlpha, distributed under the [Apache License 2.0](docs/licenses/LangAlpha-Apache-2.0.txt).
+- The [theme tokens](https://github.com/ginlix-ai/LangAlpha/blob/45b3a8c54147c8ed6797bc42be672419d6066714/web/src/styles/tokens.css) and [MarketView chart palette](https://github.com/ginlix-ai/LangAlpha/blob/45b3a8c54147c8ed6797bc42be672419d6066714/web/src/pages/MarketView/utils/chartConstants.ts) supply the colors in `frontend/src/design-system/langalpha-colors.css`.
+- The local adaptation selects light and dark paint roles, scopes the theme to the document, and maps the chart and sidebar values to XunTradeAgent controls. Existing indicator periods and application behavior remain local. See [theme verification](docs/operations/local-daylight.md).
+
+### Earlier visual baseline
 
 - Source project: `D:\荨安\XunTardeAgent\参考\LangAlpha\web`
 - Source snapshot: local reference copy inspected on 2026-07-31; the supplied reference directory does not contain Git revision metadata.

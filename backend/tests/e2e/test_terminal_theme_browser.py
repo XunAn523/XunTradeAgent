@@ -33,10 +33,14 @@ def test_daylight_replay_and_theme_persistence():
         # Check resolved roles after the route stylesheet has loaded.
         palette = page.evaluate("""() => {
             const style = getComputedStyle(document.documentElement);
-            return ['--color-bg-page', '--color-text-primary', '--day-accent', '--chart-down']
+            return ['--color-bg-canvas', '--color-text-primary', '--color-accent-primary',
+                    '--chart-down', '--color-border-default']
                 .map(key => style.getPropertyValue(key).trim().toLowerCase());
         }""")
-        assert palette == ["#f4f4f4", "#1f1f1e", "#d07d33", "#cf222e"]
+        assert palette == ["#f5f4f1", "#1f1f1e", "#d07d33", "#cf222e", "#e8e8e6"]
+        assert page.locator("body").evaluate(
+            "el => getComputedStyle(el).backgroundColor"
+        ) == "rgb(245, 244, 241)"
         assert page.locator(".research-run-button").evaluate(
             "button => getComputedStyle(button).backgroundColor"
         ) == "rgb(31, 29, 26)"
@@ -48,24 +52,28 @@ def test_daylight_replay_and_theme_persistence():
         canvas.wait_for(state="visible")
         instrument = search.input_value()
         assert "600519" in instrument
-        # Read actual opaque candle pixels. A change to CSS alone cannot repaint a canvas.
-        read_candle = """canvas => {
+        # The canvas must repaint both candles and translucent volume bars.
+        grid = page.locator(".interactive-candle-chart__grid").first
+        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(232, 232, 230)"
+        read_candle = """(canvas, volumeAlpha) => {
           const {width, height} = canvas;
           const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
-          const color = getComputedStyle(canvas).getPropertyValue('--chart-up').trim();
+          const color = getComputedStyle(canvas).getPropertyValue('--chart-up').trim().toLowerCase();
           const rgb = parseInt(color.slice(1), 16);
+          let body = false, volumePixels = 0;
           for (let i = 0; i < pixels.length; i += 4) {
             const value = pixels[i] * 65536 + pixels[i + 1] * 256 + pixels[i + 2];
-            if (pixels[i + 3] === 255 && value === rgb) return color;
+            if (pixels[i + 3] === 255 && value === rgb) body = true;
+            if (i >= pixels.length * 0.75 && Math.abs(pixels[i + 3] / 255 - volumeAlpha) < 0.005)
+              volumePixels++;
           }
-          return null;
+          return body && volumePixels > 30 ? color : null;
         }"""
-        day = canvas.evaluate(read_candle)
-        assert day == "#1a7f37"
+        assert canvas.evaluate(read_candle, 0.25) == "#1a7f37"
         page.get_by_role("button", name="切换到夜间模式").click()
         assert root.get_attribute("data-theme") == "dark"
-        night = canvas.evaluate(read_candle)
-        assert night and night != day
+        assert grid.evaluate("el => getComputedStyle(el).stroke") == "rgb(46, 48, 51)"
+        assert canvas.evaluate(read_candle, 0.30) == "#3fb950"
         assert search.input_value() == instrument
         page.reload()
         page.get_by_role("button", name="切换到日间模式").wait_for()

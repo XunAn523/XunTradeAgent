@@ -1,17 +1,17 @@
 * { box-sizing: border-box; }
 html, body, #root { min-width: 320px; min-height: 100%; margin: 0; }
-body { background: var(--color-bg-page); color: var(--color-text-primary); }
+body { background: var(--color-bg-canvas); color: var(--color-text-primary); }
 button, input { font: inherit; }
 button { color: inherit; }
-button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--color-accent-light); outline-offset: 2px; }
-::selection { background: var(--color-accent-primary); color: white; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
+::selection { background: var(--color-btn-primary-bg); color: var(--color-btn-primary-text); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: var(--day-panel, #2a2a2a); border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: var(--color-bg-card); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 .eyebrow, .section-label { color: var(--color-text-secondary); font-size: 10px; letter-spacing: .12em; font-weight: 700; }
-.demo-tag { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px solid var(--day-caution-line, rgba(234,179,8,.32)); border-radius: 999px; color: var(--day-caution, #facc15); background: var(--color-warning-soft); font-size: 11px; font-weight: 700; }
+.demo-tag { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px solid var(--color-status-modified-border); border-radius: 999px; color: var(--color-warning); background: var(--color-warning-soft); font-size: 11px; font-weight: 700; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .status-dot--success { background: var(--color-profit); box-shadow: 0 0 0 4px var(--color-profit-soft); }
 .status-dot--warning { background: var(--color-warning); box-shadow: 0 0 0 4px var(--color-warning-soft); }
-.status-dot--accent { background: var(--color-accent-light); box-shadow: 0 0 0 4px var(--color-accent-soft); }
+.status-dot--accent { background: var(--color-accent-primary); box-shadow: 0 0 0 4px var(--color-accent-soft); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }

@@ -1,26 +1,13 @@
 /*
  * Global terminal treatment
  *
- * The trading terminal is the visual source of truth: compact dark surfaces,
+ * The trading terminal is the visual source of truth: compact surfaces,
  * square controls and one-pixel seams between neighbouring work areas.  This
  * file deliberately sits after every feature stylesheet so a new feature
  * inherits the same terminal language without duplicating visual primitives.
  */
 
 :root {
-  --color-bg-page: #08090b;
-  --color-bg-card: #0d0f12;
-  --color-bg-elevated: #171a1f;
-  --color-bg-hover: rgba(143, 166, 211, .09);
-  --color-bg-subtle: #0a0c0f;
-  --color-border-muted: rgba(222, 231, 245, .12);
-  --color-border-default: #252a32;
-  --color-text-primary: #edf2fb;
-  --color-text-secondary: #8993a2;
-  --color-text-tertiary: #c0c8d5;
-  --color-accent-primary: #395b9a;
-  --color-accent-soft: rgba(78, 113, 178, .19);
-  --color-accent-light: #9bb8ef;
   --radius: 0;
   --radius-lg: 0;
 }
@@ -28,21 +15,21 @@
 /* Application frame ----------------------------------------------------- */
 .app-shell,
 .app-main {
-  background: var(--day-page, #08090b);
+  background: var(--color-bg-canvas);
 }
 
 .reference-rail {
-  background: var(--day-strip, #0b0d10);
+  background: var(--color-bg-tool-card);
   border-right-color: var(--color-border-muted);
 }
 
 .reference-logo {
   margin: 12px 0 16px;
-  border: 1px solid var(--day-focus-line, rgba(155, 184, 239, .58));
+  border: 1px solid var(--color-border-input);
   border-radius: 0;
-  background: var(--day-action, #172c4d);
+  background: var(--color-btn-primary-bg);
   box-shadow: none;
-  color: var(--day-ink, #dce8ff);
+  color: var(--color-text-primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -58,11 +45,11 @@
 }
 
 .reference-nav__item:hover {
-  background: var(--day-hover, #141820);
+  background: var(--color-bg-card-hover);
 }
 
 .reference-nav__item.is-active {
-  background: var(--day-selection, #15233a);
+  background: var(--color-accent-soft);
 }
 
 .reference-nav__item.is-active::before {
@@ -78,7 +65,7 @@
 
 .reference-rail:hover {
   width: 196px;
-  box-shadow: 1px 0 0 var(--color-border-muted), 14px 0 28px var(--day-shadow, rgba(0, 0, 0, .28));
+  box-shadow: var(--shadow-card);
 }
 
 .reference-rail:hover .reference-logo {
@@ -97,8 +84,8 @@
   height: 34px;
   padding: 0 14px;
   border-bottom-color: var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
-  color: var(--day-muted, #778292);
+  background: var(--color-bg-card);
+  color: var(--color-text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
   letter-spacing: .025em;
@@ -117,16 +104,16 @@
 }
 
 .app-main .primary-button {
-  background: var(--day-action, #31548f);
+  background: var(--color-btn-primary-bg);
 }
 
 .app-main .primary-button:hover:not(:disabled) {
-  background: var(--day-action-hover, #4167a7);
+  background: var(--color-text-primary);
 }
 
 .app-main .secondary-button,
 .app-main .toolbar-button {
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .app-main .demo-tag,
@@ -139,7 +126,7 @@
 
 .app-main .eyebrow,
 .app-main .section-label {
-  color: var(--day-muted, #738096);
+  color: var(--color-text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 9px;
   letter-spacing: .1em;
@@ -185,7 +172,7 @@
 
 .app-main :is(.segmented-control, .market-scope-switch, .research-timeframes) {
   padding: 0;
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .app-main :is(.segmented-control button, .market-scope-switch button, .research-timeframes button) {
@@ -195,7 +182,7 @@
 /* Page headers ----------------------------------------------------------- */
 .page {
   padding: 18px;
-  background: var(--day-page, #08090b);
+  background: var(--color-bg-canvas);
 }
 
 .page-header {
@@ -204,7 +191,7 @@
   margin: 0 -18px 16px;
   padding: 10px 18px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .page-header h2,
@@ -221,13 +208,13 @@
 
 .market-header,
 .research-runbar {
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .market-query-panel,
 .market-toolbar,
 .market-instrument-strip {
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 /* Overview: full-height terminal modules joined by one-pixel seams. ----- */
@@ -241,14 +228,14 @@
   padding: 20px;
   border: 1px solid var(--color-border-muted);
   border-radius: 0;
-  background: linear-gradient(105deg, var(--day-tint, rgba(57, 91, 154, .22)), transparent 47%), var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .overview-section {
   margin: 0;
   border: 1px solid var(--color-border-muted);
   border-top: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .overview-section .section-heading {
@@ -268,13 +255,13 @@
 .overview-status-grid > article {
   border: 0 !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
   box-shadow: none !important;
 }
 
 .overview-module-card:hover {
   transform: none;
-  background: var(--day-hover, #141a23);
+  background: var(--color-bg-card-hover);
 }
 
 /* Market and watchlist --------------------------------------------------- */
@@ -288,7 +275,7 @@
 .market-quick-jump,
 .market-chart-card {
   border: 0;
-  background: var(--day-panel, #090b0e);
+  background: var(--color-bg-card);
 }
 
 .market-quick-jump {
@@ -301,18 +288,18 @@
 
 .market-search-suggestions,
 .research-instrument-suggestions {
-  border-color: var(--day-rule, #46546a);
-  background: var(--day-strip, #101319);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-page {
-  background: var(--day-page, #08090b);
+  background: var(--color-bg-canvas);
 }
 
 .watchlist-header,
 .watchlist-toolbar {
   border-radius: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-summary,
@@ -333,11 +320,11 @@
 .watchlist-table-card,
 .watchlist-detail {
   border: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-groups {
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-group-list {
@@ -348,12 +335,12 @@
 .watchlist-group-card {
   border: 0 !important;
   border-radius: 0 !important;
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-group-card:hover,
 .watchlist-group-card.is-active {
-  background: var(--day-selection, #16233a);
+  background: var(--color-accent-soft);
 }
 
 .watchlist-table tr,
@@ -383,20 +370,20 @@
 .paper-layout > * {
   border: 0 !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
   box-shadow: none !important;
 }
 
 .strategy-layout {
   gap: 0;
   border: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .strategy-registry,
 .strategy-detail {
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .strategy-detail {
@@ -435,7 +422,7 @@
 .research-analysis-pane,
 .decision-pane--workbench {
   border: 0;
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .research-runbar--workbench {
@@ -465,7 +452,7 @@
 .research-stage-card,
 .research-kline-card,
 .research-activity-card {
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .research-stage-tab {
@@ -481,12 +468,12 @@
 
 .research-composer {
   margin-bottom: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .research-reasoning-list article {
   border-radius: 0;
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 /* The terminal itself retains its dense grid; these rules only align shared
@@ -496,7 +483,7 @@
 .terminal-chart-panel,
 .terminal-ticket,
 .terminal-watchlist {
-  background: var(--day-panel, #090b0e);
+  background: var(--color-bg-card);
 }
 
 @media (max-width: 1100px) {
@@ -509,7 +496,7 @@
 @media (max-width: 767px) {
   .reference-rail,
   .reference-rail:hover {
-    background: var(--day-hover, #0d0f12);
+    background: var(--color-bg-card-hover);
   }
 
   .reference-nav__item,
@@ -564,7 +551,7 @@
   margin: 0 -14px 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .workspace-page > .page-header h2,
@@ -601,7 +588,7 @@
   padding: 12px 14px;
   border: 0;
   border-radius: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .workspace-page .strategy-summary span,
@@ -629,17 +616,17 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .workspace-page .workspace-card svg {
   width: 18px;
   height: 18px;
   padding: 7px;
-  border: 1px solid var(--day-focus-line, rgba(155, 184, 239, .28));
+  border: 1px solid var(--color-border-input);
   border-radius: 0;
-  background: var(--day-selection, #101c2e);
-  color: var(--color-accent-light);
+  background: var(--color-accent-soft);
+  color: var(--color-text-primary);
 }
 
 .workspace-page .workspace-card strong {
@@ -663,14 +650,14 @@
    a one-pixel seam rather than floating cards. */
 .market-page {
   min-height: calc(100vh - 34px);
-  background: var(--day-page, #08090b);
+  background: var(--color-bg-canvas);
 }
 
 .market-header {
   min-height: 62px;
   padding: 9px 14px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .market-header h1 {
@@ -697,7 +684,7 @@
   gap: 1px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .market-scope-switch,
@@ -711,7 +698,7 @@
 
 .market-scope-switch {
   padding: 2px;
-  background: var(--day-panel, #07090c);
+  background: var(--color-bg-card);
 }
 
 .market-scope-switch button {
@@ -722,7 +709,7 @@
 .market-source-picker,
 .market-search-bar {
   min-height: 33px;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .market-workspace {
@@ -733,24 +720,24 @@
 
 .market-workspace__main,
 .market-quick-jump {
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .market-instrument-strip {
   min-height: 48px;
   padding: 7px 14px;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .market-toolbar {
   min-height: 42px;
   padding: 6px 14px;
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .market-timeframe-control {
   border-radius: 0;
-  background: var(--day-panel, #07090c);
+  background: var(--color-bg-card);
 }
 
 .market-timeframe-control button {
@@ -759,7 +746,7 @@
 
 .market-chart-card {
   padding: 12px 14px 0;
-  background: var(--day-panel, #090b0e);
+  background: var(--color-bg-card);
 }
 
 .market-chart-meta {
@@ -776,13 +763,13 @@
   min-height: 42px;
   padding: 0 12px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .market-quick-jump__item {
   min-height: 52px;
   border-radius: 0;
-  border-bottom-color: var(--day-rule, rgba(222, 231, 245, .08));
+  border-bottom-color: var(--color-border-default);
 }
 
 /* Watchlist: turn its cards into a dense market watch with a persistent
@@ -790,7 +777,7 @@
 .watchlist-page {
   min-height: calc(100vh - 34px);
   padding: 0 14px 14px;
-  background: var(--day-page, #08090b);
+  background: var(--color-bg-canvas);
 }
 
 .watchlist-header {
@@ -798,7 +785,7 @@
   margin: 0 -14px 10px;
   padding: 9px 14px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-header h2 {
@@ -828,19 +815,19 @@
   min-height: 62px;
   padding: 9px 13px;
   border: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-groups {
   padding: 8px 10px;
   border-color: var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-market-level,
 .watchlist-group-level {
   border-radius: 0;
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-group-card,
@@ -861,12 +848,12 @@
 .watchlist-table-card,
 .watchlist-detail {
   border: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .watchlist-table-card__header,
 .watchlist-detail__title {
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-table th,
@@ -887,21 +874,21 @@
 .watchlist-detail-chart {
   border: 0;
   border-radius: 0;
-  background: var(--day-panel, #090b0e);
+  background: var(--color-bg-card);
 }
 
 /* Agent workbench: keep the high-density event console and decision area
    inside a continuous terminal frame. */
 .research-page {
   min-height: calc(100vh - 34px);
-  background: var(--day-page, #08090b);
+  background: var(--color-bg-canvas);
 }
 
 .research-runbar--workbench {
   min-height: 68px;
   padding: 8px 14px;
   border-bottom-color: var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .research-runbar__title h2 {
@@ -918,19 +905,19 @@
 
 .research-analysis-pane,
 .decision-pane--workbench {
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .research-analysis-pane__header,
 .research-composer,
 .decision-pane--workbench > header {
   border-color: var(--color-border-muted);
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .research-stage-tab.is-active {
-  background: var(--day-selection, #14223a);
-  border-color: var(--day-focus-line, rgba(155, 184, 239, .45));
+  background: var(--color-accent-soft);
+  border-color: var(--color-border-input);
 }
 
 .research-stream,
@@ -945,7 +932,7 @@
 .research-reasoning-card,
 .research-activity-card {
   border: 0 !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .research-live-turn-card__header,
@@ -953,7 +940,7 @@
 .research-reasoning-card > header {
   min-height: 38px;
   padding-inline: 12px;
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 /* Strategy, factor and backtest consoles inherit the terminal full-width
@@ -1011,7 +998,7 @@
 
 .factor-console__chart,
 .backtest-console__chart {
-  background-color: var(--day-panel, #080a0d);
+  background-color: var(--color-bg-card);
 }
 
 /* Paper orders become a ledger: no floating card rhythm, only clear rows and
@@ -1020,7 +1007,7 @@
   min-height: 40px;
   margin: 0 0 10px;
   border-radius: 0;
-  background: var(--day-caution-wash, rgba(234, 179, 8, .06));
+  background: var(--color-warning-soft);
 }
 
 .order-reader {
@@ -1033,14 +1020,14 @@
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .order-card__header {
   min-height: 60px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .order-card__header h3 {
@@ -1067,7 +1054,7 @@
 .order-card > p {
   margin: 0;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--day-rule, rgba(222, 231, 245, .08));
+  border-bottom: 1px solid var(--color-border-default);
   color: var(--color-text-secondary);
   font-size: 10px;
 }
@@ -1124,7 +1111,7 @@
 
   .market-quick-jump__item {
     min-width: 166px;
-    border-right: 1px solid var(--day-rule, rgba(222, 231, 245, .08));
+    border-right: 1px solid var(--color-border-default);
     border-bottom: 0;
   }
 
@@ -1221,7 +1208,7 @@
   .market-quick-jump__item {
     min-width: 0;
     border-right: 0;
-    border-bottom: 1px solid var(--day-rule, rgba(222, 231, 245, .08));
+    border-bottom: 1px solid var(--color-border-default);
   }
 
   .watchlist-summary {
@@ -1313,7 +1300,7 @@
   border-right: 1px solid var(--color-border-muted) !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .workspace-page .strategy-summary > div:last-child,
@@ -1332,7 +1319,7 @@
   border: 0;
   border-bottom: 1px solid var(--color-border-muted);
   border-radius: 0;
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 /* Direct grid workspaces keep exactly one shared seam between panes. */
@@ -1366,7 +1353,7 @@
 .watchlist-detail-chart .interactive-candle-chart__readout,
 .research-kline-card .interactive-candle-chart__readout {
   border-color: var(--color-border-muted);
-  background: var(--day-panel, #0a0c0f);
+  background: var(--color-bg-card);
 }
 
 .market-chart-card .interactive-candle-chart__toolbar {
@@ -1399,7 +1386,7 @@
   border-bottom: 1px solid var(--color-border-muted) !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .watchlist-market-level,
@@ -1431,7 +1418,7 @@
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .watchlist-detail {
@@ -1441,7 +1428,7 @@
 .watchlist-table-card__header,
 .watchlist-detail__title {
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-table th,
@@ -1451,7 +1438,7 @@
 
 .watchlist-detail__chart-stack {
   border: 0;
-  background: var(--day-strip, #090b0e);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-detail-chart + .watchlist-detail-chart {
@@ -1462,7 +1449,7 @@
   border: 0;
   border-left: 2px solid var(--color-accent-primary);
   border-radius: 0;
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 /* Agent workbench: only the primary pane seams remain. */
@@ -1473,7 +1460,7 @@
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .research-stage-card > header,
@@ -1481,7 +1468,7 @@
 .research-live-turn-card__header,
 .research-reasoning-card > header {
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .research-diagnosis-grid,
@@ -1534,14 +1521,14 @@
 
 .decision-pane--workbench {
   border-left: 1px solid var(--color-border-muted) !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .standard-signal-card__direction {
   margin-block: 8px;
   padding-block: 8px;
   border: 0 !important;
-  border-block: 1px solid var(--day-positive-line, rgba(15, 237, 190, .25)) !important;
+  border-block: 1px solid var(--color-profit-border) !important;
   border-radius: 0 !important;
   background: transparent !important;
 }
@@ -1549,14 +1536,14 @@
 .decision-pane--workbench .audit-card,
 .backtest-console__audit {
   border: 0;
-  border-left: 2px solid var(--day-caution-line, #eab308);
+  border-left: 2px solid var(--color-status-modified-border);
   border-radius: 0;
-  background: var(--day-caution-wash, rgba(234, 179, 8, .05));
+  background: var(--color-warning-soft);
 }
 
 .backtest-console__audit {
   border-left-color: var(--color-profit);
-  background: var(--day-positive-wash, rgba(15, 237, 190, .04));
+  background: var(--color-profit-soft);
 }
 
 /* The authored-strategy console is a joined three-pane editor. */
@@ -1572,7 +1559,7 @@
   border: 0 !important;
   border-right: 1px solid var(--color-border-muted) !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .strategy-authoring-route {
@@ -1605,7 +1592,7 @@
 .backtest-console__trades {
   border: 0 !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .factor-console__panel > header,
@@ -1614,7 +1601,7 @@
 .backtest-console__trades > header,
 .factor-console__candidates > header {
   border-bottom-color: var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .factor-console__engine-note {
@@ -1624,8 +1611,8 @@
 
 .paper-banner {
   border: 0;
-  border-left: 2px solid var(--day-caution-line, #eab308);
-  border-block: 1px solid var(--day-caution-line, rgba(234, 179, 8, .28));
+  border-left: 2px solid var(--color-status-modified-border);
+  border-block: 1px solid var(--color-status-modified-border);
   border-radius: 0;
 }
 
@@ -1633,7 +1620,7 @@
   border: 0 !important;
   border-bottom: 1px solid var(--color-border-muted) !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .order-card:last-child {
@@ -1693,7 +1680,7 @@
   min-height: calc(100vh - 34px);
   margin: 0 !important;
   padding: 0 !important;
-  background: var(--color-bg-page);
+  background: var(--color-bg-canvas);
 }
 
 /* A route header is a full-width terminal strip, not an inset page card. */
@@ -1708,7 +1695,7 @@
   border: 0;
   border-bottom: 1px solid var(--color-border-muted);
   border-radius: 0;
-  background: var(--day-panel, #0d0f12);
+  background: var(--color-bg-card);
 }
 
 .page-header,
@@ -1787,7 +1774,7 @@
   border: 0 !important;
   border-bottom: 1px solid var(--color-border-muted) !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0a0c0f) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .market-scope-switch,
@@ -1801,7 +1788,7 @@
   min-height: calc(100vh - 142px);
   gap: 0 !important;
   border: 0 !important;
-  background: var(--day-page, #050505);
+  background: var(--color-bg-canvas);
 }
 
 .market-workspace__main,
@@ -1810,7 +1797,7 @@
   min-width: 0;
   margin: 0 !important;
   padding: 0 !important;
-  background: var(--day-panel, #050505) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .market-instrument-strip,
@@ -1823,13 +1810,13 @@
 
 .market-instrument-strip {
   border-bottom: 1px solid var(--color-border-muted) !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .market-toolbar {
   min-height: 34px;
   border-bottom: 1px solid var(--color-border-muted) !important;
-  background: var(--day-strip, #0a0c0f) !important;
+  background: var(--color-bg-tool-card) !important;
 }
 
 .market-chart-meta {
@@ -1838,7 +1825,7 @@
   margin: 0 !important;
   padding: 0 12px !important;
   border-top: 1px solid var(--color-border-muted);
-  background: var(--day-panel, #0a0c0f);
+  background: var(--color-bg-card);
 }
 
 .market-quick-jump {
@@ -1849,7 +1836,7 @@
   border-bottom: 0 !important;
   border-left: 1px solid var(--color-border-muted) !important;
   border-radius: 0 !important;
-  background: var(--day-panel, #0d0f12) !important;
+  background: var(--color-bg-card) !important;
 }
 
 .market-quick-jump > header {
@@ -1857,7 +1844,7 @@
   margin: 0 !important;
   padding: 0 12px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .market-quick-jump > p,
@@ -1917,13 +1904,13 @@
   margin: 0 !important;
   padding: 5px 12px !important;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .watchlist-layout {
   min-height: calc(100vh - 258px);
   margin: 0 !important;
-  background: var(--day-page, #050505) !important;
+  background: var(--color-bg-canvas) !important;
 }
 
 .watchlist-table-card,
@@ -1980,14 +1967,14 @@
 
 .research-analysis-pane {
   min-width: 0;
-  background: var(--day-page, #050505);
+  background: var(--color-bg-canvas);
 }
 
 .research-analysis-pane__header {
   min-height: 42px;
   padding: 8px 12px !important;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .research-stream {
@@ -2036,7 +2023,7 @@
   border-inline: 0 !important;
   border-radius: 0 !important;
   border-bottom: 0 !important;
-  background: var(--day-strip, #0a0c0f) !important;
+  background: var(--color-bg-tool-card) !important;
 }
 
 .decision-pane--workbench {
@@ -2080,7 +2067,7 @@
   min-height: 42px;
   padding: 8px 12px !important;
   border-bottom: 1px solid var(--color-border-muted);
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .strategy-authoring-editor,
@@ -2183,7 +2170,7 @@
 .order-card__header {
   min-height: 52px;
   padding-block: 8px !important;
-  background: var(--day-strip, #0a0c0f);
+  background: var(--color-bg-tool-card);
 }
 
 .order-card .price-grid {

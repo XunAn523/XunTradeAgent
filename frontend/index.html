@@ -11,7 +11,10 @@
         if (localStorage.getItem('xuntrade.theme') === 'dark') document.documentElement.dataset.theme = 'dark';
       } catch { /* Private browsing can disable local storage. */ }
     </script>
-    <style>html[data-theme="dark"] { color-scheme: dark; background: #08090b; }</style>
+    <style>
+      html[data-theme="light"] { color-scheme: light; background: #F5F4F1; }
+      html[data-theme="dark"] { color-scheme: dark; background: hsl(0 0% 9.8%); }
+    </style>
   </head>
   <body>
     <div id="root"></div>
