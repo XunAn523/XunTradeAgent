@@ -45,7 +45,8 @@ def test_model_receives_only_reviewed_sources_and_reports_gaps(monkeypatch, hits
     legacy = dict(engine="local", state="completed", question="private-old-question",
                   answer="private-old-response", sources=[{"tool": "market"}])
     store = SimpleNamespace(pool=AsyncMock(return_value=object()), begin=AsyncMock(),
-                            finish=AsyncMock(), turns=AsyncMock(return_value=[legacy]))
+                            finish=AsyncMock(), turns=AsyncMock(return_value=[legacy]),
+                            context=AsyncMock(return_value=([], "")), recall=AsyncMock(return_value=[]))
     app.state.chat_history = store
     calls = []
     search = AsyncMock(side_effect=hits if isinstance(hits, Exception) else None, return_value=hits)

@@ -75,7 +75,8 @@ def test_missing_engine_local_engine_and_missing_provider_never_create_turns(mon
 
 
 def test_compatible_stream_with_readonly_tool_and_no_network(monkeypatch):
-    store = SimpleNamespace(begin=AsyncMock(), finish=AsyncMock(), turns=AsyncMock(return_value=[]))
+    store = SimpleNamespace(begin=AsyncMock(), finish=AsyncMock(), turns=AsyncMock(return_value=[]),
+                            recall=AsyncMock(return_value=[]))
     config = chat_stream.ChatConfig("https://test.invalid/v1/chat/completions", "offline", "test-credential")
     monkeypatch.setattr(chat_stream, "configuration", lambda: config)
     calls = []

@@ -1,5 +1,6 @@
 """Interactive, read-only research chat. POST response is newline-delimited JSON."""
 import asyncio
+from datetime import datetime, timezone
 import json
 from typing import Literal
 from uuid import UUID, uuid4
@@ -11,6 +12,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from platforms.agent_trading_hub.adapters.llm import chat_stream
+from platforms.agent_trading_hub.adapters.repositories import chat_memories
+from platforms.agent_trading_hub.application.chat_context import RECENT
 from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search
 from platforms.agent_trading_hub.application.chat_knowledge import citations
 from platforms.agent_trading_hub.application.chat_queries import TOOLS, guide_followup, plan, query, resolve
@@ -123,6 +126,70 @@ def event(kind, **data):
     return json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n"
 
 
+class MemorySetting(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+
+
+class MemoryText(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=400)
+
+
+class NewMemory(MemoryText):
+    kind: Literal["preference", "research"]
+
+
+@router.get("/memories")
+async def memories(request: Request, x_chat_browser: UUID = Header(), thread_id: UUID | None = None):
+    store = storage(request)
+    result = await chat_memories.read(await store.pool(), x_chat_browser)
+    summary = (await store.context(x_chat_browser, thread_id))[1] if thread_id else ""
+    return dict(result, summary=summary or None, recent_limit=RECENT)
+
+
+@router.put("/memories/settings")
+async def memory_settings(payload: MemorySetting, request: Request, x_chat_browser: UUID = Header()):
+    return await chat_memories.configure(await storage(request).pool(), x_chat_browser, payload.enabled)
+
+
+async def _write_note(request, browser, text, kind=None, identifier=None):
+    try:
+        row = await chat_memories.save(await storage(request).pool(), browser, kind, text, identifier)
+    except asyncpg.UniqueViolationError:
+        raise HTTPException(409, "同类记忆中已有这段内容。") from None
+    except ValueError as exc:
+        if str(exc) == "NOTE_LIMIT":
+            raise HTTPException(409, "最多保存 50 条记忆，请先整理旧内容。") from None
+        raise HTTPException(422, "请只填写偏好或研究方法，移除凭据、个人信息、账户、订单和留出结果。") from None
+    if not row:
+        raise HTTPException(404, "未找到此记忆。")
+    return row
+
+
+@router.post("/memories", status_code=201)
+async def create_memory(payload: NewMemory, request: Request, x_chat_browser: UUID = Header()):
+    return await _write_note(request, x_chat_browser, payload.text, kind=payload.kind)
+
+
+@router.patch("/memories/{identifier}")
+async def edit_memory(identifier: UUID, payload: MemoryText, request: Request, x_chat_browser: UUID = Header()):
+    return await _write_note(request, x_chat_browser, payload.text, identifier=identifier)
+
+
+@router.delete("/memories/{identifier}")
+async def forget(identifier: UUID, request: Request, x_chat_browser: UUID = Header()):
+    if not await chat_memories.remove(await storage(request).pool(), x_chat_browser, identifier):
+        raise HTTPException(404, "未找到此记忆。")
+    return {"id": identifier}
+
+
+@router.delete("/memories")
+async def clear_memories(request: Request, x_chat_browser: UUID = Header()):
+    await chat_memories.remove(await storage(request).pool(), x_chat_browser)
+    return {"enabled": False}
+
+
 @router.post("/ask")
 async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header()):
     store = storage(request)
@@ -132,15 +199,7 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
     if chat_stream.PRIVATE.search(payload.question + " " + payload.symbol):
         raise HTTPException(422, "请移除凭据、账号和订单信息后再提问。")
     thread, turn = payload.thread_id or uuid4(), uuid4()
-    past = await store.turns(x_chat_browser, thread) if payload.thread_id else []
-    # Never reuse private run facts on an unrelated turn, even in the same thread.
-    # A review also cuts off the previous market context. A pronoun in a
-    # later question must not silently resolve to an asset from before it.
-    boundary = next((i + 1 for i in range(len(past) - 1, -1, -1)
-                     if any(s.get("tool") == "memory" for s in past[i]["sources"])), 0)
-    past = [row for row in past[boundary:] if row["engine"] == "openai" and row["state"] == "completed"]
     if payload.tool == "memory":
-        past = []
         enabled = "workflow_repository" if payload.flow == "A" else "pa_inputs"
         if getattr(request.app.state, enabled, None) is None:
             raise HTTPException(409, "此流程未启用。")
@@ -151,7 +210,8 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
         if not selected:
             raise HTTPException(404, "未找到可见的运行证据或状态已变化，未调用模型。")
     try:
-        await store.begin(x_chat_browser, thread, turn, payload.question, payload.engine, not payload.thread_id)
+        await store.begin(x_chat_browser, thread, turn, payload.question, payload.engine, not payload.thread_id,
+                          review=payload.tool == "memory")
     except LookupError:
         raise HTTPException(404, "未找到此会话。") from None
     except asyncpg.UniqueViolationError:
@@ -162,6 +222,10 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
         try:
             yield event("start", thread=str(thread), id=str(turn))
             async with asyncio.timeout(100):
+                # The thread is now reserved and ownership has been established.
+                past, summary = [], ""
+                if payload.thread_id and payload.tool != "memory":
+                    past, summary = await store.context(x_chat_browser, thread)
                 tools = plan(payload.question, payload.tool, past, payload.symbol)
                 target = None
                 state = request.app.state
@@ -197,6 +261,16 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                                   "summary": f"{label}暂时无法读取，未使用替代数据。", "status": "failed"}
                     sources.append(source)
                     yield event("source", source=source)
+                if payload.tool != "memory":
+                    additional = []
+                    if summary:
+                        additional.append(dict(tool="context", label="会话摘要", source="当前会话 · 较早提问",
+                            path="/chat", checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            status="ok", summary=summary))
+                    additional.extend(await store.recall(x_chat_browser, payload.question))
+                    for item in additional:
+                        sources.append(item)
+                        yield event("source", source=item)
                 prompt = payload.question + ("\n指定标的 " + payload.symbol if payload.symbol else "")
                 tokens = chat_stream.stream(config, chat_stream.messages(past, prompt, sources))
                 async for text in tokens:
@@ -213,7 +287,7 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
         finally:
             # A disconnected streaming client cancels the request task.
             with anyio.CancelScope(shield=True):
-                await store.finish(turn, answer, sources, status)
+                await store.finish(turn, answer, chat_memories.for_history(sources), status)
         yield event("done", state=status, answer=answer)
 
     return StreamingResponse(events(), media_type="application/x-ndjson",

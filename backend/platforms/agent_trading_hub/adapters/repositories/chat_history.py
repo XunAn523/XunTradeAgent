@@ -207,3 +207,7 @@ class ChatHistory:
         if len(rows) == 1:
             return dict(rows[0])
         return None
+
+    async def recall(self, browser, question):
+        from platforms.agent_trading_hub.adapters.repositories import chat_memories
+        return await chat_memories.recall(await self.pool(), browser, question)

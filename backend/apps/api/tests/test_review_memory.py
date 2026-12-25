@@ -62,6 +62,7 @@ def test_memory_never_leaks_into_next_turn_and_missing_scope_never_calls_provide
                     sources=[dict(tool="memory", run_id=str(uuid4()))])
     pool = SimpleNamespace(fetchrow=AsyncMock(return_value=None))
     store = SimpleNamespace(pool=AsyncMock(return_value=pool), begin=AsyncMock(), finish=AsyncMock(),
+                            context=AsyncMock(return_value=([], "")), recall=AsyncMock(return_value=[]),
                             turns=AsyncMock(return_value=[dict(previous, question="600519行情",
                                 sources=[dict(tool="market", instrument_id="600519")]), previous]))
     app.state.chat_history = store
@@ -89,6 +90,8 @@ def test_memory_never_leaks_into_next_turn_and_missing_scope_never_calls_provide
         assert events[2]["source"]["run_id"] == str(RUN)
         assert events[3]["source"]["kind"] == "factor"
         assert "合成研究" in calls[0] and str(RUN) not in calls[0]
+        store.context.assert_not_awaited()
+        store.recall.assert_not_awaited()
         client.post("/v1/chat/ask", headers=headers,
                     json=dict(engine="openai", question="你好", thread_id=body["thread_id"]))
         assert len(calls) == 2 and "禁止混入" not in str(calls)
