@@ -1,0 +1,97 @@
+/* Keep service health visible when inspecting queues, lag or replay evidence. */
+.runtime-page { font-size: 13px; }
+.runtime-page :is(h3, h4) { overflow-wrap: anywhere; }
+.runtime-overview, .runtime-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.runtime-overview { margin-bottom: 10px; }
+.runtime-switch { gap: 4px; margin-right: auto; }
+.runtime-page .runtime-switch button[aria-pressed="true"] {
+  background: var(--color-info-soft);
+  color: var(--color-info);
+  border-color: var(--color-info-line);
+  font-weight: 600;
+}
+.runtime-page :is([data-ready="true"], [data-healthy="true"]) { color: var(--color-profit); }
+.runtime-page [data-healthy="false"] { color: var(--color-warning); }
+.runtime-page .runtime-board, .runtime-recovery {
+  display: grid;
+  align-content: start;
+  min-height: 0;
+  gap: 10px;
+}
+.runtime-page .research-panel { margin: 0; padding: 12px; }
+.runtime-page p { margin-block: 6px; }
+.runtime-page button { padding: 6px 10px; }
+.runtime-page .research-table { margin-block: 10px 0; }
+.runtime-page .research-table :is(td, th) { padding: 6px 8px; }
+.runtime-page .research-table th {
+  position: sticky;
+  top: 0;
+  background: var(--color-bg-tool-card);
+  font-weight: 600;
+}
+.runtime-page .research-table button { white-space: nowrap; }
+.runtime-page .research-facts { margin-bottom: 4px; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
+.runtime-page .research-facts dd { font-size: 14px; font-weight: 600; }
+.runtime-action .research-form { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.runtime-action textarea { min-height: 78px; resize: vertical; }
+.runtime-action pre { max-height: 18dvh; background: var(--color-bg-canvas); }
+
+@media (min-width: 1181px) and (min-height: 560px), (min-width: 1101px) and (orientation: portrait) {
+  .runtime-page .runtime-board, .runtime-recovery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: auto;
+  }
+  .runtime-page .runtime-recovery { grid-template-columns: minmax(0, 1.95fr) minmax(340px, 1fr); }
+  .runtime-page :is(.runtime-health, .runtime-recovery) {
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .runtime-page :is(.runtime-health, .runtime-recovery) .research-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+  }
+  .runtime-page .research-table { min-height: 100px; }
+  .runtime-page .runtime-action { display: block; }
+  .runtime-page .runtime-kafka .research-table { min-height: 0; max-height: 35dvh; }
+  .runtime-page .runtime-deliveries td { overflow-wrap: anywhere; }
+  .runtime-deliveries td:nth-child(2) { min-width: 140px; }
+  .runtime-page .runtime-deliveries th { white-space: nowrap; }
+  .runtime-page .runtime-deliveries td:first-child { width: 24%; }
+  .runtime-page .runtime-deliveries td small { line-height: 1.4; }
+
+  /* The left panel is for the execution setup, the two ledgers share the right. */
+  .page.paper-page.research-workspace {
+    display: grid;
+    grid-template-columns: clamp(350px, 30%, 490px) minmax(0, 1fr);
+    grid-template-rows: auto auto repeat(2, minmax(0, 1fr));
+    gap: 0;
+    font-size: 13px;
+  }
+  .paper-page :is(.route-title, .paper-banner) { grid-column: 1 / -1; }
+  .paper-page .paper-banner { margin: 0; }
+  .paper-page .paper-setup { grid-row: 3 / 5; }
+  .paper-page .paper-setup > header { flex-wrap: wrap; }
+  .paper-page .research-form { grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }
+  .paper-page .research-form :is(label, select) { min-width: 0; }
+  .paper-page :is(.research-panel, .paper-bindings) {
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    margin: 0;
+  }
+  .paper-page .research-panel { padding: 12px; }
+  .paper-page p, .paper-page .research-table { margin-block: 8px; }
+  .paper-page .research-table table { min-width: 660px; }
+  .paper-page .research-table :is(th, td) { padding: 6px; }
+  .paper-page .research-actions { margin-top: 10px; }
+  .paper-page .order-reader { overflow: visible; height: auto; max-height: none; }
+  .paper-page .paper-bindings { background: var(--color-bg-card); }
+  .paper-page .paper-bindings .research-table { max-height: 18dvh; }
+}

@@ -1,0 +1,234 @@
+/* Small screens keep the stacked chart and reference sections. */
+.watchlist-heading { display: contents; }
+.watchlist-detail__views { display: none; }
+
+@media (min-width: 1101px) and (orientation: portrait) {
+  .app-main .watchlist-page .watchlist-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+  .watchlist-page .watchlist-detail--charts { border-top: 1px solid var(--color-border-muted); }
+}
+
+@media (min-width: 1181px) and (min-height: 560px), (min-width: 1101px) and (orientation: portrait) {
+  .app-main > .watchlist-page, .app-main > .page.wf-page {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* Reserve the available height for instruments, even while editing a group. */
+  .watchlist-page > :not(.watchlist-layout) { flex: none; }
+  .watchlist-heading { display: flex; }
+  .watchlist-page .watchlist-heading .route-title { flex: 1; }
+  .watchlist-heading .watchlist-command-strip {
+    min-height: 0;
+    padding-block: 2px;
+    background: var(--color-bg-card);
+  }
+  .watchlist-page .watchlist-summary { min-height: 0; }
+  .watchlist-page .watchlist-summary > div {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+    padding-block: 4px !important;
+  }
+  .watchlist-summary strong { margin: 0; font-size: 16px; }
+  .watchlist-page .watchlist-groups {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .watchlist-groups > header {
+    grid-area: 1 / 2;
+    min-height: 0;
+    gap: 14px;
+    border: 0;
+    padding-block: 2px;
+  }
+  .watchlist-page .watchlist-market-level { grid-area: 1 / 1; border: 0; }
+  .watchlist-groups > :is(.watchlist-group-level, .watchlist-hierarchy__hint, .watchlist-group-form) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .watchlist-groups :is(.watchlist-market-level, .watchlist-group-level) {
+    min-height: 36px;
+    padding-block: 3px !important;
+  }
+  .watchlist-groups .watchlist-group-card { flex: none; max-width: 280px; }
+  .watchlist-groups .watchlist-group-card > button:first-child {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 27px;
+  }
+  .watchlist-group-card small { flex: none; margin: 0; }
+  .watchlist-page .watchlist-toolbar {
+    justify-content: flex-start;
+    min-height: 38px;
+    padding-block: 3px !important;
+  }
+  .watchlist-toolbar .watchlist-toolbar__context { margin-left: auto; }
+  .watchlist-page .watchlist-layout {
+    flex: 1 1 0;
+    min-height: 230px;
+    grid-template-columns: minmax(0, 1fr) clamp(352px, min(35vw, 55dvh, 100% - 750px), 600px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .watchlist-layout .watchlist-table-card {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .watchlist-layout :is(.watchlist-table-card__header, .watchlist-detail__title) {
+    min-height: 32px;
+    gap: 8px;
+  }
+  .watchlist-table-card__header > span, .watchlist-detail__title .demo-tag {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .watchlist-table-card__header small { flex: none; }
+  .watchlist-layout .watchlist-table-wrap {
+    overflow: auto;
+    scroll-padding-top: 30px;
+  }
+  .watchlist-layout .watchlist-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 6px;
+    box-shadow: inset 0 -1px var(--color-border-muted);
+  }
+  .watchlist-layout .watchlist-table td { padding-block: clamp(2px, 1.5dvh - 10px, 7px); }
+  .watchlist-layout .watchlist-table small { margin: 0; }
+  .watchlist-table .watchlist-market-tag + small { display: inline; margin-left: 4px; }
+  .watchlist-layout .watchlist-market-tag { padding: 2px 4px; }
+  .watchlist-layout .watchlist-detail--empty { overflow: auto; }
+
+  /* The chart or metadata scroll independently of membership and navigation. */
+  .watchlist-layout .watchlist-detail--charts {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .watchlist-detail--charts > * { flex: none; }
+  .watchlist-detail__views { display: flex; gap: 2px; }
+  .watchlist-detail__views button {
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .watchlist-detail__views button:hover { background: var(--color-bg-hover); }
+  .watchlist-detail__views button[aria-pressed="true"] {
+    color: var(--color-info);
+    border-color: var(--color-info-border);
+    background: var(--color-info-soft);
+  }
+  .watchlist-detail--charts > .watchlist-detail__asset { padding-block: 5px; }
+  .watchlist-detail__asset .watchlist-detail__asset-mark { width: 25px; height: 25px; }
+  .watchlist-detail__asset > div { display: flex; align-items: center; gap: 8px; }
+  .watchlist-detail__asset > div span:last-child { margin-top: 0; }
+  .watchlist-detail--charts .watchlist-detail__chart-stack,
+  .watchlist-detail--charts > .watchlist-spec {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    background: var(--color-bg-card);
+  }
+  .watchlist-detail--charts[data-view="1d"] [data-timeframe="1m"],
+  .watchlist-detail--charts[data-view="1m"] [data-timeframe="1d"],
+  .watchlist-detail--charts[data-view="info"] .watchlist-detail__chart-stack,
+  .watchlist-detail--charts:not([data-view="info"]) > :is(.watchlist-spec, .watchlist-detail__note) {
+    display: none;
+  }
+  .watchlist-detail__chart-stack .watchlist-detail-chart {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+  .watchlist-detail--charts .watchlist-detail-chart > header { min-height: 26px; }
+  .watchlist-detail--charts .watchlist-detail-chart__state { flex: 1; min-height: 120px; }
+  .watchlist-detail-chart .interactive-candle-chart--compact {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+  .watchlist-detail-chart .interactive-candle-chart__surface { flex: 1; min-height: 176px; }
+  .watchlist-detail-chart .interactive-candle-chart--compact .interactive-candle-chart__svg {
+    --fit-chart: 1;
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    aspect-ratio: auto;
+  }
+  .watchlist-detail--charts > .watchlist-group-select {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    order: 1;
+    padding-block: 4px;
+    border-top: 1px solid var(--color-border-muted);
+  }
+  .watchlist-detail--charts .watchlist-group-select span { margin: 0; flex: none; }
+  .watchlist-detail--charts .watchlist-group-select select { min-width: 0; height: 28px; }
+  .watchlist-detail--charts > .watchlist-detail__actions { order: 2; padding-block: 5px; }
+  .watchlist-detail--charts > .watchlist-spec { padding-block: 0; }
+  .watchlist-detail--charts .watchlist-spec div { padding-block: 7px; }
+  .watchlist-detail--charts .watchlist-spec dd { max-width: 66%; overflow-wrap: anywhere; }
+
+  /* Hold the selected run and its actions above two independently scrollable panes. */
+  .app-main > .page.wf-page { padding: 10px 14px; }
+  .wf-page > :not(.wf-grid) { flex: none; }
+  .wf-page .wf-header > div {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .wf-page .wf-header h1 { order: -1; font-size: 20px; margin: 0; }
+  .wf-page .wf-header p { margin: 0; font-size: 12px; }
+  .wf-page .wf-toolbar { margin: 8px 0; }
+  .wf-page .wf-toolbar details { margin-top: 0; }
+  .wf-page .wf-toolbar .wf-create > div { margin-top: 6px; padding: 10px; }
+  .wf-page .wf-toolbar .wf-create p { font-size: 13px; margin: 8px 0; }
+  .wf-page :is(select, button) { font-size: 13px; padding: 6px 10px; }
+  .wf-page :is(.wf-banner, .wf-error, .wf-notice) { margin: 6px 0; padding: 6px 10px; font-size: 13px; }
+  .wf-page .wf-status { padding: 8px 0; }
+  .wf-page .wf-status > div:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .wf-page .wf-status h2 { font-size: 17px; margin: 0; }
+  .wf-page .wf-status p { margin: 3px 0; font-size: 13px; }
+  .wf-page .wf-grid {
+    flex: 1 1 0;
+    min-height: 200px;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .wf-page .wf-panel { margin: 0; padding: 12px; }
+  .wf-page .wf-panel h2 { margin-bottom: 10px; }
+  .wf-page .wf-flow, .wf-page .wf-content { overflow: auto; gap: 10px; }
+  .wf-page .wf-content { grid-template-columns: minmax(0, 1fr); }
+  .wf-page .wf-flow li { gap: 8px; padding-bottom: 6px; }
+  .wf-page .wf-flow li:not(:last-child)::before { left: 12px; top: 24px; }
+  .wf-page .wf-number { width: 25px; height: 25px; }
+  .wf-page .wf-flow li > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .wf-page .wf-flow li strong { padding: 0; }
+  .wf-page .wf-flow li small { margin: 0; }
+  .wf-page .wf-flow .wf-muted { margin: 4px 0 0; }
+  .wf-page .wf-facts { gap: 10px; margin-bottom: 8px; }
+  .wf-page .wf-facts dd { font-size: 17px; }
+  .wf-page .wf-table :is(th, td) { padding: 6px; }
+}

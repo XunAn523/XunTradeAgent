@@ -457,7 +457,10 @@ export default function ResearchRunPage() {
 
   return (
     <section className="research-page">
-      <header className="route-title"><h2>Agent 研究</h2></header>
+      <div className="execution-heading">
+        <header className="route-title"><h2>Agent 研究</h2></header>
+        <PAWorkflowPanel compact />
+      </div>
       <div className="research-controlbar research-controlbar--page" aria-label="研究分析控制">
         <div className="research-controlbar__content">
           <label className="research-source-select">
@@ -550,7 +553,6 @@ export default function ResearchRunPage() {
       </div>
 
       {replaySelection && <p className="research-replay-banner" data-testid="research-replay-banner" role="status">模拟数据 · 内置 600519 回放，仅用于研究功能验证。</p>}
-      <PAWorkflowPanel />
       <div className="research-layout research-layout--workbench">
         <main className="research-analysis-pane">
           <header className="research-analysis-pane__header">

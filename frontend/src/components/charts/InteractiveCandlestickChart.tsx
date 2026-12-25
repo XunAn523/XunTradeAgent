@@ -74,7 +74,26 @@ const INDICATOR_OPTIONS: Array<{ id: IndicatorId; label: string; kind: 'overlay'
 
 const SUB_INDICATOR_IDS: IndicatorId[] = ['macd', 'rsi', 'kdj', 'atr'];
 
-function createChartLayout(activeSubIndicatorIds: IndicatorId[]): ChartLayout {
+function createChartLayout(activeSubIndicatorIds: IndicatorId[], fitHeight: number, scale: number): ChartLayout {
+  // Fit the plot in both dimensions without stretching the SVG or its canvas.
+  // The toolbar and the readout stay outside the measured drawing area.
+  if (fitHeight > 0) {
+    const count = activeSubIndicatorIds.length;
+    const gap = 24 / scale;
+    const priceTop = 14 / scale;
+    const axisY = (fitHeight - 22) / scale;
+    const available = axisY - priceTop - (count + 2) * gap;
+    const unit = available / (4 + count);
+    const priceHeight = 3 * unit;
+    const volumeTop = priceTop + priceHeight + gap;
+    const subPanes = activeSubIndicatorIds.map((id, index) => ({
+      id,
+      label: INDICATOR_OPTIONS.find((option) => option.id === id)?.label ?? id.toUpperCase(),
+      top: volumeTop + (index + 1) * (unit + gap),
+      height: unit,
+    }));
+    return { height: fitHeight / scale, priceTop, priceHeight, volumeTop, volumeHeight: unit, axisY, subPanes };
+  }
   const hasSubPanes = activeSubIndicatorIds.length > 0;
   const priceHeight = activeSubIndicatorIds.length >= 3 ? 276 : hasSubPanes ? 320 : 370;
   const volumeHeight = activeSubIndicatorIds.length >= 3 ? 82 : hasSubPanes ? 102 : 122;
@@ -287,7 +306,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const [selectedIndicators, setSelectedIndicators] = useState<IndicatorId[]>([]);
   const [indicatorPanelOpen, setIndicatorPanelOpen] = useState(false);
   const [visibleRangePreset, setVisibleRangePreset] = useState<VisibleRangePreset>('custom');
-  const [renderScale, setRenderScale] = useState(1);
+  const [{ renderScale, fitHeight }, setDimensions] = useState({ renderScale: 1, fitHeight: 0 });
   const dragRef = useRef<DragState | null>(null);
   const nextAnnotationId = useRef(1);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
@@ -311,14 +330,16 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     setVisibleRangePreset('custom');
   }, [dataKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const svg = svgRef.current;
     if (!svg) return undefined;
     const updateScale = () => {
-      const width = svg.getBoundingClientRect().width;
-      if (!width) return;
+      const { width, height } = svg.getBoundingClientRect();
+      if (!width || !height) return;
       const nextScale = width / CHART.width;
-      setRenderScale((current) => Math.abs(current - nextScale) < 0.001 ? current : nextScale);
+      const nextHeight = getComputedStyle(svg).getPropertyValue('--fit-chart').trim() === '1' ? height : 0;
+      setDimensions(current => current.renderScale === nextScale && current.fitHeight === nextHeight
+        ? current : { renderScale: nextScale, fitHeight: nextHeight });
     };
     updateScale();
     const observer = new ResizeObserver(updateScale);
@@ -335,7 +356,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const visible = useMemo(() => series.slice(start, start + span), [series, start, span]);
   const activeIndicatorSet = new Set(selectedIndicators);
   const activeSubIndicatorIds = SUB_INDICATOR_IDS.filter((id) => activeIndicatorSet.has(id));
-  const layout = createChartLayout(activeSubIndicatorIds);
+  const layout = createChartLayout(activeSubIndicatorIds, fitHeight, renderScale);
   // Keep labels and their boxes in the same coordinate system. Reserve
   // room for the price badge even in the narrow watchlist preview.
   const svgTextScale = Math.max(0.52, renderScale);
@@ -390,8 +411,10 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume ?? 0));
   const precision = Math.min(8, Math.max(2, ...visible.map((bar) => (String(bar.close).split('.')[1]?.length ?? 0))));
   const latest = visible.at(-1) ?? series.at(-1);
-  const svgStyle = { '--chart-render-scale': svgTextScale } as CSSProperties;
+  const svgStyle = { '--chart-render-scale': svgTextScale, '--sub-pane-count': layout.subPanes.length } as CSSProperties;
   const fixedSvgLength = (cssPixels: number) => cssPixels / svgTextScale;
+  const separatorOffset = fitHeight ? fixedSvgLength(7) : 15;
+  const paneLabelOffset = fitHeight ? fixedSvgLength(12) : 23;
 
   const xForIndex = (index: number) => CHART.left + (index - start + 0.5) * candleStep;
   const yForPrice = (value: number) => layout.priceTop + (priceMax - value) / priceRange * layout.priceHeight;
@@ -452,7 +475,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     const handleNativeWheel = (event: WheelEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const rect = surface.getBoundingClientRect();
+      const rect = svgRef.current?.getBoundingClientRect() ?? surface.getBoundingClientRect();
       if (!rect.width) return;
       const anchorX = (event.clientX - rect.left) / rect.width * CHART.width;
       pendingWheel.current = { factor: (pendingWheel.current?.factor ?? 1) * (event.deltaY < 0 ? 0.82 : 1.22), anchor: anchorX };
@@ -529,7 +552,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
 
   const detailBar = hover?.bar ?? latest;
   const priceGrid = [0, .25, .5, .75, 1];
-  const volumeGrid = [0, .5, 1];
+  const volumeGrid = layout.volumeHeight * renderScale < 42 ? [0, 1] : [0, .5, 1];
   const timeGrid = renderScale < 0.72 ? [0, .5, 1] : [0, .25, .5, .75, 1];
   const indicatorIndex = detailBar?.index ?? latest?.index ?? 0;
   const indicatorValue = (values: Array<number | null>) => values[indicatorIndex] ?? null;
@@ -575,8 +598,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     };
     const guideValues = pane.id === 'rsi' || pane.id === 'kdj' ? [20, 50, 80] : [range.max, (range.max + range.min) / 2, range.min];
     return <g key={`sub-pane-${pane.id}`} className="interactive-candle-chart__sub-pane">
-      <line x1={CHART.left} x2={plotRight} y1={pane.top - 15} y2={pane.top - 15} className="interactive-candle-chart__separator" />
-      <text x={CHART.left} y={pane.top - 23} className="interactive-candle-chart__indicator-pane-label">{subPaneLabel(pane)}</text>
+      <line x1={CHART.left} x2={plotRight} y1={pane.top - separatorOffset} y2={pane.top - separatorOffset} className="interactive-candle-chart__separator" />
+      <text x={CHART.left} y={pane.top - paneLabelOffset} className="interactive-candle-chart__indicator-pane-label">{subPaneLabel(pane)}</text>
       {guideValues.map((value) => <g key={`${pane.id}-guide-${value}`}><line x1={CHART.left} x2={plotRight} y1={yForValue(value)} y2={yForValue(value)} className="interactive-candle-chart__sub-grid" /><text x={plotRight + 10} y={yForValue(value) + 4} className="interactive-candle-chart__axis">{pane.id === 'rsi' || pane.id === 'kdj' ? value.toFixed(0) : formatPrice(value, precision)}</text></g>)}
       {pane.id === 'macd' && <>{line(macdValues.line, 'interactive-candle-chart__indicator-macd')}{line(macdValues.signal, 'interactive-candle-chart__indicator-signal')}</>}
       {pane.id === 'rsi' && line(rsiValues, 'interactive-candle-chart__indicator-rsi')}
@@ -630,7 +653,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         return <button key={option.id} type="button" className={enabled ? 'is-active' : ''} disabled={unavailable} title={unavailable ? '当前数据源未提供成交量' : option.label} onClick={() => setSelectedIndicators((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id])}>{option.label}</button>;
       })}
     </div>}
-    <div ref={surfaceRef} className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
+    <div ref={surfaceRef} tabIndex={fitHeight ? 0 : undefined} className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
       <svg
         viewBox={`0 0 ${CHART.width} ${layout.height}`}
         preserveAspectRatio="xMidYMid meet"
@@ -654,9 +677,9 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <text x={plotRight + 10} y={layout.axisY} className="interactive-candle-chart__axis-title">时间</text>
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={layout.priceTop + layout.priceHeight * fraction} y2={layout.priceTop + layout.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={layout.priceTop + layout.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
         {mainChartReadouts.map((readout, index) => <text key={readout.key} x={CHART.left + 6} y={layout.priceTop + 16 + index * 14} className={`interactive-candle-chart__indicator-readout interactive-candle-chart__indicator-readout--${readout.key}`}>{readout.text}</text>)}
-        <line x1={CHART.left} x2={plotRight} y1={layout.volumeTop - 15} y2={layout.volumeTop - 15} className="interactive-candle-chart__separator" />
+        <line x1={CHART.left} x2={plotRight} y1={layout.volumeTop - separatorOffset} y2={layout.volumeTop - separatorOffset} className="interactive-candle-chart__separator" />
         {hasReportedVolume ? <>
-          <text x={CHART.left} y={layout.volumeTop - 23} className="interactive-candle-chart__volume-label">{`VOL ${detailBar?.volume === null || detailBar?.volume === undefined ? '—' : formatQuantity(detailBar.volume)} ${detailBar?.volumeUnit ?? latest?.volumeUnit ?? ''}${activeIndicatorSet.has('volume_ma') ? ` · VOL MA(20) ${formatQuantity(indicatorValue(volumeMaValues) ?? Number.NaN)}` : ''}`}</text>
+          <text x={CHART.left} y={layout.volumeTop - paneLabelOffset} className="interactive-candle-chart__volume-label">{`VOL ${detailBar?.volume === null || detailBar?.volume === undefined ? '—' : formatQuantity(detailBar.volume)} ${detailBar?.volumeUnit ?? latest?.volumeUnit ?? ''}${activeIndicatorSet.has('volume_ma') ? ` · VOL MA(20) ${formatQuantity(indicatorValue(volumeMaValues) ?? Number.NaN)}` : ''}`}</text>
           {volumeGrid.map((fraction) => {
             const value = volumeMax * (1 - fraction);
             const y = layout.volumeTop + layout.volumeHeight * fraction;

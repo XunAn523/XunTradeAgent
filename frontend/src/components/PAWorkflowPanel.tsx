@@ -30,8 +30,19 @@ export default function PAWorkflowPanel({compact=false}:{compact?:boolean}) {
   useEffect(()=>{setEditQty(plan?.quantity??'');setEditStop(plan?.stop_loss_price??'');},[current?.plan_hash]);
   const report=detail?.reconciliations.find(r=>r.projection_state==='READY');
   if(!enabled)return null;
-  return <details className="pa-workflow-panel" open={!compact}>
+  return <details className="pa-workflow-panel" open={!compact}
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape' || !event.currentTarget.open) return;
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector('summary')?.focus();
+    }}
+    onBlur={(event) => {
+      if (compact && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+        event.currentTarget.open = false;
+      }
+    }}>
     <summary>PA 执行工作流 <span>模拟数据 · 仅 Paper</span></summary>
+    <div className="pa-workflow-body">
     <p>数据中台 → 账户感知诊断 → 决策计划 → 人工确认／已授权自动审批 → Paper → 对账归因</p>
     <div className="pa-controls">
       <label>标的<select aria-label="PA 合成标的" value={instrument} onChange={e=>setInstrument(e.target.value)}><option value="EQUITY:CN.SSE:600519">600519 · 合成行情</option><option value="EQUITY:CN.SSE:600036">600036 · 合成行情</option></select></label>
@@ -64,5 +75,6 @@ export default function PAWorkflowPanel({compact=false}:{compact?:boolean}) {
     {active&&state&&!['CANCELLED','STOPPED','FAILED'].includes(state)&&<div className="pa-actions"><button type="button" disabled={busy} onClick={()=>void command(()=>paControl(active,state==='PAUSED'?'resume':'pause'),'账户控制已保存')}>{state==='PAUSED'?'恢复检查':'暂停账户新执行'}</button><button data-tone="stop" type="button" disabled={busy} onClick={()=>void command(()=>paControl(active,'cancel'),'本次分析已取消，普通余单撤销已派发')}>取消本次分析并撤余单</button><small>现有持仓止损止盈继续由 Paper 内核维护。</small></div>}
     {report&&<p data-testid="pa-feedback">对账通过 · 现金 ¥{report.body.financial.cash} · 持仓 {report.body.financial.quantity} · 成交 {report.body.financial.fill_count} 笔 · 费用 ¥{report.body.financial.total_fees} · 已实现盈亏 ¥{report.body.financial.realized_pnl}。归因：{report.body.feedback.next_action==='REVIEW_MANUAL_EDITS'?'复查人工改动':'复查 PA 诊断'}，重新获取 D0 后再分析。</p>}
     {detail&&<details><summary>分析与验收证据</summary>{detail.stages.map(s=><details key={s.stage}><summary>{s.stage==='DIAGNOSIS'?'市场诊断':'交易决策'} · {s.projection_state==='READY'?'已归档核对':'等待归档'}</summary><pre>{JSON.stringify(s.metadata.payload,null,2)}</pre></details>)}<ul>{detail.model_calls.map(c=><li key={c.stage}>{c.stage} · {c.origin} · {c.state} · 费用上界 {c.cost_upper_cny===null?'待核对':`¥${c.cost_upper_cny}`}</li>)}</ul><small>合成行情用于工程验证；对账记录不等同多个实际交易日或真实收益资格。</small></details>}
+    </div>
   </details>;
 }

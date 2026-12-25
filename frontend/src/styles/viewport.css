@@ -1,0 +1,128 @@
+/* The banner is optional. Let it take its actual height before allocating the workspace. */
+@media (min-width: 1181px) and (min-height: 560px), (min-width: 1101px) and (orientation: portrait) {
+  .app-main.app-main--full {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .app-main > .synthetic-data-banner {
+    flex: none;
+    padding-block: 4px;
+  }
+
+  .app-main--full > :is(.page, .research-page, .market-page, .terminal-page, .watchlist-page) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .app-main .route-title {
+    flex: none;
+    min-height: 38px;
+    padding-block: 5px !important;
+  }
+
+  .app-main .route-title h2,
+  .research-workspace > header h2 { font-size: 19px; }
+
+  .page.research-workspace:not(.paper-page) {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 12px;
+  }
+
+  .page.research-workspace:not(.paper-page) > header { margin-bottom: 10px; }
+  .execution-heading {
+    position: relative;
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .app-main .pa-workflow-panel {
+    margin: 0;
+    padding: 0;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+  .pa-workflow-panel > summary { padding: 10px 12px; line-height: 17px; }
+  .pa-workflow-panel > summary:is(:hover, :focus-visible),
+  .pa-workflow-panel[open] > summary { background: var(--color-bg-hover); }
+  .execution-heading:has(.pa-workflow-panel[open]) { z-index: 4; }
+  .pa-workflow-body {
+    position: absolute;
+    inset: 100% 0 auto;
+    max-height: min(100dvh - 84px, 720px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--color-bg-card);
+    box-shadow: var(--shadow-card);
+    border-block: 1px solid var(--color-border-muted);
+    padding: 2px 12px 12px;
+  }
+
+  /* Keep the run controls and objective reachable as the live log grows. */
+  .app-main .research-page { display: flex; flex-direction: column; }
+  .research-page .research-controlbar { flex: none; }
+  .research-page .research-layout--workbench {
+    flex: 1 1 0;
+    height: auto !important;
+    min-height: 290px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .research-page .research-stream {
+    grid-template-columns: minmax(0, 1.25fr) minmax(348px, .92fr);
+    grid-template-rows: minmax(0, 1.6fr) minmax(122px, 1fr);
+  }
+  .research-page .research-stage-card,
+  .research-page .research-kline-card--snapshot,
+  .research-page .decision-pane--workbench { min-height: 0; overflow: auto; }
+  .research-stage-card > :is(header, .research-diagnosis-grid, .research-decision-brief) { flex: none; }
+  .research-page .research-stage-card > header { padding: 6px 10px !important; }
+  .research-page .research-stage-card .research-reasoning-card { min-height: 84px; overflow: auto; }
+  .research-reasoning-card .research-reasoning-list { min-height: 72px; }
+  .research-page .research-stage-card .research-tool-list { flex: none; max-height: none; overflow: visible; }
+  .research-page .research-analysis-pane__header { min-height: 34px; padding: 4px 12px !important; }
+  .research-page .research-analysis-pane__header > div:first-child { display: flex; align-items: center; gap: 8px; }
+  .research-page .research-stage-rail { padding: 3px 10px 5px; }
+  .research-page .research-stage-tab { min-height: 28px; padding: 4px 8px; }
+  .research-page .research-live-turn-card__header { min-height: 30px; }
+  .decision-pane--workbench .decision-score-card > div { padding-block: 7px; }
+  .decision-pane--workbench .decision-score-card span { min-height: 0; }
+  .decision-pane--workbench .decision-score-card strong { font-size: 18px; }
+  .decision-pane--workbench dl > div { padding-inline: 12px; }
+  .decision-pane--workbench :is(.decision-diagnosis-card, .decision-trace-card, .standard-signal-card) { padding-block: 7px; }
+  .decision-pane--workbench .decision-trace-card .research-empty-state { min-height: 38px; margin-block: 0; }
+  .decision-pane--workbench :is(.decision-diagnosis-card, .standard-signal-card) dl { margin-block: 6px 0; }
+  .decision-pane--workbench :is(.decision-diagnosis-card, .standard-signal-card) dl > div { min-height: 23px; padding-block: 3px; }
+}
+
+@media (min-width: 1181px) and (min-height: 560px) and (max-height: 720px) {
+  .decision-pane--workbench .decision-diagnosis-card dl {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .decision-pane--workbench .decision-diagnosis-card dl > div {
+    display: grid;
+    gap: 3px;
+    padding-block: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .decision-pane--workbench .decision-trace-card .research-empty-state { min-height: 26px; padding: 4px; }
+  .decision-pane--workbench .standard-signal-card__direction { padding-block: 3px; }
+  .decision-pane--workbench .audit-card { padding-block: 5px; }
+  .research-page .research-stage-card .research-diagnosis-grid article { padding: 6px; }
+  .research-page .research-reasoning-card { margin: 6px; }
+  .research-page .research-reasoning-card__empty { padding: 6px 8px; }
+}
+
+@media (min-width: 768px) and (max-height: 720px) {
+  .reference-rail .reference-logo { margin-block: 6px 4px; }
+  .reference-rail .theme-toggle { height: 32px; margin-bottom: 4px; }
+  .reference-rail .reference-nav__item { height: clamp(32px, calc((100dvh - 152px) / 12), 42px); }
+  .reference-rail .reference-nav__group { margin-block: 4px; }
+  .reference-rail:hover .reference-nav__group { margin-top: 3px; }
+}

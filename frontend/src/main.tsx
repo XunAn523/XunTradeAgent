@@ -14,6 +14,11 @@ import './design-system/tokens.css';
 import './styles/globals.css';
 import './styles/terminal-theme.css';
 import './styles/theme.css';
+import './styles/viewport.css';
+import './styles/viewport-operations.css';
+import './styles/viewport-lab.css';
+import './styles/viewport-charts.css';
+import './styles/viewport-lists.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

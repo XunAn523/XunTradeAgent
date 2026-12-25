@@ -1,0 +1,143 @@
+/* Compact research panels, scoped to factor mining and replay. */
+.lab-page.research-workspace {
+  gap: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.lab-page > header { flex-wrap: wrap; gap: 4px 12px; }
+.lab-page > header span { color: var(--color-text-secondary); }
+.lab-page h2 { font-size: 20px; }
+.lab-page h3 { font-size: 15px; }
+.lab-page p { margin: 6px 0; line-height: 1.5; }
+.lab-page summary { cursor: pointer; line-height: 1.6; }
+.lab-page :is(.research-panel, .research-report) {
+  margin-bottom: 10px;
+  padding: 12px;
+}
+.lab-page :is(.research-panel, .research-report) > header {
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lab-page .research-form {
+  min-inline-size: 0;
+  gap: 9px 12px;
+  margin-block: 10px;
+}
+.lab-page .research-form label { min-width: 0; gap: 4px; }
+.lab-page button { padding: 5px 9px; min-height: 31px; }
+.lab-page input:not([type="checkbox"]), .lab-page .research-form select {
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 7px;
+  font-size: 13px;
+}
+.lab-page .research-actions { margin-top: 8px; gap: 6px 9px; }
+.lab-page .research-actions [role="status"] { flex: 1 1 200px; }
+.lab-page .research-actions label { min-width: 0; }
+.lab-page .research-history { margin-top: 6px; gap: 6px; }
+.lab-page .research-history:empty { margin: 0; }
+.lab-page .research-history button { max-width: 100%; overflow-wrap: anywhere; }
+.lab-page .research-table { margin-block: 8px; }
+.lab-page .research-table :is(td, th) { padding: 6px 8px; overflow-wrap: normal; }
+.lab-page .research-table small { overflow-wrap: anywhere; }
+.lab-page :is(.research-metrics, .research-facts) { margin-block: 10px; gap: 10px; }
+.lab-page .research-curve { height: clamp(245px, 29dvh, 330px); margin-block: 10px; }
+
+.lab-engines { margin: 6px 0; font-size: 12px; }
+.lab-engines > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  justify-content: space-between;
+  border-top: 1px solid var(--color-border-muted);
+  padding-block: 3px;
+}
+.lab-engines dd { margin: 0; color: var(--color-text-secondary); }
+
+.strategy-authoring-main__header > div:first-child,
+.strategy-evaluation fieldset,
+.strategy-evaluation label { min-inline-size: 0; }
+.strategy-authoring-main__header h3,
+.strategy-authoring-route,
+.strategy-authoring-page .factor-mining-notice { overflow-wrap: anywhere; }
+.strategy-authoring-route > p, .strategy-authoring-main > p {
+  margin: 0;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (min-width: 1181px) and (min-height: 560px), (min-width: 1101px) and (orientation: portrait) {
+  /* The available height already excludes the shell notice and route heading.
+     A long report or preflight never pushes the opposite pane off screen. */
+  .lab-columns {
+    flex: 1 1 0;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .lab-columns--replay { grid-template-columns: clamp(468px, 40%, 680px) minmax(0, 1fr); }
+  .lab-pane { min-width: 0; min-height: 0; overflow: auto; }
+  .lab-pane > :last-child { margin-bottom: 0; }
+  .lab-pane .research-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lab-page .research-history { max-height: clamp(78px, 15dvh, 170px); overflow: auto; }
+  .lab-library > .research-table { max-height: clamp(164px, 35dvh, 420px); }
+  .lab-library th { position: sticky; top: 0; background: var(--color-bg-tool-card); }
+  .lab-library button { white-space: nowrap; }
+
+  /* Keep creation and feedback visible. Only the registry, editor, and route
+     panes scroll when a saved strategy has many revisions or validations. */
+  .page.strategy-authoring-page {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .strategy-authoring-create > * { min-height: 44px; }
+  .strategy-authoring-create > label { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+  .strategy-authoring-layout {
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: clamp(220px, 19%, 310px) minmax(0, 1fr) clamp(262px, 22%, 340px);
+  }
+  .strategy-authoring-layout > * { min-width: 0; min-height: 0; }
+  .strategy-authoring-layout .strategy-authoring-route { grid-column: auto; }
+  .strategy-authoring-registry { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .strategy-authoring-registry .strategy-registry__list { max-height: none; }
+  .strategy-authoring-main, .strategy-authoring-route { overflow: auto; }
+  .strategy-authoring-main { scroll-padding-top: 100px; }
+  .strategy-authoring-main__header { position: sticky; top: 0; z-index: 1; }
+  .strategy-authoring-main__actions { flex: 0 0 auto; }
+  .strategy-authoring-editor, .strategy-authoring-validation { padding: 9px 12px; }
+  .strategy-authoring-editor textarea {
+    min-height: clamp(160px, 28dvh, 350px);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .strategy-evaluation fieldset {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-block: 8px;
+  }
+  .strategy-authoring-page .factor-mining-notice {
+    margin: 0;
+    padding: 7px 12px;
+    max-height: 15dvh;
+    overflow: auto;
+  }
+}
+
+@media (min-width: 1181px) and (min-height: 560px) and (max-height: 719px) {
+  .lab-page :is(.research-panel, .research-report) { padding: 9px 10px; margin-bottom: 8px; }
+  .lab-page .research-form { margin-block: 7px; row-gap: 6px; }
+  .lab-engines > div { padding-block: 2px; }
+}
+
+@media (max-width: 767px) {
+  .lab-page button, .lab-page input:not([type="checkbox"]), .lab-page .research-form select { min-height: 36px; }
+  .lab-page .research-actions [role="status"] { flex-basis: 100%; }
+}

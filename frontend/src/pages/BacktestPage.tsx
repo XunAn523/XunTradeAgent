@@ -88,28 +88,35 @@ export default function BacktestPage() {
     finally { if (!controller.signal.aborted) setBusy(false); }
   };
 
-  return <section className="page page--scroll research-workspace">
+  return <section className="page page--scroll research-workspace lab-page">
     <header><h2>版本回测</h2><span>沪市普通主板 · 日频 · 现金长仓</span></header>
-    <section className="research-panel"><h3>创建回测</h3>
-      <p>决策在收盘后确定，下一根可成交行情执行。费用、滑点、数量及 T+1 规则随报告冻结。</p>
-      <fieldset className="research-form" disabled={busy}>
-        <label>回测类型<select value={mode} onChange={(event) => { const next = event.target.value as ReplayMode; setMode(next); setScope(next === 'FACTOR' ? 'FACTOR_HOLDOUT_REPLAY' : 'EXPLORATORY'); setResource(''); }}><option value="FACTOR">已发布 F1 因子</option><option value="USER_STRATEGY">已发布自定义策略</option></select></label>
-        <label>从已发布版本选择<select value="" onChange={(event) => { const item = choices[Number(event.target.value)]; setResource(item.id); setRevision(String(item.revision)); }}><option value="" disabled>也可直接填写 ID 和历史修订</option>{choices.map((item, index) => item.mode === mode && <option key={`${item.id}:${item.revision}`} value={index}>{item.label} · r{item.revision}</option>)}</select></label>
-        <label>资源 ID<input value={resource} onChange={(event) => setResource(event.target.value.trim())} placeholder="UUID" /></label>
-        <label>明确修订<input type="number" min="1" step="1" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
-        <label>数据快照 ID<input value={snapshot} onChange={(event) => setSnapshot(event.target.value.trim())} placeholder="已冻结的日频快照 UUID" /></label>
-        <label>回放范围<select value={scope} onChange={(event) => setScope(event.target.value as ReplayRequest['scope'])}>{mode === 'FACTOR' && <option value="FACTOR_HOLDOUT_REPLAY">原留出段复现</option>}<option value="EXPLORATORY">探索回放</option></select></label>
-        {!frozen && <><label>初始现金<input value={cash} onChange={(event) => setCash(event.target.value)} /></label><label>初始持仓数量<input value={position} onChange={(event) => setPosition(event.target.value)} /></label><label>佣金率<input value={commission} onChange={(event) => setCommission(event.target.value)} /></label><label>最低佣金<input value={minimumFee} onChange={(event) => setMinimumFee(event.target.value)} /></label><label>卖出税率<input value={tax} onChange={(event) => setTax(event.target.value)} /></label><label>滑点（bps）<input value={slippage} onChange={(event) => setSlippage(event.target.value)} /></label></>}
-      </fieldset>
-      {frozen && <p>沿用原独立验证的快照、初始现金、费用和映射，初始持仓为零；该留出段已经使用，复现不构成新的独立检验。</p>}
-      <div className="research-actions"><button data-tone="start" disabled={!valid || busy} onClick={() => void start()}>创建回测任务</button><span role="status">{notice}</span></div>
-    </section>
-    <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button data-tone="stop" disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
-      {taskId && <p data-testid="replay-status">{taskId} · {task.value?.state ?? '读取中'} · 尝试 {task.value?.attempt_count ?? '—'}{task.value?.error_reason && ` · ${task.value.error_reason}`}</p>}
-      {task.error && <p className="research-error" role="alert">{task.error} <button onClick={task.refresh}>重新读取</button></p>}
-      <div className="research-history">{history.map((item) => <button key={item.run_id} aria-pressed={taskId === item.run_id} onClick={() => selectRun(item.run_id)}>{item.state} · r{item.request.revision} · {item.run_id.slice(-8)}</button>)}</div>
-    </section>
-    {task.value?.report && <BacktestReport key={taskId} report={task.value.report} hash={task.value.result_hash} runId={task.value.run_id} />}
-    <details className="research-panel"><summary>读取旧版报告</summary><p>旧报告按原版本保留，不在读取时改算。旧模型的费用和空头假设以原报告为准。</p><div className="research-actions"><label>旧报告 ID <input value={legacyId} onChange={(event) => setLegacyId(event.target.value)} /></label><button disabled={!legacyId || busy} onClick={() => void readLegacy()}>读取原报告</button></div>{legacy !== null && <pre>{JSON.stringify(legacy, null, 2)}</pre>}</details>
+    <div className="lab-columns lab-columns--replay">
+      <section className="lab-pane" aria-label="回测配置">
+        <section className="research-panel"><h3>创建回测</h3>
+          <p>决策在收盘后确定，下一根可成交行情执行。费用、滑点、数量及 T+1 规则随报告冻结。</p>
+          <fieldset className="research-form" disabled={busy}>
+            <label>回测类型<select value={mode} onChange={(event) => { const next = event.target.value as ReplayMode; setMode(next); setScope(next === 'FACTOR' ? 'FACTOR_HOLDOUT_REPLAY' : 'EXPLORATORY'); setResource(''); }}><option value="FACTOR">已发布 F1 因子</option><option value="USER_STRATEGY">已发布自定义策略</option></select></label>
+            <label>从已发布版本选择<select value="" onChange={(event) => { const item = choices[Number(event.target.value)]; setResource(item.id); setRevision(String(item.revision)); }}><option value="" disabled>也可直接填写 ID 和历史修订</option>{choices.map((item, index) => item.mode === mode && <option key={`${item.id}:${item.revision}`} value={index}>{item.label} · r{item.revision}</option>)}</select></label>
+            <label>资源 ID<input value={resource} onChange={(event) => setResource(event.target.value.trim())} placeholder="UUID" /></label>
+            <label>明确修订<input type="number" min="1" step="1" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
+            <label>数据快照 ID<input value={snapshot} onChange={(event) => setSnapshot(event.target.value.trim())} placeholder="已冻结的日频快照 UUID" /></label>
+            <label>回放范围<select value={scope} onChange={(event) => setScope(event.target.value as ReplayRequest['scope'])}>{mode === 'FACTOR' && <option value="FACTOR_HOLDOUT_REPLAY">原留出段复现</option>}<option value="EXPLORATORY">探索回放</option></select></label>
+            {!frozen && <><label>初始现金<input value={cash} onChange={(event) => setCash(event.target.value)} /></label><label>初始持仓数量<input value={position} onChange={(event) => setPosition(event.target.value)} /></label><label>佣金率<input value={commission} onChange={(event) => setCommission(event.target.value)} /></label><label>最低佣金<input value={minimumFee} onChange={(event) => setMinimumFee(event.target.value)} /></label><label>卖出税率<input value={tax} onChange={(event) => setTax(event.target.value)} /></label><label>滑点（bps）<input value={slippage} onChange={(event) => setSlippage(event.target.value)} /></label></>}
+          </fieldset>
+          {frozen && <p>沿用原独立验证的快照、初始现金、费用和映射，初始持仓为零；该留出段已经使用，复现不构成新的独立检验。</p>}
+          <div className="research-actions"><button data-tone="start" disabled={!valid || busy} onClick={() => void start()}>创建回测任务</button><span role="status">{notice}</span></div>
+        </section>
+      </section>
+      <section className="lab-pane" aria-label="回测任务与报告">
+        <section className="research-panel"><header><h3>任务与历史</h3>{task.value && !isReplayTerminal(task.value) && <button data-tone="stop" disabled={busy || task.value.cancel_requested} onClick={() => void cancel()}>取消任务</button>}</header>
+          {taskId && <p data-testid="replay-status">{taskId} · {task.value?.state ?? '读取中'} · 尝试 {task.value?.attempt_count ?? '—'}{task.value?.error_reason && ` · ${task.value.error_reason}`}</p>}
+          {task.error && <p className="research-error" role="alert">{task.error} <button onClick={task.refresh}>重新读取</button></p>}
+          {!taskId && !history.length && <p>创建任务后，可在这里查看回测进度和报告。</p>}
+          <div className="research-history">{history.map((item) => <button key={item.run_id} aria-pressed={taskId === item.run_id} onClick={() => selectRun(item.run_id)}>{item.state} · r{item.request.revision} · {item.run_id.slice(-8)}</button>)}</div>
+        </section>
+        {task.value?.report && <BacktestReport key={taskId} report={task.value.report} hash={task.value.result_hash} runId={task.value.run_id} />}
+        <details className="research-panel"><summary>读取旧版报告</summary><p>旧报告按原版本保留，不在读取时改算。旧模型的费用和空头假设以原报告为准。</p><div className="research-actions"><label>旧报告 ID <input value={legacyId} onChange={(event) => setLegacyId(event.target.value)} /></label><button disabled={!legacyId || busy} onClick={() => void readLegacy()}>读取原报告</button></div>{legacy !== null && <pre>{JSON.stringify(legacy, null, 2)}</pre>}</details>
+      </section>
+    </div>
   </section>;
 }

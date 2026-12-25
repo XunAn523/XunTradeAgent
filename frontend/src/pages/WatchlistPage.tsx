@@ -123,7 +123,7 @@ function DetailKlineCard({
   item: WatchlistItem;
   state: DetailChartState;
 }) {
-  return <section className="watchlist-detail-chart" aria-label={`${item.symbol} ${title}`}>
+  return <section className="watchlist-detail-chart" data-timeframe={timeframe} aria-label={`${item.symbol} ${title}`}>
     <header>
       <span><CandlestickChart size={14} /> {title}</span>
       <small>{state.loading ? '加载中' : state.result?.bars.length ? `${state.result.bars.length} 根` : '—'}</small>
@@ -148,6 +148,7 @@ export default function WatchlistPage() {
   const [items, setItems] = useState<WatchlistItem[]>([]);
   const [groups, setGroups] = useState<WatchlistGroup[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailView, setDetailView] = useState<'1d' | '1m' | 'info'>('1d');
   const [loading, setLoading] = useState(true);
   const [groupDraft, setGroupDraft] = useState('');
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -378,6 +379,7 @@ export default function WatchlistPage() {
   };
 
   return <section className="watchlist-page">
+    <div className="watchlist-heading">
     <header className="route-title"><h2>自选资产</h2></header>
     <div className="watchlist-command-strip" aria-label="自选操作">
       <span className={`status-chip${liveRefreshActive ? ' status-chip--success' : ''}`}>{refreshingQuotes ? '报价同步中' : liveRefreshActive ? '交易时段 · 实时 3 秒' : '非交易时段 · 60 秒'}</span>
@@ -389,6 +391,7 @@ export default function WatchlistPage() {
           <CirclePlus size={16} /> 添加品种
         </button>
       </div>
+    </div>
     </div>
 
     <div className="watchlist-summary" aria-label="自选摘要">
@@ -453,8 +456,16 @@ export default function WatchlistPage() {
         })}</tbody></table>{!loading && filtered.length === 0 && <div className="watchlist-empty"><p>当前板块没有匹配的自选标的。</p><button type="button" className="secondary-button" onClick={() => navigate('/market')}>前往市场行情收藏 <CandlestickChart size={15} /></button></div>}</div>
       </section>
 
-      {selected ? <aside className="watchlist-detail watchlist-detail--charts">
-        <div className="watchlist-detail__title"><span>标的详情</span><span className="demo-tag">{selected.provider_id}</span></div>
+      {selected ? <aside className="watchlist-detail watchlist-detail--charts" data-view={detailView}>
+        <div className="watchlist-detail__title">
+          <span>标的详情</span>
+          <div role="group" aria-label="标的详情视图" className="watchlist-detail__views">
+            <button type="button" aria-pressed={detailView === '1d'} onClick={() => setDetailView('1d')}>日 K</button>
+            <button type="button" aria-pressed={detailView === '1m'} onClick={() => setDetailView('1m')}>分钟 K</button>
+            <button type="button" aria-pressed={detailView === 'info'} onClick={() => setDetailView('info')}>资料</button>
+          </div>
+          <span className="demo-tag" title={selected.provider_id}>{selected.provider_id}</span>
+        </div>
         <div className="watchlist-detail__asset"><span className="watchlist-detail__asset-mark">{assetLabels[selected.asset_class].slice(0, 1)}</span><div><strong>{formatInstrumentSymbol(selected.symbol, selected.venue_id)}</strong><span>{selected.display_name}</span></div></div>
         <div className="watchlist-detail__chart-stack">
           <DetailKlineCard title="当前分钟 K 线" timeframe="1m" item={selected} state={minuteChart} />

@@ -55,7 +55,7 @@ export default function PaperAutomation() {
   };
 
   return <>
-    <section className="research-panel"><header><h3>固定策略的 Paper 执行</h3><Link to="/runtime">查看服务与队列状态</Link></header>
+    <section className="research-panel paper-setup"><header><h3>固定策略的 Paper 执行</h3><Link to="/runtime">查看服务与队列状态</Link></header>
       <p>沪市普通主板日频 · 现金长仓 · Paper 默认账户。目标管理整个账户的该标的仓位，包含手工持仓和待成交量；一个账户同时启用一个策略。</p>
       {capabilities.error && <p role="alert" className="research-error">{capabilities.error}</p>}
       {capabilities.value && !capabilities.value.enabled && <p>自动执行未启用。需要持久化策略、交易和研究后端及明确开关；已有绑定仍可查看和暂停。</p>}
@@ -73,6 +73,7 @@ export default function PaperAutomation() {
         <button disabled={busy} onClick={() => { capabilities.refresh(); bindings.refresh(); strategies.refresh(); }}>刷新绑定</button></div>
       <p role="status" data-testid="paper-command-notice">{notice}</p>
     </section>
+    <div className="paper-bindings">
     <section className="research-panel"><h3>账户的固定绑定</h3>
       {bindings.error && <p role="alert" className="research-error">{bindings.error}</p>}
       {!capabilities.value?.persistent ? <p>当前模式未启用持久化绑定。</p> : <>
@@ -97,5 +98,6 @@ export default function PaperAutomation() {
       <div className="research-actions"><button disabled={signalOffset === 0} onClick={() => setSignalOffset(Math.max(0, signalOffset - 20))}>上一页信号</button><span>第 {signalOffset / 20 + 1} 页</span><button disabled={!signals.value || signalOffset + 20 >= signals.value.total} onClick={() => setSignalOffset(signalOffset + 20)}>下一页信号</button></div>
     </section>}
     <PaperSignalInspector signalId={params.get('signal')} />
+    </div>
   </>;
 }

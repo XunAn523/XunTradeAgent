@@ -88,8 +88,9 @@ export default function WorkflowPage() {
           {(parent || child) && <p>{parent && <Link to={`/workflows?run=${parent.parent_run_id}`}>父版本</Link>} {child && <Link to={`/workflows?run=${child.child_run_id}`}>后继研究</Link>}</p>}
           {evidence.version && <p>家族当前版本：{evidence.version.active_run_id} · 修订 {evidence.version.revision}</p>}
           {evidence.paper && (parent || child) && <details><summary>显式版本交接</summary><p>仅允许直接父子版本；两个账户均须平仓、无在途委托、账务一致且目标资格有效。各账户保留原有资金。</p><div className="wf-actions">{parent && <button disabled={busy} onClick={() => void execute('paper-version/promote')}>切入当前后继版本</button>}{child && <button disabled={busy} onClick={() => void execute('paper-version/rollback')}>回退到当前父版本</button>}</div></details>}
-        </section></div></div>
+        </section>
         <details className="wf-panel"><summary>数据交付与模型调用凭据摘要</summary><pre>{JSON.stringify({ data: current.data_requirement, range: evidence.range_delivery, model: evidence.model_calls, observed_at: evidence.observed_at }, null, 2)}</pre></details>
+        </div></div>
       </>}
     </>}
     {notice && <p role="status" className="wf-notice">{notice}</p>}
