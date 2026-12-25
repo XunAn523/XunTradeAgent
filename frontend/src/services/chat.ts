@@ -1,6 +1,7 @@
 import { fetchResponse, requestJson } from './http';
 
-export type Thread = { id: string; title: string; updated_at: string };
+export type Folder = { id: string; name: string };
+export type Thread = { id: string; title: string; folder_id: string | null; updated_at: string };
 export type Citation = { tool: string; label: string; source: string; path: string; summary: string;
   status: 'ok' | 'empty' | 'failed'; checked?: string };
 export type Turn = { id: string; question: string; answer: string; sources: Citation[]; engine: string;
@@ -20,7 +21,15 @@ function browserId() {
   } catch { return crypto.randomUUID(); }
 }
 const headers = { 'X-Chat-Browser': browserId() };
-export const listThreads = () => requestJson<{ items: Thread[]; model: string | null }>('/v1/chat/threads', { headers });
+export const listThreads = () => requestJson<{ items: Thread[]; folders: Folder[]; model: string | null }>('/v1/chat/threads', { headers });
+const jsonHeaders = { ...headers, 'Content-Type': 'application/json' };
+export const editThread = (id: string, fields: Partial<Pick<Thread, 'title' | 'folder_id'>>) =>
+  requestJson<Thread>('/v1/chat/threads/' + id, { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(fields) });
+export const saveFolder = (name: string, id?: string) =>
+  requestJson<Folder>('/v1/chat/folders' + (id ? '/' + id : ''),
+    { method: id ? 'PATCH' : 'POST', headers: jsonHeaders, body: JSON.stringify({ name }) });
+export const deleteFolder = (id: string) =>
+  requestJson<{ id: string }>('/v1/chat/folders/' + id, { method: 'DELETE', headers });
 export const history = (id: string, signal: AbortSignal) =>
   requestJson<{ items: Turn[] }>('/v1/chat/threads/' + id, { headers, signal });
 

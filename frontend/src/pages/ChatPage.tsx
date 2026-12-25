@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUp, ArrowUpRight, ChartCandlestick, Check, ChevronDown, Clock3, FlaskConical,
-  History, ListChecks, LoaderCircle, MessageSquare, PanelLeft, Plus, Search, SlidersHorizontal, Sparkles,
+import { ArrowUp, ArrowUpRight, ChartCandlestick, Check, ChevronDown, FlaskConical,
+  History, ListChecks, LoaderCircle, PanelLeft, Plus, SlidersHorizontal, Sparkles,
   Square, Star, X } from 'lucide-react';
-import { ask, history, listThreads, type Citation, type Thread, type Turn } from '../services/chat';
+import { ask, history, listThreads, type Citation, type Folder, type Thread, type Turn } from '../services/chat';
+import ChatLibrary from './ChatLibrary';
 import './ChatPage.css';
 
 const suggestions = [
@@ -44,7 +45,8 @@ export default function ChatPage() {
   const [active, setActive] = useState<string | null>(null);
   const [messages, setMessages] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
-  const [search, setSearch] = useState('');
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const latestRefresh = useRef(0);
   const [symbol, setSymbol] = useState('');
   const [engine, setEngine] = useState('local');
   const [tool, setTool] = useState('auto');
@@ -59,8 +61,14 @@ export default function ChatPage() {
   const welcome = !messages.length && !loading;
 
   async function refresh() {
-    try { const data = await listThreads(); setThreads(data.items); setModel(data.model); }
-    catch { setError('历史会话读取失败，请检查本机服务。'); }
+    const version = ++latestRefresh.current;
+    try {
+      const data = await listThreads();
+      if (version !== latestRefresh.current) return;
+      setThreads(data.items); setFolders(data.folders); setModel(data.model);
+    } catch {
+      if (version === latestRefresh.current) setError('历史会话读取失败，请检查本机服务。');
+    }
   }
   useEffect(() => { void refresh(); return () => abort.current?.abort(); }, []);
   useEffect(() => {
@@ -141,12 +149,8 @@ export default function ChatPage() {
       <button className="chat-scrim" aria-label="关闭历史会话" onClick={() => setDrawer(false)} />
       <aside className="chat-history">
         <button data-tone="info" className="chat-new" disabled={busy} onClick={() => void select(null)}><Plus size={16} />新建会话</button>
-        <label className="chat-search"><Search size={14} /><input aria-label="搜索会话" placeholder="搜索会话" value={search} onChange={e => setSearch(e.target.value)} /></label>
-        <h3><Clock3 size={13} />最近会话</h3>
-        <nav>{threads.filter(t => t.title.toLowerCase().includes(search.toLowerCase())).map(t =>
-          <button key={t.id} disabled={busy} aria-current={active === t.id} onClick={() => void select(t.id)} title={t.title}>
-            <MessageSquare size={14} /><span>{t.title}</span></button>)}
-          {!threads.length && <p>发送问题后，会话会保存在这里。</p>}</nav>
+        <ChatLibrary threads={threads} folders={folders} active={active} busy={busy}
+          onSelect={id => void select(id)} refresh={refresh} />
         <details className="chat-settings"><summary>模型设置</summary>
           <p>在本机 backend/.env.chat 填写 CHAT_BASE_URL、CHAT_MODEL 和 CHAT_API_KEY，保存后重新读取。切换模型后会发送必要的对话上下文及查询摘要。</p>
           <button onClick={() => void refresh()}>重新读取</button></details>
