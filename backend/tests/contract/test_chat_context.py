@@ -23,15 +23,39 @@ def test_ineligible_turns_are_never_carried_across(patch):
     assert turn(**patch) is None
 
 
-def test_recall_retains_only_the_original_user_question():
+def test_recall_retains_question_and_public_routing_but_never_the_answer_or_raw_notes():
     saved = turn(answer="跨会话引用", sources=json.dumps([
-        {"tool": "market", "instrument_id": "EQUITY:CN.SSE:600519", "name": "贵州茅台"},
+        {"tool": "market", "status": "ok", "instrument_id": "EQUITY:CN.SSE:600519",
+         "name": "贵州茅台", "summary": "原始行情", "run_id": "private"},
+        {"tool": "watchlist", "summary": "不沿用自选"},
         {"tool": "recall", "summary": "可撤销的记忆", "status": "ok"},
     ]))
     assert saved["question"] == "研究日线"
-    assert saved["answer"] == "" and saved["sources"] == []
+    assert saved["answer"] == ""
+    assert saved["sources"] == [{"tool": "market", "status": "ok",
+                                 "instrument_id": "EQUITY:CN.SSE:600519", "name": "贵州茅台"}]
     assert turn(question="我的密码：测试", sources=[{"tool": "recall"}]) is None
     assert turn(sources=[{"tool": "recall"}, {"tool": "memory"}]) is None
+
+
+@pytest.mark.parametrize("text", [
+    "账户和订单如何隔离？", "模拟账户为什么需要对账？", "订单是如何撮合的？",
+    "帮我比较 600519 000001 的行情", "委托有哪些状态？", "账户余额怎么核对？",
+])
+def test_general_account_and_order_topics_are_not_identifiers(text):
+    assert not ctx.contains_private(text)
+    assert turn(question=text) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "ＡＰＩ＿ＫＥＹ＝example", "A\u200bPI_KEY=example", "用户demo@example.invalid",
+    "电话 138-1234-0000", "订单编号：AC9", "账户ID a", "委托号 ABC", "账户：ABC123",
+    "授权 Bearer TEST", "账户号 012345", "order_id=X", "密\u200b码=example",
+])
+def test_identifiers_and_disguised_credentials_do_not_survive_history(text):
+    assert ctx.contains_private(text)
+    assert turn(question=text) is None
+    assert turn(answer=text) is None
 
 
 def test_projection_keeps_only_needed_routing_fields_and_clips_long_dialogue():

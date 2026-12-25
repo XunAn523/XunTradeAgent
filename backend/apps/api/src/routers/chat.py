@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from platforms.agent_trading_hub.adapters.llm import chat_stream
 from platforms.agent_trading_hub.adapters.repositories import chat_memories
-from platforms.agent_trading_hub.application.chat_context import RECENT
+from platforms.agent_trading_hub.application.chat_context import RECENT, contains_private
 from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import last_pipeline, search
 from platforms.agent_trading_hub.application.chat_knowledge import citations
 from platforms.agent_trading_hub.application.chat_queries import TOOLS, guide_followup, plan, query, resolve
@@ -192,12 +192,13 @@ async def clear_memories(request: Request, x_chat_browser: UUID = Header()):
 
 @router.post("/ask")
 async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header()):
+    prompt = payload.question + ("\n指定标的 " + payload.symbol if payload.symbol else "")
+    if contains_private(prompt):
+        raise HTTPException(422, "请移除凭据、联系方式、账号和订单标识后再提问。")
     store = storage(request)
     config = chat_stream.configuration()
     if not config:
         raise HTTPException(409, "请先填写本机 backend/.env.chat。")
-    if chat_stream.PRIVATE.search(payload.question + " " + payload.symbol):
-        raise HTTPException(422, "请移除凭据、账号和订单信息后再提问。")
     thread, turn = payload.thread_id or uuid4(), uuid4()
     if payload.tool == "memory":
         enabled = "workflow_repository" if payload.flow == "A" else "pa_inputs"
@@ -276,7 +277,6 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                     for item in additional:
                         sources.append(item)
                         yield event("source", source=item)
-                prompt = payload.question + ("\n指定标的 " + payload.symbol if payload.symbol else "")
                 tokens = chat_stream.stream(config, chat_stream.messages(past, prompt, sources))
                 async for text in tokens:
                     if len(answer) + len(text) > 24000:
@@ -286,6 +286,9 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                 if not answer.strip():
                     raise ValueError("Empty model response")
                 status = "completed"
+        except chat_stream.IncompleteResponse:
+            status = "failed"
+            answer += "\n模型提前停止，回答不完整。本轮内容不会用于后续追问。"
         except Exception:
             status = "failed"
             answer += "\n回答未完成。请检查模型配置或数据服务，稍后再试。"

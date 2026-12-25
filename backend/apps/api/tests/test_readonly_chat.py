@@ -5,14 +5,15 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
 from apps.api.src.routers import chat
 from platforms.agent_trading_hub.adapters.llm import chat_stream
-from platforms.agent_trading_hub.application.chat_queries import plan, query, resolve
+from platforms.agent_trading_hub.application.chat_context import ordinary_turn
+from platforms.agent_trading_hub.application.chat_queries import guide_followup, plan, query, resolve
 
 
 def test_whitelisted_tools_and_followup():
@@ -107,3 +108,87 @@ def test_compatible_stream_with_readonly_tool_and_no_network(monkeypatch):
     assert [e['type'] for e in events] == ["start", "tool", "source", "text", "text", "done"]
     assert events[-1]['answer'] == "你好" and events[-1]['state'] == "completed"
     assert store.finish.await_args.args[-1] == "completed"
+
+
+@pytest.mark.parametrize("tool, followup, expected", [
+    ("market", "它的逐笔呢", "ticks"), ("ticks", "它的最新价呢", "market"),
+    ("market", "继续", "market"), ("ticks", "继续", "ticks"),
+    ("knowledge", "继续", "knowledge"),
+])
+async def test_preference_does_not_break_followup_or_reuse_an_earlier_asset(tool, followup, expected):
+    previous = dict(question="先看 000001", answer="早先结果", state="completed", engine="openai",
+                    sources=[dict(tool="market", status="ok", instrument_id="EQUITY:CN.SZSE:000001",
+                                  name="平安银行")])
+    public = dict(tool=tool, status="ok", summary="旧工具内容")
+    if tool != "knowledge":
+        public.update(instrument_id="EQUITY:CN.SSE:600519", name="贵州茅台")
+    current = dict(question="如何做归因" if tool == "knowledge" else "查看 600519",
+                   answer="之前引用的偏好", state="completed", engine="openai",
+                   sources=[public, dict(tool="recall", summary="可撤销的偏好")])
+    history = [ordinary_turn(previous), ordinary_turn(current)]
+    assert plan(followup, "auto", history) == [expected]
+    if tool == "knowledge":
+        assert guide_followup(followup, history)
+    else:
+        target = await resolve(SimpleNamespace(instrument=AsyncMock(return_value=None)),
+                               followup, "", history, [])
+        assert target["instrument_id"] == "EQUITY:CN.SSE:600519"
+    prompts = str(chat_stream.messages(history, followup, []))
+    assert "偏好" not in str(history) and "旧工具内容" not in str(history)
+    assert "之前引用的偏好" not in prompts and "可撤销的偏好" not in prompts
+
+
+@pytest.mark.parametrize("question,symbol", [
+    ("ＡＰＩ＿ＫＥＹ＝example", ""), ("委托号 EX123", ""), ("用户demo@example.invalid", ""),
+    ("查报价", "a\u200bpi_key=example"), ("查报价", "账户编号 ABC"),
+])
+async def test_sensitive_inputs_rejected_before_any_access(monkeypatch, question, symbol):
+    store = SimpleNamespace(begin=AsyncMock(), context=AsyncMock(), recall=AsyncMock())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_history=store)))
+    monkeypatch.setattr(chat_stream, "configuration", lambda: pytest.fail("no model configuration needed"))
+    payload = chat.Question(question=question, symbol=symbol, engine="openai")
+    with pytest.raises(HTTPException) as exc:
+        await chat.ask(payload, request, uuid4())
+    assert exc.value.status_code == 422
+    store.begin.assert_not_awaited()
+    store.context.assert_not_awaited()
+    store.recall.assert_not_awaited()
+    with pytest.raises(ValueError, match="Sensitive"):
+        chat_stream.messages([], question + "\n指定标的 " + symbol, [])
+
+
+def test_prompt_redacts_before_json_encoding_and_preserves_other_citations():
+    past = [dict(engine="openai", state="completed", question="旧问题", answer="敏感 委托号 EX123")]
+    prompts = chat_stream.messages(past, "订单和账户如何隔离？", [
+        dict(tool="knowledge", status="ok", summary="含有 ＡＰＩ＿ＫＥＹ＝example"),
+        dict(tool="market", status="ok", summary="正常报价"),
+    ])
+    assert len(prompts) == 2 and "example" not in str(prompts) and "EX123" not in str(prompts)
+    sources = json.loads(prompts[-1]["content"].split("\n只读数据摘要\n")[1])
+    assert sources[0]["status"] == "failed" and sources[0]["index"] == 1
+    assert sources[1]["summary"] == "正常报价" and sources[1]["index"] == 2
+
+
+@pytest.mark.parametrize("reason", ["length", "content_filter", "tool_calls", "error", "stop"])
+async def test_stream_finish_reason_controls_saved_state(monkeypatch, reason):
+    store = SimpleNamespace(begin=AsyncMock(), finish=AsyncMock(), recall=AsyncMock(return_value=[]))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_history=store)))
+    config = chat_stream.ChatConfig("https://test.invalid/v1/chat/completions", "offline", "fixture")
+    monkeypatch.setattr(chat_stream, "configuration", lambda: config)
+    original = chat_stream.stream
+
+    def reply(_):
+        packet = dict(choices=[dict(delta=dict(content="可见片段"), finish_reason=reason)])
+        return httpx.Response(200, text="data: " + json.dumps(packet) + "\n\ndata: [DONE]\n\n")
+
+    monkeypatch.setattr(chat_stream, "stream",
+                        lambda cfg, messages: original(cfg, messages, httpx.MockTransport(reply)))
+    payload = chat.Question(question="你好", engine="openai")
+    response = await chat.ask(payload, request, uuid4())
+    events = [json.loads(line) async for line in response.body_iterator]
+    _, answer, sources, state = store.finish.await_args.args
+    assert events[-1]["state"] == state == ("completed" if reason == "stop" else "failed")
+    assert answer.startswith("可见片段") and events[-1]["answer"] == answer
+    inherited = ordinary_turn(dict(engine="openai", state=state, question="你好",
+                                   answer=answer, sources=sources))
+    assert (inherited is not None) == (reason == "stop")
