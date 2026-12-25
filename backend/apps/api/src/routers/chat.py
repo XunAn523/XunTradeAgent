@@ -244,9 +244,11 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                         yield event("tool", label="知识库")
                         question = past[-1]["question"] if guide_followup(payload.question, past) else payload.question
                         try:
-                            evidence = citations(await search(await store.pool(), question))
+                            evidence = citations(await search(await store.pool(), question,
+                                                              reader=getattr(store, "handbook", None)))
                             pipeline = last_pipeline.get()
                             title = {"hybrid": "混合检索", "reranked": "混合精排",
+                                     "rerank_fallback": "精排回退", "gated": "词项筛选",
                                      "degraded": "词项回退", "lexical": "词项检索"}[pipeline]
                             for citation in evidence:
                                 citation.update(pipeline=pipeline, label=f"知识库 · {title}")

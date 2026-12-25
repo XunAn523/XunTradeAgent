@@ -24,13 +24,18 @@ def _bm25(key: str, terms: set[str]) -> float:
     return math.fsum(_IDF[t] * doc[t] * (_K1 + 1) / (doc[t] + norm) for t in terms)
 
 
-def _scores(rows: Iterable[tuple[str, float]], floor: float) -> dict[str, float]:
+def _scores(
+    rows: Iterable[tuple[str, float]], floor: float, *, cosine: bool = False,
+) -> dict[str, float]:
+    # A normalised dot product can exceed one by a few ulps. Cross-encoder
+    # probabilities have no such allowance.
+    ceiling = 1.0 + 1e-12 if cosine else 1.0
     scores = {}
     for key, score in rows:
         if key not in kb.SECTIONS or isinstance(score, bool) or not isinstance(score, (int, float)):
             continue
-        if floor <= score <= 1:  # Also excludes NaN and infinities.
-            scores[key] = max(scores.get(key, 0.0), float(score))
+        if floor <= score <= ceiling:  # Also excludes NaN and infinities.
+            scores[key] = max(scores.get(key, 0.0), min(1.0, float(score)))
     return scores
 
 
@@ -40,6 +45,21 @@ def _reciprocal_rank(key: str, scores: dict[str, float]) -> float:
     value = scores.get(key, -1.0)
     rank = 1 + sum(other > value for other in scores.values())
     return 1.0 / (_RRF_K + rank)
+
+
+def _evidence(question: str) -> tuple[dict[str, set[str]], set[str], set[str]]:
+    query = kb.features(question)
+    overlap = {key: query.keys() & doc.keys() for key, doc in _DOCS.items()}
+    primary = {key for key, terms in overlap.items() if terms & _TITLE_ALIASES[key]}
+    # Dense rescue requires a title concept or three distinct shared features.
+    eligible = primary | {key for key, terms in overlap.items() if len(terms) >= 3}
+    return overlap, primary, eligible
+
+
+def can_match_dense(question: str) -> bool:
+    """False only if no reviewed section can pass fusion's dense evidence gate."""
+    _, _, eligible = _evidence(question)
+    return bool(eligible)
 
 
 def fuse(
@@ -53,20 +73,15 @@ def fuse(
     List order conveys rank. Each returned score is the original sparse cosine
     when available, otherwise the dense cosine. Do not re-sort by that field.
     """
-    query = kb.features(question)
-    if not query:
-        return []
-    overlap = {key: query.keys() & doc.keys() for key, doc in _DOCS.items()}
-    primary = {key for key, terms in overlap.items() if terms & _TITLE_ALIASES[key]}
-    # Mirror the SQL evidence check. Dense rescue requires a title concept
-    # or three distinct features, never just a high similarity to generic prose.
+    overlap, primary, eligible = _evidence(question)
+    # Mirror the SQL evidence check.
     lexical = {
-        key: score for key, score in _scores(sparse, kb.MIN_SCORE).items()
+        key: score for key, score in _scores(sparse, kb.MIN_SCORE, cosine=True).items()
         if len(overlap[key]) >= 2 or any(t.startswith("@") for t in overlap[key])
     }
     semantic = {
-        key: score for key, score in _scores(dense or [], MIN_DENSE).items()
-        if key in primary or len(overlap[key]) >= 3
+        key: score for key, score in _scores(dense or [], MIN_DENSE, cosine=True).items()
+        if key in eligible
     }
     cosines = semantic | lexical
     if not cosines:

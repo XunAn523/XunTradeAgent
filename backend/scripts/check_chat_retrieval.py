@@ -13,6 +13,7 @@ import asyncpg
 
 from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search, last_pipeline
 from platforms.agent_trading_hub.adapters.local_bge import SPACE as DENSE_SPACE
+from platforms.agent_trading_hub.adapters.repositories.chat_semantic import HandbookReader
 from platforms.agent_trading_hub.application import chat_knowledge as kb
 from platforms.shared.runtime.database import resolve_database_url
 
@@ -41,13 +42,13 @@ def load_suites():
         yield name, sha256(raw.encode()).hexdigest(), cases
 
 
-async def evaluate(pool, cases):
+async def evaluate(pool, cases, *, reader=None, force_dense=False):
     started = []
     pipelines = Counter()
     first = top3 = positive = negative = false_hit = 0
     for case in cases:
         before = perf_counter()
-        hits = await search(pool, case["question"])
+        hits = await search(pool, case["question"], reader=reader, force_dense=force_dense)
         pipelines[last_pipeline.get()] += 1
         started.append((perf_counter() - before) * 1000)
         keys = [key for key, _ in hits]
@@ -69,6 +70,7 @@ async def evaluate(pool, cases):
         "pipelines": dict(pipelines),
         "answerable": positive, "top1_hits": first, "top3_hits": top3, "recall_at_3": top3 / positive,
         "unanswerable": negative, "false_hits": false_hit, "false_hit_rate": false_hit / negative,
+        "p50_ms": round(sorted(started)[math.ceil(len(started) * .5) - 1], 2),
         "p95_ms": round(sorted(started)[math.ceil(len(started) * .95) - 1], 2),
         "passed": top3 / positive >= .90 and false_hit / negative <= .05,
     }
@@ -81,12 +83,16 @@ async def main(require_hybrid=False):
     async with asyncpg.create_pool(resolve_database_url(), min_size=1, max_size=1,
                                    server_settings={"default_transaction_read_only": "on"},
                                    command_timeout=15) as pool:
-        for name, digest, cases in suites:
-            result = await evaluate(pool, cases)
-            if require_hybrid:
-                counts = result["pipelines"]
-                result["passed"] &= (set(counts) <= {"hybrid", "reranked"} and counts.get("reranked", 0) > 0)
-            report["suites"][name] = {"sha256": digest, **result}
+        reader = HandbookReader()
+        try:
+            for name, digest, cases in suites:
+                result = await evaluate(pool, cases, reader=reader, force_dense=require_hybrid)
+                if require_hybrid:
+                    counts = result["pipelines"]
+                    result["passed"] &= (set(counts) <= {"hybrid", "reranked"} and counts.get("reranked", 0) > 0)
+                report["suites"][name] = {"sha256": digest, **result}
+        finally:
+            await reader.close()
     print(json.dumps(report, indent=2))
     if not all(row["passed"] for row in report["suites"].values()):
         raise SystemExit(1)

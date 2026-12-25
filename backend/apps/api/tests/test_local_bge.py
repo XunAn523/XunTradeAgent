@@ -74,3 +74,52 @@ async def test_disabled_never_touches_onnx_or_vector_database(monkeypatch):
     assert await index.rank("成交 Tick", [("tick", .5)]) == [("tick", .5)]
     nearest.assert_not_awaited()
     assert index.last_pipeline.get() == "lexical"
+
+
+@pytest.mark.parametrize("bad", [OSError("private-secret"), TimeoutError(), {}, {"tick": .7}])
+async def test_reranker_failure_keeps_valid_dense_evidence(monkeypatch, bad, caplog):
+    monkeypatch.setattr(bge, "enabled", lambda: True)
+    reader = AsyncMock()
+    reader.nearest.return_value = [("pit", .81), ("tick", .8)]
+    def failed(*_):
+        if isinstance(bad, Exception):
+            raise bad
+        return bad
+    monkeypatch.setattr(bge, "rerank", failed)
+    q = "成交 Tick 和 F2 面板 PIT 有什么区别？"
+    result = await index.rank(q, [], reader=reader)
+    assert result == index.fuse(q, [], reader.nearest.return_value)
+    assert len(result) == 2 and index.last_pipeline.get() == "rerank_fallback"
+    assert "private-secret" not in caplog.text
+
+
+async def test_no_dense_candidates_skip_inference_but_strict_mode_probes_it(monkeypatch):
+    monkeypatch.setattr(bge, "enabled", lambda: True)
+    reader = AsyncMock()
+    reader.nearest.return_value = [("tick", .99)]
+    for strict in (False, True):
+        assert await index.rank("如何做意大利面", [], reader=reader, force_dense=strict) == []
+        assert index.last_pipeline.get() == ("hybrid" if strict else "gated")
+    reader.nearest.assert_awaited_once()
+
+
+async def test_reader_pool_is_lazily_created_read_only_and_closed(monkeypatch):
+    from unittest.mock import MagicMock
+    conn, pool = MagicMock(), MagicMock()
+    pool.acquire.return_value.__aenter__.return_value = conn
+    pool.close = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[{"chunk_id": k, "score": .3} for k in kb.TEXTS])
+    create = AsyncMock(return_value=pool)
+    monkeypatch.setattr(semantic.asyncpg, "create_pool", create)
+    monkeypatch.setattr(bge, "vector", AsyncMock(return_value=[1.] + [0.] * 1023))
+    reader = semantic.HandbookReader()
+    create.assert_not_awaited()
+    for _ in range(2):
+        assert len(await reader.nearest("成交 Tick")) == len(kb.TEXTS)
+    create.assert_awaited_once()
+    assert create.await_args.kwargs["user"] == "rag_reader"
+    assert create.await_args.kwargs["server_settings"]["default_transaction_read_only"] == "on"
+    assert conn.transaction.call_args.kwargs["readonly"] and conn.fetch.await_count == 2
+    await reader.close()
+    await reader.close()
+    pool.close.assert_awaited_once()

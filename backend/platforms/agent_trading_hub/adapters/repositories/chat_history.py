@@ -7,6 +7,7 @@ import asyncpg
 
 from platforms.agent_trading_hub.application import chat_context as context
 from platforms.shared.adapters.cache import RedisJsonCache
+from .chat_semantic import HandbookReader
 
 
 _CACHE_TTL = 180
@@ -76,6 +77,7 @@ async def _load_context(conn, head):
 class ChatHistory:
     def __init__(self, url: str):
         self.url = url
+        self.handbook = HandbookReader()
         self._pool = None
         self._lock = asyncio.Lock()
         try:
@@ -92,6 +94,7 @@ class ChatHistory:
         return self._pool
 
     async def close(self):
+        await self.handbook.close()
         if self._pool is not None:
             await self._pool.close()
         if self._cache is not None:

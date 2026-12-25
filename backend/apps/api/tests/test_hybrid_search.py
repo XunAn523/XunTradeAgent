@@ -4,7 +4,7 @@ import math
 import pytest
 
 from platforms.agent_trading_hub.application import chat_knowledge as kb
-from platforms.agent_trading_hub.application.hybrid_search import MIN_DENSE, fuse
+from platforms.agent_trading_hub.application.hybrid_search import MIN_DENSE, can_match_dense, fuse
 
 
 def test_bm25_can_promote_a_lower_cosine_without_changing_the_reported_score():
@@ -32,7 +32,45 @@ def test_dense_recall_needs_local_evidence_and_a_real_similarity():
 ])
 def test_high_dense_and_rerank_scores_alone_cannot_create_an_answer(question):
     noisy = {key: 0.99 for key in kb.SECTIONS}
+    assert not can_match_dense(question)
     assert fuse(question, [], list(noisy.items()), noisy) == []
+
+
+def test_dense_precheck_respects_title_aliases_and_three_distinct_features():
+    assert can_match_dense("盘口")  # Reviewed title alias, without the literal title.
+    assert can_match_dense("市场 来源 价格")
+    assert not can_match_dense("市场 来源 市场")
+    # Skipping dense inference must not remove a valid two-feature SQL hit.
+    assert fuse("市场 来源 市场", [("tick", 0.2)]) == [("tick", 0.2)]
+
+
+def test_dense_precheck_matches_fusion_for_all_sections_and_known_features():
+    perfect = [(key, 1.0) for key in kb.SECTIONS]
+    questions = [s.title for s in kb.SECTIONS.values()] + list(kb.TEXTS.values())
+    assert all(can_match_dense(q) for q in questions)
+    for question in questions + list(kb.IDF):
+        assert can_match_dense(question) == bool(fuse(question, [], perfect))
+
+
+def test_exact_handbook_self_matches_survive_cosine_rounding():
+    for key, text in kb.TEXTS.items():
+        vector = kb.embed(text, kb.IDF)
+        score = sum(x * x for x in vector.values())
+        hits = fuse(text, [(key, score)])
+        assert hits == [(key, min(1.0, score))]
+
+
+def test_only_cosines_tolerate_rounding_at_upper_bound():
+    question = "成交 Tick 和报价 Tick 有什么区别？"
+    limit = 1.0 + 1e-12
+    assert fuse(question, [("tick", limit)]) == [("tick", 1.0)]
+    assert fuse(question, [], [("tick", limit)]) == [("tick", 1.0)]
+    invalid = [("tick", math.nextafter(limit, math.inf))]
+    assert fuse(question, invalid, invalid) == []
+
+    question = "想让聊天助手直接替两条流程做决策，行吗？"
+    sparse = [("routes", 0.249), ("paper", 0.261)]
+    assert fuse(question, sparse, rerank={"routes": 0.5, "paper": limit}) == sparse
 
 
 def test_precise_rerank_preserves_unscored_positions_and_ignores_new_ids():

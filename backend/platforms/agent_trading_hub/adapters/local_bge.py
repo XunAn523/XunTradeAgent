@@ -1,5 +1,6 @@
 """Optional CPU inference. No model code, downloads or HTTP in the query path."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
 import math
@@ -21,6 +22,13 @@ DIMENSION = 1024
 MODELS = ROOT / "models" / "xun-rag-v1"
 READER = ROOT / "local" / "rag-reader.json"
 _INFERENCE_LOCK = Lock()
+# ONNX already uses its own CPU threads. Queuing on the web server's shared
+# executor used to leave cancelled calls blocked on _INFERENCE_LOCK.
+_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat-bge")
+
+
+async def infer(function, *args):
+    return await asyncio.get_running_loop().run_in_executor(_WORKER, function, *args)
 
 
 def enabled():
@@ -50,7 +58,8 @@ def _encoder(kind):
     processor.enable_truncation(max_length=384)
     processor.enable_padding(pad_id=processor.token_to_id("<pad>"), pad_token="<pad>")
     options = ort.SessionOptions()
-    options.intra_op_num_threads = min(os.cpu_count() or 1, 4)
+    cores = os.cpu_count() or 1
+    options.intra_op_num_threads = 8 if kind == "rerank" and cores >= 16 else min(cores, 4)
     options.inter_op_num_threads = 1
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
@@ -100,4 +109,4 @@ def rerank(question, docs):
 async def vector(text):
     if not enabled() or not text.strip():
         return None
-    return (await asyncio.to_thread(encode, [text]))[0]
+    return (await infer(encode, [text]))[0]

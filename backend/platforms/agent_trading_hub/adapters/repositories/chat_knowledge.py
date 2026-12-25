@@ -6,7 +6,7 @@ import logging
 from .. import local_bge
 from . import chat_semantic
 from platforms.agent_trading_hub.application import chat_knowledge as kb
-from platforms.agent_trading_hub.application.hybrid_search import fuse
+from platforms.agent_trading_hub.application.hybrid_search import can_match_dense, fuse
 
 last_pipeline = ContextVar("handbook_pipeline", default="lexical")
 _log = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ async def publish(conn):
     return bool(created)
 
 
-async def search(pool, question):
+async def search(pool, question, *, reader=None, force_dense=False):
     last_pipeline.set("lexical")
     # For L2-normalized TF-IDF vectors the dot product equals cosine similarity.
     vector = kb.embed(question, kb.IDF)
@@ -50,27 +50,40 @@ async def search(pool, question):
             order by score desc, v.chunk_id limit $5
         """, list(vector), list(vector.values()), kb.REVISION, kb.MIN_SCORE, len(kb.SECTIONS))
     sparse = [(r["chunk_id"], r["score"]) for r in rows]
-    return await rank(question, sparse)
+    return await rank(question, sparse, reader=reader, force_dense=force_dense)
 
 
-async def rank(question, sparse):
+async def rank(question, sparse, *, reader=None, force_dense=False):
     last_pipeline.set("lexical")
     if not local_bge.enabled() or not question.strip():
         return fuse(question, sparse)
+    # No document can enter through the semantic lane, and there is no pair
+    # of sparse candidates to rerank. Strict benchmark mode still probes ONNX.
+    if not force_dense and len(sparse) < 2 and not can_match_dense(question):
+        last_pipeline.set("gated")
+        return fuse(question, sparse)
+    candidates = None
     try:
         async with asyncio.timeout(12):
-            dense = await chat_semantic.nearest(question)
+            dense = await (reader or chat_semantic).nearest(question)
             candidates = fuse(question, sparse, dense)
             last_pipeline.set("hybrid")
             if len(candidates) < 2:
                 return candidates
             docs = {key: kb.TEXTS[key] for key, _ in candidates}
-            scores = await asyncio.to_thread(local_bge.rerank, question, docs)
+            scores = await local_bge.infer(local_bge.rerank, question, docs)
+            if scores.keys() != docs.keys() or not all(0 <= v <= 1 for v in scores.values()):
+                raise ValueError("Incomplete rerank batch")
+            ranked = fuse(question, sparse, dense, scores)
             last_pipeline.set("reranked")
-            return fuse(question, sparse, dense, scores)
+            return ranked
     except Exception as exc:
         # Do not log queries, DSNs, credentials or model tensors. Never fall
         # back to an external service. Cancellation still propagates.
+        if candidates is not None:
+            last_pipeline.set("rerank_fallback")
+            _log.warning("Local reranking unavailable (%s)", type(exc).__name__)
+            return candidates
         last_pipeline.set("degraded")
         _log.warning("Local semantic search unavailable (%s)", type(exc).__name__)
         return fuse(question, sparse)
