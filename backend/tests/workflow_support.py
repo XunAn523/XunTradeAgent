@@ -163,6 +163,16 @@ async def pump_until(fixture,stage,*,generation=0,seconds=120):
     while loop.time()<deadline:
         current=await fixture.repo.get_run(fixture.run['run_id'])
         if current['stage']==stage and current['generation']==generation:return current
+        if stage=='PAPER_RUNNING' and current['stage']==stage and generation is None:
+            # Refinement may replace generation zero. Only accept the generation
+            # actually admitted and bound to this run's active Paper account.
+            bound=await (await fixture.repo.pool()).fetchval('''
+                select b.generation from workflow.paper_bindings p
+                join workflow.strategy_bundles b on b.bundle_id=p.bundle_id and b.run_id=p.run_id
+                where p.run_id=$1::uuid and p.state='ACTIVE'
+            ''',fixture.run['run_id'])
+            assert bound is not None and bound==current['generation']
+            return current
         if current['state'] in {'NO_QUALIFIED_CANDIDATE','BUDGET_EXHAUSTED','CANCELLED','FAILED','COMPLETED'}:
             raise AssertionError({key:current[key] for key in ('stage','state','reason','generation')})
         await fixture.repo.recover_due()

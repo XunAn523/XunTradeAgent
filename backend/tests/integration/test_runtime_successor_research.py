@@ -31,8 +31,12 @@ async def test_child_research_retains_formulas_refits_new_train_and_never_reuses
     monkeypatch.setenv('WORKFLOW_A_ENABLED','1');monkeypatch.setenv('WORKFLOW_PAPER_ENABLED','1');monkeypatch.setenv('EXECUTION_MODE','paper')
     monkeypatch.setenv('ARTIFACT_LOCAL_DIR',str(tmp_path/'objects'));monkeypatch.setenv('WORKFLOW_COMPUTE_DIR',str(tmp_path/'compute'))
     async with technical_pipeline(dispatch_environment,tmp_path,TwoPerRole()) as f:
-        await pump_until(f,'PAPER_RUNNING');pool=await f.repo.pool()
+        admitted=await pump_until(f,'PAPER_RUNNING',generation=None);pool=await f.repo.pool()
         original=f.run
+        # The fixture deliberately uses the original two-component candidate
+        # to test refitting, even if the admitted strategy was refined later.
+        assert admitted['generation']>=0
+        assert await pool.fetchval('select count(*) from workflow.paper_bindings where run_id=$1::uuid',original['run_id'])==1
         parents=await f.research.bundles(original['run_id'],0)
         parent=next(item for item in parents if len(item['body']['combination']['descriptor']['roles']['STOP_LOSS'])==2)
         roles=await f.results.get(original['run_id'],0,'ROLE_EVALUATION',include_series=True)
