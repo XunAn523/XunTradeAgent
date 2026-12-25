@@ -10,7 +10,9 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 优先阅读[双工作流终态与验收标准](docs/architecture/dual-workflows-target.md)。文档从数据中台开始，按步骤列出量化策略 A、PA 分析 B 的交付物、归因回流和联合检查方法。以下按日期留存的项目记录对应各自部署，当前运行进度以本机证据为准。
 
-Agent 问答统一由配置的模型生成。新加入的[研究手册与 PostgreSQL 向量检索](docs/architecture/agent-rag.md)提供可核对的来源。首次部署需迁移到 0077 并发布知识索引。
+打开[本机总览](http://127.0.0.1:5177/workspace)可分别查看两条流程的阶段和下一步。参阅[双流程受控验收记录](docs/operations/dual-controlled-acceptance.md)了解合成数据测试、状态判定和真实模型等待项。
+
+Agent 问答统一由配置的模型生成。[研究手册与 PostgreSQL 向量检索](docs/architecture/agent-rag.md)提供通用依据。选择“运行复盘”可按流程和运行编号单独核查证据。首次部署需迁移到 0077 并发布知识索引。切换检索版本后重新发布索引，用 `python -m scripts.check_chat_retrieval` 在后端复核召回。
 
 ## 历史实施记录
 
