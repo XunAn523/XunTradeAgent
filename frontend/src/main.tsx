@@ -17,6 +17,7 @@ import './styles/theme.css';
 import './styles/viewport.css';
 import './styles/viewport-operations.css';
 import './styles/viewport-lab.css';
+import './styles/viewport-research.css';
 import './styles/viewport-charts.css';
 import './styles/viewport-lists.css';
 import './styles/scrollbars.css';

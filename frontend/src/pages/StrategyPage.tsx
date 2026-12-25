@@ -64,6 +64,7 @@ strategy = Strategy(
 
 export default function StrategyPage() {
   const requests = useRequestScope();
+  const [registryCollapsed, setRegistryCollapsed] = useState(false);
   const [newName, setNewName] = useState('');
   const [channel, setChannel] = useState<Channel>('RESEARCH');
   const [connections, setConnections] = useState<TradingConnection[]>([]);
@@ -154,8 +155,16 @@ export default function StrategyPage() {
 
     <section className="strategy-authoring-layout">
       <aside className="strategy-registry strategy-authoring-registry">
-        <header className="strategy-registry__title"><span>策略登记簿</span><small>{strategies.length} 条</small></header>
-        <div className="strategy-registry__list">{strategies.map((item) => <button key={item.strategy_id} type="button" className={`strategy-list-item${selectedId === item.strategy_id ? ' is-selected' : ''}`} onClick={() => void loadStrategy(item.strategy_id)}><span className="strategy-list-item__icon"><Workflow size={15} /></span><span><small>{item.strategy_id.slice(0, 12)}</small><strong>{item.name}</strong><em>{item.state} · {item.current_revision === null ? '未发布' : `rev ${item.current_revision}`} · {item.draft_validation_state}</em></span></button>)}{!strategies.length && <p className="strategy-registry__empty">尚无用户策略。新建后由你填写规则代码。</p>}</div>
+        <header className="strategy-registry__title">
+          <span>策略登记簿</span>
+          <small>{strategies.length} 条</small>
+          <button type="button" className="toolbar-button strategy-registry__toggle"
+            aria-expanded={!registryCollapsed} aria-controls="strategy-registry-list"
+            onClick={() => setRegistryCollapsed((value) => !value)}>
+            {registryCollapsed ? '展开登记簿' : '收起登记簿'}
+          </button>
+        </header>
+        <div id="strategy-registry-list" className={`strategy-registry__list${registryCollapsed ? ' is-collapsed' : ''}`}>{strategies.map((item) => <button key={item.strategy_id} type="button" className={`strategy-list-item${selectedId === item.strategy_id ? ' is-selected' : ''}`} onClick={() => void loadStrategy(item.strategy_id)}><span className="strategy-list-item__icon"><Workflow size={15} /></span><span><small>{item.strategy_id.slice(0, 12)}</small><strong>{item.name}</strong><em>{item.state} · {item.current_revision === null ? '未发布' : `rev ${item.current_revision}`} · {item.draft_validation_state}</em></span></button>)}{!strategies.length && <p className="strategy-registry__empty">尚无用户策略。新建后由你填写规则代码。</p>}</div>
       </aside>
 
       {selected ? <main className="strategy-authoring-main">

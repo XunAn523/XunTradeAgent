@@ -70,47 +70,28 @@
   line-height: 1.5;
 }
 
-@media (min-width: 1181px) and (min-height: 560px), (min-width: 1101px) and (orientation: portrait) {
-  /* The available height already excludes the shell notice and route heading.
-     A long report or preflight never pushes the opposite pane off screen. */
+.strategy-registry__title .strategy-registry__toggle { display: none; }
+
+/* Column count is independent of window height. Short windows can scroll the
+   whole page without reflowing either form or replacing the live editor. */
+@media (min-width: 1020px) {
   .lab-columns {
-    flex: 1 1 0;
-    min-height: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(0, 1fr);
     gap: 12px;
   }
   .lab-columns--replay { grid-template-columns: clamp(468px, 40%, 680px) minmax(0, 1fr); }
-  .lab-pane { min-width: 0; min-height: 0; overflow: auto; }
+  .lab-pane { min-width: 0; }
   .lab-pane > :last-child { margin-bottom: 0; }
   .lab-pane .research-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lab-page .research-history { max-height: clamp(78px, 15dvh, 170px); overflow: auto; }
-  .lab-library > .research-table { max-height: clamp(164px, 35dvh, 420px); }
-  .lab-library th { position: sticky; top: 0; background: var(--color-bg-tool-card); }
-  .lab-library button { white-space: nowrap; }
-
-  /* Keep creation and feedback visible. Only the registry, editor, and route
-     panes scroll when a saved strategy has many revisions or validations. */
-  .page.strategy-authoring-page {
-    display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
-    grid-template-columns: minmax(0, 1fr);
-  }
   .strategy-authoring-create > * { min-height: 44px; }
   .strategy-authoring-create > label { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
   .strategy-authoring-layout {
     min-height: 0;
-    grid-template-rows: minmax(0, 1fr);
     grid-template-columns: clamp(220px, 19%, 310px) minmax(0, 1fr) clamp(262px, 22%, 340px);
   }
   .strategy-authoring-layout > * { min-width: 0; min-height: 0; }
   .strategy-authoring-layout .strategy-authoring-route { grid-column: auto; }
-  .strategy-authoring-registry { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-  .strategy-authoring-registry .strategy-registry__list { max-height: none; }
-  .strategy-authoring-main, .strategy-authoring-route { overflow: auto; }
-  .strategy-authoring-main { scroll-padding-top: 100px; }
-  .strategy-authoring-main__header { position: sticky; top: 0; z-index: 1; }
   .strategy-authoring-main__actions { flex: 0 0 auto; }
   .strategy-authoring-editor, .strategy-authoring-validation { padding: 9px 12px; }
   .strategy-authoring-editor textarea {
@@ -126,18 +107,82 @@
   .strategy-authoring-page .factor-mining-notice {
     margin: 0;
     padding: 7px 12px;
+  }
+}
+
+@media (min-width: 1181px), (min-width: 1101px) and (orientation: portrait) {
+  .lab-columns { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .lab-pane { min-height: 0; overflow: auto; }
+  .lab-page .research-history { max-height: clamp(78px, 15dvh, 170px); overflow: auto; }
+  .lab-library > .research-table { max-height: clamp(164px, 35dvh, 420px); }
+  .lab-library th { position: sticky; top: 0; background: var(--color-bg-tool-card); }
+  .lab-library button { white-space: nowrap; }
+
+  .page.strategy-authoring-page {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .strategy-authoring-layout { grid-template-rows: minmax(0, 1fr); }
+  .strategy-authoring-registry { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .strategy-authoring-registry .strategy-registry__list { max-height: none; }
+  .strategy-authoring-main, .strategy-authoring-route { overflow: auto; }
+  .strategy-authoring-main { scroll-padding-top: 100px; }
+  .strategy-authoring-main__header { position: sticky; top: 0; z-index: 1; }
+  .strategy-authoring-page .factor-mining-notice {
     max-height: 15dvh;
     overflow: auto;
   }
 }
 
-@media (min-width: 1181px) and (min-height: 560px) and (max-height: 719px) {
+@media (min-width: 1020px) and (max-height: 719px) {
   .lab-page :is(.research-panel, .research-report) { padding: 9px 10px; margin-bottom: 8px; }
   .lab-page .research-form { margin-block: 7px; row-gap: 6px; }
   .lab-engines > div { padding-block: 2px; }
 }
 
+@media (width < 1101px), (width < 1181px) and (orientation: landscape) {
+  .page:is(.lab-page, .strategy-authoring-page) { min-height: 0; overflow: visible; }
+  .lab-page .research-history { max-height: clamp(120px, 32dvh, 240px); overflow: auto; }
+  .lab-page .research-table { max-width: 100%; max-height: clamp(220px, 56dvh, 560px); }
+  .lab-page .research-table :is(th, button) { white-space: nowrap; }
+  .lab-page .research-table th { position: sticky; top: 0; background: var(--color-bg-tool-card); }
+  .lab-page .research-curve { overflow-x: auto; }
+  .lab-page .research-curve .axis-series-chart { min-width: 650px; }
+  .strategy-authoring-registry .strategy-registry__list { max-height: clamp(165px, 55dvh, 590px); }
+  .strategy-authoring-main { overflow: visible; }
+  .strategy-authoring-main__header { flex-wrap: wrap; align-items: center; }
+  .strategy-authoring-main__header .eyebrow, .strategy-authoring-validation { overflow-wrap: anywhere; }
+  .strategy-authoring-validation :is(header, li) code, .strategy-list-item strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .strategy-authoring-editor > header, .strategy-authoring-validation > header { flex-wrap: wrap; }
+  .strategy-authoring-route__bindings p { grid-template-columns: minmax(0, 1fr) auto; }
+  .strategy-authoring-route__bindings p small { white-space: normal; }
+}
+
+@media (min-width: 1020px) and (width < 1101px) {
+  .strategy-authoring-layout { grid-template-columns: 220px minmax(0, 1fr); }
+  .strategy-authoring-layout .strategy-authoring-registry { grid-row: 1 / 3; }
+  .strategy-authoring-layout .strategy-authoring-route { grid-column: 2; }
+}
+
+@media (width < 1020px) {
+  .strategy-authoring-layout, .strategy-authoring-create { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .strategy-authoring-layout .strategy-authoring-route { grid-column: auto; }
+  .strategy-registry__title .strategy-registry__toggle { display: inline-flex; }
+  .strategy-registry__title { gap: 8px; }
+  .strategy-registry__title small { margin-right: auto; }
+  .strategy-authoring-registry .strategy-registry__list { max-height: clamp(135px, 30dvh, 255px); }
+  .strategy-authoring-registry .strategy-registry__list.is-collapsed { display: none; }
+  .strategy-authoring-create > * { min-height: 36px; }
+  .strategy-authoring-layout .strategy-detail--empty { min-height: 180px; }
+}
+
 @media (max-width: 767px) {
+  .lab-page .research-form, .strategy-evaluation fieldset { grid-template-columns: minmax(0, 1fr); }
+  .strategy-authoring-validation header code { max-width: 100%; }
   .lab-page button, .lab-page input:not([type="checkbox"]), .lab-page .research-form select { min-height: 36px; }
   .lab-page .research-actions [role="status"] { flex-basis: 100%; }
 }
