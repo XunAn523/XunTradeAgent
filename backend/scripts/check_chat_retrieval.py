@@ -1,5 +1,7 @@
 """Run the handbook benchmark against the current, read-only PostgreSQL release."""
+import argparse
 import asyncio
+from collections import Counter
 from hashlib import sha256
 import json
 import math
@@ -9,7 +11,8 @@ import unicodedata
 
 import asyncpg
 
-from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search
+from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search, last_pipeline
+from platforms.agent_trading_hub.adapters.local_bge import SPACE as DENSE_SPACE
 from platforms.agent_trading_hub.application import chat_knowledge as kb
 from platforms.shared.runtime.database import resolve_database_url
 
@@ -40,10 +43,12 @@ def load_suites():
 
 async def evaluate(pool, cases):
     started = []
+    pipelines = Counter()
     first = top3 = positive = negative = false_hit = 0
     for case in cases:
         before = perf_counter()
         hits = await search(pool, case["question"])
+        pipelines[last_pipeline.get()] += 1
         started.append((perf_counter() - before) * 1000)
         keys = [key for key, _ in hits]
         evidence = kb.citations(hits)
@@ -61,6 +66,7 @@ async def evaluate(pool, cases):
     if not positive or not negative:
         raise ValueError("Both answerable and unanswerable questions are required")
     return {
+        "pipelines": dict(pipelines),
         "answerable": positive, "top1_hits": first, "top3_hits": top3, "recall_at_3": top3 / positive,
         "unanswerable": negative, "false_hits": false_hit, "false_hit_rate": false_hit / negative,
         "p95_ms": round(sorted(started)[math.ceil(len(started) * .95) - 1], 2),
@@ -68,18 +74,25 @@ async def evaluate(pool, cases):
     }
 
 
-async def main():
+async def main(require_hybrid=False):
     suites = list(load_suites())
-    report = {"space": kb.SPACE, "revision": kb.REVISION, "suites": {}, "model_calls": 0}
+    report = {"space": kb.SPACE, "revision": kb.REVISION, "suites": {}, "external_model_calls": 0,
+              "dense_space": DENSE_SPACE, "require_hybrid": require_hybrid}
     async with asyncpg.create_pool(resolve_database_url(), min_size=1, max_size=1,
                                    server_settings={"default_transaction_read_only": "on"},
                                    command_timeout=15) as pool:
         for name, digest, cases in suites:
-            report["suites"][name] = {"sha256": digest, **await evaluate(pool, cases)}
+            result = await evaluate(pool, cases)
+            if require_hybrid:
+                counts = result["pipelines"]
+                result["passed"] &= (set(counts) <= {"hybrid", "reranked"} and counts.get("reranked", 0) > 0)
+            report["suites"][name] = {"sha256": digest, **result}
     print(json.dumps(report, indent=2))
     if not all(row["passed"] for row in report["suites"].values()):
         raise SystemExit(1)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--require-hybrid", action="store_true")
+    asyncio.run(main(parser.parse_args().require_hybrid))

@@ -1,0 +1,4 @@
+# Optional local CPU inference. Run uv pip install -r requirements-rag.txt from backend.
+onnxruntime==1.23.2
+tokenizers==0.22.1
+numpy==2.4.6; python_version >= "3.11"

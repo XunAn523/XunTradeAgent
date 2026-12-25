@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from platforms.agent_trading_hub.adapters.llm import chat_stream
 from platforms.agent_trading_hub.adapters.repositories import chat_memories
 from platforms.agent_trading_hub.application.chat_context import RECENT
-from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search
+from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import last_pipeline, search
 from platforms.agent_trading_hub.application.chat_knowledge import citations
 from platforms.agent_trading_hub.application.chat_queries import TOOLS, guide_followup, plan, query, resolve
 from apps.api.src.review_memory import review
@@ -244,6 +244,11 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                         question = past[-1]["question"] if guide_followup(payload.question, past) else payload.question
                         try:
                             evidence = citations(await search(await store.pool(), question))
+                            pipeline = last_pipeline.get()
+                            title = {"hybrid": "混合检索", "reranked": "混合精排",
+                                     "degraded": "词项回退", "lexical": "词项检索"}[pipeline]
+                            for citation in evidence:
+                                citation.update(pipeline=pipeline, label=f"知识库 · {title}")
                         except Exception:
                             evidence = [{"tool": "knowledge", "label": "知识库", "path": "/workflows",
                                          "source": "研究手册", "status": "failed",

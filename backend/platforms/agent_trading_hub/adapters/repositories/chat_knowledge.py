@@ -1,6 +1,15 @@
 """PostgreSQL inverted vector index. Only the release command publishes vectors."""
+import asyncio
+from contextvars import ContextVar
+import logging
+
+from .. import local_bge
+from . import chat_semantic
 from platforms.agent_trading_hub.application import chat_knowledge as kb
 from platforms.agent_trading_hub.application.hybrid_search import fuse
+
+last_pipeline = ContextVar("handbook_pipeline", default="lexical")
+_log = logging.getLogger(__name__)
 
 
 async def publish(conn):
@@ -23,6 +32,7 @@ async def publish(conn):
 
 
 async def search(pool, question):
+    last_pipeline.set("lexical")
     # For L2-normalized TF-IDF vectors the dot product equals cosine similarity.
     vector = kb.embed(question, kb.IDF)
     async with pool.acquire() as conn, conn.transaction(readonly=True):
@@ -39,4 +49,28 @@ async def search(pool, question):
               and (count(*) >= 2 or bool_or(v.term like '@%'))
             order by score desc, v.chunk_id limit $5
         """, list(vector), list(vector.values()), kb.REVISION, kb.MIN_SCORE, len(kb.SECTIONS))
-    return fuse(question, [(r["chunk_id"], r["score"]) for r in rows])
+    sparse = [(r["chunk_id"], r["score"]) for r in rows]
+    return await rank(question, sparse)
+
+
+async def rank(question, sparse):
+    last_pipeline.set("lexical")
+    if not local_bge.enabled() or not question.strip():
+        return fuse(question, sparse)
+    try:
+        async with asyncio.timeout(12):
+            dense = await chat_semantic.nearest(question)
+            candidates = fuse(question, sparse, dense)
+            last_pipeline.set("hybrid")
+            if len(candidates) < 2:
+                return candidates
+            docs = {key: kb.TEXTS[key] for key, _ in candidates}
+            scores = await asyncio.to_thread(local_bge.rerank, question, docs)
+            last_pipeline.set("reranked")
+            return fuse(question, sparse, dense, scores)
+    except Exception as exc:
+        # Do not log queries, DSNs, credentials or model tensors. Never fall
+        # back to an external service. Cancellation still propagates.
+        last_pipeline.set("degraded")
+        _log.warning("Local semantic search unavailable (%s)", type(exc).__name__)
+        return fuse(question, sparse)
