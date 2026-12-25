@@ -22,7 +22,7 @@ const VISIBLE_RANGE_PRESETS: Array<{ value: Exclude<VisibleRangePreset, 'custom'
   { value: 'all', label: '全部' },
 ];
 
-type DrawTool = 'pan' | 'trendline' | 'horizontal';
+type DrawTool = 'browse' | 'pan' | 'trendline' | 'horizontal';
 type Annotation =
   | { id: number; type: 'trendline'; start: DrawPoint; end: DrawPoint }
   | { id: number; type: 'horizontal'; price: number };
@@ -43,7 +43,7 @@ type ChartLayout = {
 };
 type DragState =
   | { kind: 'pan'; pointerId: number; startX: number; startOffset: number; span: number }
-  | { kind: 'draw'; pointerId: number; tool: Exclude<DrawTool, 'pan'>; start: DrawPoint };
+  | { kind: 'draw'; pointerId: number; tool: 'trendline' | 'horizontal'; start: DrawPoint };
 
 type Props = {
   bars: CanonicalMarketBar[];
@@ -294,12 +294,24 @@ function defaultViewport(length: number): Viewport {
   return { span: Math.min(length, DEFAULT_VISIBLE_BARS), offset: 0 };
 }
 
+// Test the actual scroll chain, including extra indicator panes and reports
+// around embedded charts. The dimensions may change without a window resize.
+function hasVerticalScroll(surface: HTMLElement) {
+  const page = document.scrollingElement;
+  if (page && page.scrollHeight > page.clientHeight + 1) return true;
+  for (let node: HTMLElement | null = surface; node && node !== page; node = node.parentElement) {
+    if (node.scrollHeight > node.clientHeight + 1 && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) return true;
+  }
+  return false;
+}
+
 export default function InteractiveCandlestickChart({ bars, name, symbol, timeframe, quoteCurrency, compact = false, showIndicators = false }: Props) {
   const series = useMemo(() => toPriceBars(bars), [bars]);
   const dataKey = [bars[0]?.instrument_id, bars[0]?.source.provider_id, bars[0]?.source.mapping_version,
     series.length, series[0]?.time, series.at(-1)?.time, timeframe].join(':');
   const [viewport, setViewport] = useState<Viewport>(() => defaultViewport(series.length));
-  const [tool, setTool] = useState<DrawTool>('pan');
+  const [tool, setTool] = useState<DrawTool>('browse');
+  const [wheelActive, setWheelActive] = useState(false);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
@@ -326,7 +338,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     setAnnotations([]);
     setDraft(null);
     setHover(null);
-    setTool('pan');
+    setTool('browse');
+    setWheelActive(false);
     setVisibleRangePreset('custom');
   }, [dataKey]);
 
@@ -411,7 +424,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   const volumeMax = Math.max(1, ...visible.map((bar) => bar.volume ?? 0));
   const precision = Math.min(8, Math.max(2, ...visible.map((bar) => (String(bar.close).split('.')[1]?.length ?? 0))));
   const latest = visible.at(-1) ?? series.at(-1);
-  const svgStyle = { '--chart-render-scale': svgTextScale, '--sub-pane-count': layout.subPanes.length } as CSSProperties;
+  const svgStyle = { '--chart-render-scale': svgTextScale } as CSSProperties;
   const fixedSvgLength = (cssPixels: number) => cssPixels / svgTextScale;
   const separatorOffset = fitHeight ? fixedSvgLength(7) : 15;
   const paneLabelOffset = fitHeight ? fixedSvgLength(12) : 23;
@@ -473,6 +486,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
     if (!surface) return undefined;
 
     const handleNativeWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      if (!wheelActive && (compact || hasVerticalScroll(surface))) return;
       event.preventDefault();
       event.stopPropagation();
       const rect = svgRef.current?.getBoundingClientRect() ?? surface.getBoundingClientRect();
@@ -487,14 +502,29 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
 
     surface.addEventListener('wheel', handleNativeWheel, { passive: false });
     return () => surface.removeEventListener('wheel', handleNativeWheel);
-  }, [zoomAt, scheduleFrame]);
+  }, [zoomAt, scheduleFrame, wheelActive, compact]);
+
+  const exitInteraction = () => {
+    cancelFrame();
+    pendingWheel.current = null;
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (drag && svgRef.current?.hasPointerCapture(drag.pointerId)) svgRef.current.releasePointerCapture(drag.pointerId);
+    setHover(null);
+    setDraft(null);
+    setWheelActive(false);
+    setTool('browse');
+  };
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     flushFrame();
-    if (event.button !== 0 || count === 0) return;
+    if (event.button !== 0 || count === 0 || dragRef.current) return;
+    if (event.pointerType === 'touch' && tool === 'browse') return;
+    surfaceRef.current?.focus({ preventScroll: true });
+    if (event.pointerType !== 'touch') setWheelActive(true);
     const point = pointFromEvent(event);
     updateHover(point);
-    if (tool === 'pan') {
+    if (tool === 'pan' || tool === 'browse') {
       setVisibleRangePreset('custom');
       event.currentTarget.setPointerCapture(event.pointerId);
       dragRef.current = { kind: 'pan', pointerId: event.pointerId, startX: point.x, startOffset: offset, span };
@@ -528,6 +558,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === 'touch' && !dragRef.current) return;
     const point = pointFromEvent(event), pointerId = event.pointerId;
     scheduleFrame('pointer', () => movePointer(point, pointerId));
   };
@@ -625,12 +656,13 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
   }, [visible, start, candleStep, candleWidth, layout.height, layout.priceTop, layout.priceHeight,
     layout.volumeTop, layout.volumeHeight, priceMin, priceMax, volumeMax, renderScale, selectedIndicators, sarValues, macdValues]);
 
-  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}${layout.subPanes.length ? ' interactive-candle-chart--has-sub-panes' : ''}`}>
+  return <div className={`interactive-candle-chart${compact ? ' interactive-candle-chart--compact' : ''}${layout.subPanes.length ? ' interactive-candle-chart--has-sub-panes' : ''}`}
+    onKeyDown={(event) => { if (event.key === 'Escape') exitInteraction(); }}>
     <div className="interactive-candle-chart__toolbar" aria-label="K 线图交互工具">
       <div className="interactive-candle-chart__tools">
-        <button type="button" className={tool === 'pan' ? 'is-active' : ''} onClick={() => setTool('pan')} aria-pressed={tool === 'pan'} title="拖拽移动 K 线"><Hand size={14} /> 移动</button>
-        <button type="button" className={tool === 'trendline' ? 'is-active' : ''} onClick={() => setTool('trendline')} aria-pressed={tool === 'trendline'} title="按住左键绘制趋势线"><TrendingUp size={14} /> 趋势线</button>
-        <button type="button" className={tool === 'horizontal' ? 'is-active' : ''} onClick={() => setTool('horizontal')} aria-pressed={tool === 'horizontal'} title="单击设定水平价格线"><Minus size={14} /> 水平线</button>
+        <button type="button" className={tool === 'pan' ? 'is-active' : ''} onClick={() => setTool(tool === 'pan' ? 'browse' : 'pan')} aria-pressed={tool === 'pan'} title="拖拽移动 K 线"><Hand size={14} /> 移动</button>
+        <button type="button" className={tool === 'trendline' ? 'is-active' : ''} onClick={() => setTool(tool === 'trendline' ? 'browse' : 'trendline')} aria-pressed={tool === 'trendline'} title="按住左键绘制趋势线"><TrendingUp size={14} /> 趋势线</button>
+        <button type="button" className={tool === 'horizontal' ? 'is-active' : ''} onClick={() => setTool(tool === 'horizontal' ? 'browse' : 'horizontal')} aria-pressed={tool === 'horizontal'} title="单击设定水平价格线"><Minus size={14} /> 水平线</button>
         <span className="interactive-candle-chart__divider" />
         <button type="button" onClick={() => zoomAt(0.82, CHART.left + plotWidth / 2)} title="放大"><ZoomIn size={14} /></button>
         <button type="button" onClick={() => zoomAt(1.22, CHART.left + plotWidth / 2)} title="缩小"><ZoomOut size={14} /></button>
@@ -639,8 +671,8 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         {showIndicators && <><span className="interactive-candle-chart__divider" /><button type="button" className={indicatorPanelOpen ? 'is-active' : ''} onClick={() => setIndicatorPanelOpen((open) => !open)} aria-expanded={indicatorPanelOpen} title="指标"><SlidersHorizontal size={14} /> 指标{selectedIndicators.length ? ` ${selectedIndicators.length}` : ''}</button></>}
       </div>
       <div className="interactive-candle-chart__actions">
-        <span>{annotations.length ? `${annotations.length} 条本地标注` : '滚轮缩放 · 左键移动'}</span>
-        <button type="button" onClick={() => { setViewport(defaultViewport(count)); setAnnotations([]); setTool('pan'); }} title="复位视图与标注"><RotateCcw size={14} /> 复位</button>
+        <span>{annotations.length ? `${annotations.length} 条本地标注` : '点击图表后滚轮缩放'}</span>
+        <button type="button" onClick={() => { setViewport(defaultViewport(count)); setAnnotations([]); exitInteraction(); }} title="复位视图与标注"><RotateCcw size={14} /> 复位</button>
         <button type="button" onClick={() => setAnnotations([])} disabled={!annotations.length} title="清除本地标注"><Trash2 size={14} /> 清除</button>
       </div>
     </div>
@@ -653,19 +685,27 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         return <button key={option.id} type="button" className={enabled ? 'is-active' : ''} disabled={unavailable} title={unavailable ? '当前数据源未提供成交量' : option.label} onClick={() => setSelectedIndicators((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id])}>{option.label}</button>;
       })}
     </div>}
-    <div ref={surfaceRef} tabIndex={fitHeight ? 0 : undefined} className={`interactive-candle-chart__surface${tool === 'pan' ? '' : ' is-drawing'}`}>
+    <div ref={surfaceRef} tabIndex={0} role="region" aria-label={`${name} K 线视图，按回车启用滚轮缩放，Esc 退出`}
+      className={`interactive-candle-chart__surface${tool === 'trendline' || tool === 'horizontal' ? ' is-drawing' : ''}`}
+      style={{ '--sub-pane-count': layout.subPanes.length } as CSSProperties}
+      onPointerLeave={() => { if (!dragRef.current) setWheelActive(false); }}
+      onBlur={() => setWheelActive(false)}
+      onKeyDown={(event) => { if (event.key === 'Enter') setWheelActive(true); }}>
+      {wheelActive && <div className="interactive-candle-chart__mode" role="status"><span>滚轮缩放 · Esc 退出</span></div>}
       <svg
         viewBox={`0 0 ${CHART.width} ${layout.height}`}
         preserveAspectRatio="xMidYMid meet"
         ref={svgRef}
         style={svgStyle}
         className="interactive-candle-chart__svg"
+        data-touch-mode={tool}
         role="img"
         aria-label={`${name} ${symbol} ${timeframe} K线图，${hasReportedVolume ? '含成交量、' : '当前数据源未提供真实成交量，'}缩放、平移和画线工具`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={exitInteraction}
+        onLostPointerCapture={() => { if (dragRef.current) exitInteraction(); }}
         onPointerLeave={() => { if (!dragRef.current) scheduleFrame('pointer', () => setHover(null)); }}
         onDoubleClick={() => setViewport(defaultViewport(count))}
       >
@@ -676,7 +716,7 @@ export default function InteractiveCandlestickChart({ bars, name, symbol, timefr
         <text x={plotRight - 4} y={fixedSvgLength(11)} textAnchor="end" className="interactive-candle-chart__axis-title">价格</text>
         <text x={plotRight + 10} y={layout.axisY} className="interactive-candle-chart__axis-title">时间</text>
         {priceGrid.map((fraction) => <g key={`price-grid-${fraction}`}><line x1={CHART.left} x2={plotRight} y1={layout.priceTop + layout.priceHeight * fraction} y2={layout.priceTop + layout.priceHeight * fraction} className="interactive-candle-chart__grid" /><text x={plotRight + 10} y={layout.priceTop + layout.priceHeight * fraction + 4} className="interactive-candle-chart__axis">{formatPrice(priceMax - priceRange * fraction, precision)}</text></g>)}
-        {mainChartReadouts.map((readout, index) => <text key={readout.key} x={CHART.left + 6} y={layout.priceTop + 16 + index * 14} className={`interactive-candle-chart__indicator-readout interactive-candle-chart__indicator-readout--${readout.key}`}>{readout.text}</text>)}
+        {mainChartReadouts.map((readout, index) => <text key={readout.key} x={CHART.left + 6} y={layout.priceTop + fixedSvgLength(12 + index * 11.5)} className={`interactive-candle-chart__indicator-readout interactive-candle-chart__indicator-readout--${readout.key}`}>{readout.text}</text>)}
         <line x1={CHART.left} x2={plotRight} y1={layout.volumeTop - separatorOffset} y2={layout.volumeTop - separatorOffset} className="interactive-candle-chart__separator" />
         {hasReportedVolume ? <>
           <text x={CHART.left} y={layout.volumeTop - paneLabelOffset} className="interactive-candle-chart__volume-label">{`VOL ${detailBar?.volume === null || detailBar?.volume === undefined ? '—' : formatQuantity(detailBar.volume)} ${detailBar?.volumeUnit ?? latest?.volumeUnit ?? ''}${activeIndicatorSet.has('volume_ma') ? ` · VOL MA(20) ${formatQuantity(indicatorValue(volumeMaValues) ?? Number.NaN)}` : ''}`}</text>

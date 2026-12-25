@@ -1,10 +1,28 @@
 import { ListOrdered, Rows3 } from 'lucide-react';
 import TickHistory from './TickHistory';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { MarketOrderBook, MarketTradeTape } from '../../services/marketApi';
+import type { MarketOrderBook, MarketTradePrint, MarketTradeTape } from '../../services/marketApi';
 
 const MIN_TRADE_ROW_HEIGHT = 18;
 const TRADE_TAPE_OVERSCAN = 3;
+
+type TapeAnchor = { trade: MarketTradePrint; index: number; fraction: number };
+
+function anchorIndex(trades: MarketTradePrint[], anchor: TapeAnchor) {
+  const matches = (row: MarketTradePrint) => row.sequence === anchor.trade.sequence && row.observed_at === anchor.trade.observed_at;
+  if (trades[anchor.index] && matches(trades[anchor.index])) return anchor.index;
+  const index = trades.findIndex(matches);
+  if (index >= 0) return index;
+  // The feed can evict old prints or renumber its recent window.
+  const time = Date.parse(anchor.trade.observed_at);
+  let nearest = 0;
+  let distance = Infinity;
+  trades.forEach((trade, i) => {
+    const delta = Math.abs(Date.parse(trade.observed_at) - time);
+    if (delta < distance) { nearest = i; distance = delta; }
+  });
+  return nearest;
+}
 
 type Props = {
   instrument: string;
@@ -71,12 +89,12 @@ export default function MarketDepthTapePanel({
   // provider-returned print in that page so the terminal tape can scroll.
   const trades = tradeTape?.trades ?? [];
   const tradeRowsRef = useRef<HTMLDivElement | null>(null);
-  const followingLatestRef = useRef(true);
-  const scrollIndexRef = useRef(0);
-  const tapeInstrumentRef = useRef<string | null>(null);
+  // The parent keys this panel by source and instrument. A null anchor means
+  // follow the latest print. Keep a manual anchor through temporary resizes.
+  const anchorRef = useRef<TapeAnchor | null>(null);
+  const restoredTop = useRef<number | null>(null);
   const [firstVisibleIndex, setFirstVisibleIndex] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const tapeInstrumentKey = tradeTape ? `${tradeTape.provider_id}:${tradeTape.instrument_id}` : null;
   const visibleRowCount = Math.max(1, Math.floor(viewportHeight / MIN_TRADE_ROW_HEIGHT));
   // Distribute the remaining pixels so a bottom-aligned tape has no cut-off first row.
   const rowHeight = viewportHeight / visibleRowCount || MIN_TRADE_ROW_HEIGHT;
@@ -86,7 +104,10 @@ export default function MarketDepthTapePanel({
   useLayoutEffect(() => {
     const rows = tradeRowsRef.current;
     if (!rows) return;
-    const measure = () => setViewportHeight(rows.clientHeight);
+    const measure = () => {
+      setViewportHeight(rows.clientHeight);
+      rows.parentElement?.style.setProperty('--tape-gutter', `${rows.offsetWidth - rows.clientWidth}px`);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(rows);
@@ -94,28 +115,29 @@ export default function MarketDepthTapePanel({
   }, [history, Boolean(trades.length)]);
 
   useLayoutEffect(() => {
-    if (tapeInstrumentRef.current !== tapeInstrumentKey) {
-      tapeInstrumentRef.current = tapeInstrumentKey;
-      followingLatestRef.current = true;
-    }
     const rows = tradeRowsRef.current;
     if (!rows) return;
-    rows.scrollTop = followingLatestRef.current ? rows.scrollHeight : scrollIndexRef.current * rowHeight;
+    const anchor = anchorRef.current;
+    rows.scrollTop = anchor ? (anchorIndex(trades, anchor) + anchor.fraction) * rowHeight : rows.scrollHeight;
+    restoredTop.current = rows.scrollTop;
     setFirstVisibleIndex(Math.floor(rows.scrollTop / rowHeight));
-  }, [history, tapeInstrumentKey, trades.length, tradeTape?.observed_at, rowHeight, viewportHeight]);
+  }, [history, tradeTape?.trades, rowHeight, viewportHeight]);
 
   const handleTapeScroll = () => {
     const rows = tradeRowsRef.current;
     // A resize can clamp scrollTop and fire a scroll event before the observer
     // commits the new row geometry. That is not a request to stop following.
-    if (!rows || rows.clientHeight !== viewportHeight) return;
-    scrollIndexRef.current = Math.max(0, rows.scrollTop / rowHeight);
-    setFirstVisibleIndex(Math.floor(scrollIndexRef.current));
-    followingLatestRef.current = rows.scrollHeight - rows.clientHeight - rows.scrollTop <= 2;
+    if (!rows || rows.clientHeight !== viewportHeight || rows.scrollTop === restoredTop.current) return;
+    restoredTop.current = null;
+    const position = Math.max(0, rows.scrollTop / rowHeight);
+    const index = Math.floor(position);
+    setFirstVisibleIndex(index);
+    anchorRef.current = rows.scrollHeight - rows.clientHeight - rows.scrollTop <= 2 || !trades[index]
+      ? null : { trade: trades[index], index, fraction: position - index };
   };
 
   return <div className="market-depth-tape-panel">
-    <section className="market-side-panel market-side-panel--depth" aria-label="实时盘口">
+    <section className="market-side-panel market-side-panel--depth" aria-label="实时盘口" tabIndex={0}>
       <header>
         <span><ListOrdered size={14} /> 盘口</span>
         <small className={orderBook?.snapshot_status === 'LAST_VALID_SNAPSHOT' ? 'is-snapshot' : ''}>{statusLabel(orderBook?.snapshot_status, orderBookLoading)}</small>

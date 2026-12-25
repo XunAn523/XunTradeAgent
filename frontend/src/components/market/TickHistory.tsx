@@ -58,7 +58,7 @@ export default function TickHistory({ source, instrument, initial }: {
     <div className="tick-caption">{trade ? '公开成交明细 · 可能聚合或缺失' : '买一卖一采样 · 非成交'}
       {rows.length > 0 && ' · ' + date.format(rows[0].time_ms)}</div>
     {!rows.length ? <p className="market-side-panel__state">{missing}</p> :
-      <div className="tick-scroll"><table><thead><tr><th>时间</th>
+      <div className="tick-scroll" tabIndex={0} role="region" aria-label={trade ? '成交 Tick 历史' : '报价 Tick 历史'}><table><thead><tr><th>时间</th>
         {trade ? <><th>价格</th><th>数量</th><th>方向</th></> : <><th className="tick-bid">买一</th><th className="tick-ask">卖一</th><th>最新</th></>}
       </tr></thead><tbody>
         {rows.map((row, i) => <tr key={i} title={date.format(row.time_ms) + ' ' + clock.format(row.time_ms)}>
