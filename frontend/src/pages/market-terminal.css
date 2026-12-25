@@ -3,14 +3,14 @@
   min-height: 100vh;
   margin: 0;
   padding: 0;
-  background: #050505;
+  background: var(--day-page, #050505);
 }
 
 .market-header {
   min-height: 42px !important;
   padding: 5px 12px !important;
   border-bottom: 1px solid var(--color-border-muted);
-  background: #0d0f12;
+  background: var(--day-panel, #0d0f12);
 }
 
 .market-header .eyebrow {
@@ -19,7 +19,7 @@
 
 .market-header h2 {
   margin: 0 !important;
-  color: #edf3ff;
+  color: var(--day-ink, #edf3ff);
   font-size: 14px !important;
   letter-spacing: .02em;
 }
@@ -131,14 +131,14 @@
   min-height: 34px;
   padding: 3px 8px;
   border-bottom: 1px solid var(--color-border-muted);
-  background: #0a0c0f;
+  background: var(--day-panel, #0a0c0f);
   scrollbar-width: thin;
 }
 
 .interactive-candle-chart__indicator-panel > span {
   flex: none;
   margin-right: 3px;
-  color: #7c8798;
+  color: var(--day-muted, #7c8798);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9px;
   font-weight: 800;
@@ -149,10 +149,10 @@
   min-height: 24px;
   flex: none;
   padding: 0 7px;
-  border: 1px solid #293243;
+  border: 1px solid var(--day-rule, #293243);
   border-radius: 0;
-  background: #07090c;
-  color: #aeb8c7;
+  background: var(--day-panel, #07090c);
+  color: var(--day-body, #aeb8c7);
   cursor: pointer;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9px;
@@ -160,14 +160,14 @@
 
 .interactive-candle-chart__indicator-panel button:hover,
 .interactive-candle-chart__indicator-panel button.is-active {
-  border-color: #6385c0;
-  background: rgba(99, 133, 192, .16);
-  color: #e8edf6;
+  border-color: var(--day-focus-line, #6385c0);
+  background: var(--day-tint, rgba(99, 133, 192, .16));
+  color: var(--day-ink, #e8edf6);
 }
 
 .interactive-candle-chart__indicator-panel button:disabled {
-  border-color: #20252d;
-  color: #5f6875;
+  border-color: var(--day-rule, #20252d);
+  color: var(--day-muted, #5f6875);
   cursor: not-allowed;
 }
 
@@ -176,7 +176,7 @@
 }
 
 .interactive-candle-chart__sub-grid {
-  stroke: rgba(147, 156, 170, .16);
+  stroke: var(--day-rule, rgba(147, 156, 170, .16));
   stroke-width: 1px;
   stroke-dasharray: 1 3;
   vector-effect: non-scaling-stroke;
@@ -207,26 +207,26 @@
   stroke-linejoin: miter;
 }
 
-.interactive-candle-chart__indicator-ema { stroke: #7f9bca; }
-.interactive-candle-chart__indicator-ma5 { stroke: #f1c96b; }
-.interactive-candle-chart__indicator-ma10 { stroke: #40c7cf; }
-.interactive-candle-chart__indicator-ma20 { stroke: #9eb7e5; }
-.interactive-candle-chart__indicator-ma30 { stroke: #d18de6; }
-.interactive-candle-chart__indicator-ma60 { stroke: #f16868; }
-.interactive-candle-chart__indicator-bollinger { stroke: rgba(163, 125, 221, .82); stroke-dasharray: 3 2; }
-.interactive-candle-chart__indicator-bollinger-middle { stroke: #a37ddd; }
-.interactive-candle-chart__indicator-vwap { stroke: #40c7cf; }
-.interactive-candle-chart__indicator-volume-ma { stroke: #f1c96b; stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.interactive-candle-chart__indicator-sar { fill: #f1c96b; }
-.interactive-candle-chart__histogram.is-up { fill: rgba(15, 237, 190, .55); }
-.interactive-candle-chart__histogram.is-down { fill: rgba(241, 104, 104, .55); }
-.interactive-candle-chart__indicator-macd { stroke: #7f9bca; }
-.interactive-candle-chart__indicator-signal { stroke: #f1c96b; }
-.interactive-candle-chart__indicator-rsi { stroke: #a37ddd; }
-.interactive-candle-chart__indicator-k { stroke: #f1c96b; }
-.interactive-candle-chart__indicator-d { stroke: #7f9bca; }
-.interactive-candle-chart__indicator-j { stroke: #f16868; }
-.interactive-candle-chart__indicator-atr { stroke: #40c7cf; }
+.interactive-candle-chart__indicator-ema { stroke: var(--day-line, #7f9bca); }
+.interactive-candle-chart__indicator-ma5 { stroke: var(--day-caution, #f1c96b); }
+.interactive-candle-chart__indicator-ma10 { stroke: var(--day-cyan, #40c7cf); }
+.interactive-candle-chart__indicator-ma20 { stroke: var(--day-line, #9eb7e5); }
+.interactive-candle-chart__indicator-ma30 { stroke: var(--day-purple, #d18de6); }
+.interactive-candle-chart__indicator-ma60 { stroke: var(--day-negative, #f16868); }
+.interactive-candle-chart__indicator-bollinger { stroke: var(--day-purple, rgba(163, 125, 221, .82)); stroke-dasharray: 3 2; }
+.interactive-candle-chart__indicator-bollinger-middle { stroke: var(--day-purple, #a37ddd); }
+.interactive-candle-chart__indicator-vwap { stroke: var(--day-cyan, #40c7cf); }
+.interactive-candle-chart__indicator-volume-ma { stroke: var(--day-caution, #f1c96b); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.interactive-candle-chart__indicator-sar { fill: var(--day-caution, #f1c96b); }
+.interactive-candle-chart__histogram.is-up { fill: var(--day-positive, rgba(15, 237, 190, .55)); }
+.interactive-candle-chart__histogram.is-down { fill: var(--day-negative, rgba(241, 104, 104, .55)); }
+.interactive-candle-chart__indicator-macd { stroke: var(--day-line, #7f9bca); }
+.interactive-candle-chart__indicator-signal { stroke: var(--day-caution, #f1c96b); }
+.interactive-candle-chart__indicator-rsi { stroke: var(--day-purple, #a37ddd); }
+.interactive-candle-chart__indicator-k { stroke: var(--day-caution, #f1c96b); }
+.interactive-candle-chart__indicator-d { stroke: var(--day-line, #7f9bca); }
+.interactive-candle-chart__indicator-j { stroke: var(--day-negative, #f16868); }
+.interactive-candle-chart__indicator-atr { stroke: var(--day-cyan, #40c7cf); }
 
 .market-chart-meta {
   min-height: 28px;
@@ -364,7 +364,7 @@
 }
 
 .interactive-candle-chart__volume-grid {
-  stroke: rgba(147, 156, 170, .16);
+  stroke: var(--day-rule, rgba(147, 156, 170, .16));
   stroke-width: 1px;
   stroke-dasharray: 1 3;
   vector-effect: non-scaling-stroke;
@@ -384,7 +384,7 @@
 }
 
 .interactive-candle-chart__volume-label {
-  fill: #c8d4e8;
+  fill: var(--day-line, #c8d4e8);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
@@ -392,7 +392,7 @@
 .interactive-candle-chart__indicator-readout,
 .interactive-candle-chart__indicator-pane-label {
   paint-order: stroke;
-  stroke: #000;
+  stroke: var(--day-rule, #000);
   stroke-width: 2px;
   stroke-linejoin: miter;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -401,19 +401,19 @@
   pointer-events: none;
 }
 
-.interactive-candle-chart__indicator-readout--ema { fill: #9eb7e5; }
-.interactive-candle-chart__indicator-readout--ma5 { fill: #f4d27d; }
-.interactive-candle-chart__indicator-readout--ma10 { fill: #7bd8d2; }
-.interactive-candle-chart__indicator-readout--ma20 { fill: #b6c6ec; }
-.interactive-candle-chart__indicator-readout--ma30 { fill: #d9a5e9; }
-.interactive-candle-chart__indicator-readout--ma60 { fill: #f19898; }
-.interactive-candle-chart__indicator-readout--bollinger { fill: #c9afe9; }
-.interactive-candle-chart__indicator-readout--vwap { fill: #75dce0; }
-.interactive-candle-chart__indicator-readout--sar { fill: #f4d27d; }
-.interactive-candle-chart__indicator-pane-label { fill: #c8d4e8; }
+.interactive-candle-chart__indicator-readout--ema { fill: var(--day-line, #9eb7e5); }
+.interactive-candle-chart__indicator-readout--ma5 { fill: var(--day-caution, #f4d27d); }
+.interactive-candle-chart__indicator-readout--ma10 { fill: var(--day-positive, #7bd8d2); }
+.interactive-candle-chart__indicator-readout--ma20 { fill: var(--day-line, #b6c6ec); }
+.interactive-candle-chart__indicator-readout--ma30 { fill: var(--day-purple, #d9a5e9); }
+.interactive-candle-chart__indicator-readout--ma60 { fill: var(--day-negative, #f19898); }
+.interactive-candle-chart__indicator-readout--bollinger { fill: var(--day-purple, #c9afe9); }
+.interactive-candle-chart__indicator-readout--vwap { fill: var(--day-cyan, #75dce0); }
+.interactive-candle-chart__indicator-readout--sar { fill: var(--day-caution, #f4d27d); }
+.interactive-candle-chart__indicator-pane-label { fill: var(--day-line, #c8d4e8); }
 
 .interactive-candle-chart__readout span:nth-child(6) b {
-  color: #e8edf6;
+  color: var(--day-ink, #e8edf6);
   font-weight: 700;
 }
 

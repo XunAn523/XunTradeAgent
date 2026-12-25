@@ -13,6 +13,7 @@ import './pages/strategy.css';
 import './design-system/tokens.css';
 import './styles/globals.css';
 import './styles/terminal-theme.css';
+import './styles/daylight.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

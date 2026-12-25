@@ -163,12 +163,12 @@ function TerminalChart({ bars, symbol, chartZoom, stopLoss, crosshair }: {
     {visible.map((bar, index) => {
       const candleX = pad.left + step * index + step / 2;
       const up = bar.close >= bar.open;
-      const color = up ? '#0fedbe' : '#ff383c';
+      const color = up ? 'var(--chart-up)' : 'var(--chart-down)';
       const top = y(Math.max(bar.open, bar.close));
       const bottom = y(Math.min(bar.open, bar.close));
       return <g key={`${bar.openTime}-${index}`}><line x1={candleX} x2={candleX} y1={y(bar.high)} y2={y(bar.low)} stroke={color} strokeWidth="1.4" /><rect x={candleX - Math.max(2.5, step * .25)} y={top} width={Math.max(4, step * .5)} height={Math.max(2, bottom - top)} fill={color} /></g>;
     })}
-    <polyline points={maPoints} fill="none" stroke="#7f9bca" strokeWidth="2" strokeLinejoin="round" />
+    <polyline points={maPoints} fill="none" stroke="var(--chart-average)" strokeWidth="2" strokeLinejoin="round" />
     <line x1={pad.left} x2={width - pad.right} y1={y(latest)} y2={y(latest)} className="terminal-chart__quote-line" />
     <rect x={width - pad.right + 4} y={y(latest) - 11} width="62" height="21" className="terminal-chart__quote-box" /><text x={width - pad.right + 35} y={y(latest) + 4} textAnchor="middle" className="terminal-chart__quote-text">{latest.toFixed(latestPrecision)}</text>
     {stopLoss !== null && <><line x1={pad.left} x2={width - pad.right} y1={y(stopLoss)} y2={y(stopLoss)} className="terminal-chart__stop-line" /><text x={pad.left + 8} y={y(stopLoss) - 7} className="terminal-chart__stop-text">SL · {formatPrice(stopLoss)}</text></>}

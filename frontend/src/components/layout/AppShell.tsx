@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useState } from 'react';
-import { BarChart3, Bot, ChartNoAxesCombined, FlaskConical, LayoutGrid, MoreHorizontal, Star, TrendingUp, Workflow } from 'lucide-react';
+import { BarChart3, Bot, ChartNoAxesCombined, FlaskConical, LayoutGrid, Moon, MoreHorizontal, Star, Sun, TrendingUp, Workflow } from 'lucide-react';
+import { applyTheme, currentTheme, ThemeContext } from '../../design-system/theme';
 import { NavLink } from 'react-router-dom';
 import './AppShell.css';
 
@@ -21,12 +22,24 @@ const navigation = [
 
 export default function AppShell({ children }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState(currentTheme);
+  const light = theme === 'light';
+  const switchLabel = light ? '切换到夜间模式' : '切换到日间模式';
+  const switchTheme = () => {
+    const next = light ? 'dark' : 'light';
+    applyTheme(next);
+    setTheme(next);
+  };
   const shellClassName = 'app-shell app-shell--workspace-collapsed app-shell--context-collapsed';
 
   return (
     <div className={shellClassName}>
       <aside className="reference-rail" aria-label="主导航">
         <div className="reference-logo" aria-label="XunTrade Agent">XT</div>
+        <button className="theme-toggle" type="button" aria-label={switchLabel} title={switchLabel} onClick={switchTheme}>
+          {light ? <Moon size={18} /> : <Sun size={18} />}
+          <span>{light ? '夜间模式' : '日间模式'}</span>
+        </button>
         <nav className="reference-nav">
           {navigation.map(({ to, label, icon: Icon, group, mobilePrimary }, index) => (
             <Fragment key={to}>
@@ -52,7 +65,7 @@ export default function AppShell({ children }: AppShellProps) {
 
       <main className="app-main app-main--full">
         {import.meta.env.VITE_PAPER_SYNTHETIC_DATA === '1' && <p role="status" className="synthetic-data-banner">模拟数据 · 自有合成行情 · 仅 Paper 稳定性验证，结果不代表真实市场表现</p>}
-        {children}
+        <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>
       </main>
     </div>
   );

@@ -1,4 +1,5 @@
-import { memo, useLayoutEffect, useRef } from 'react';
+import { memo, useContext, useLayoutEffect, useRef } from 'react';
+import { ThemeContext } from '../../design-system/theme';
 import type { PriceBar } from './priceBars';
 
 type Pane = { top: number; height: number; min: number; max: number; values: number[] };
@@ -10,6 +11,7 @@ type Props = { bars: PriceBar[]; start: number; step: number; candleWidth: numbe
 /** Paint every original visible observation in order; SVG retains axes and hit testing. */
 function CandlestickPaint(props: Props) {
   const reference = useRef<HTMLCanvasElement>(null);
+  const theme = useContext(ThemeContext);
   useLayoutEffect(() => {
     const canvas = reference.current;
     if (!canvas) return;
@@ -24,7 +26,8 @@ function CandlestickPaint(props: Props) {
     context.setTransform(width / 1000, 0, 0, height / props.height, 0, 0);
     context.lineWidth = 1000 / rect.width;
     const styles = getComputedStyle(canvas);
-    const profit = styles.getPropertyValue('--color-profit').trim(), loss = styles.getPropertyValue('--color-loss').trim();
+    const profit = styles.getPropertyValue('--chart-up').trim(), loss = styles.getPropertyValue('--chart-down').trim();
+    const sar = styles.getPropertyValue('--chart-sar').trim();
     const xFor = (index: number) => 8 + (index - props.start + .5) * props.step;
     const yFor = (price: number) => props.priceTop + (props.priceMax - price) / (props.priceMax - props.priceMin) * props.priceHeight;
     const clip = (top: number, height: number, draw: () => void) => {
@@ -51,7 +54,7 @@ function CandlestickPaint(props: Props) {
       flush();
       if (props.sar) for (const bar of props.bars) {
         const value = props.sar[bar.index];
-        if (Number.isFinite(value)) { context.fillStyle = '#f1c96b';context.fillRect(xFor(bar.index) - 1.5, yFor(value) - 1.5, 3, 3); }
+        if (Number.isFinite(value)) { context.fillStyle = sar;context.fillRect(xFor(bar.index) - 1.5, yFor(value) - 1.5, 3, 3); }
       }
     });
     clip(props.volumeTop, props.volumeHeight, () => {
@@ -77,7 +80,7 @@ function CandlestickPaint(props: Props) {
         }
       });
     }
-  }, [props]);
+  }, [props, theme]);
   return <foreignObject x="0" y="0" width="1000" height={props.height} pointerEvents="none">
     <canvas ref={reference} aria-hidden="true" className="interactive-candle-chart__paint" style={{ display: 'block', width: 1000, height: props.height }} />
   </foreignObject>;

@@ -1,5 +1,7 @@
 # XunTradeAgent Frontend
 
+首次打开使用日间主题。点击侧栏 XT 下方或手机底栏右侧的月亮、太阳按钮切换，浏览器记住上次选择。查看[本机访问、主题配色与验收步骤](../docs/operations/local-daylight.md)。
+
 此前端工作区提供 XunTradeAgent 的行情、自选、Agent 研究、因子、策略、回测和 Paper 界面。F1 模板研究、独立报告、指定修订发布、因子引用及版本回测已接通；受控 CN 日频自动 Paper 闭环已通过真实完整链路，默认开关仍关闭。可用性取决于后端配置、来源用途及账户批准，见[联合验收](../docs/development/optimization/acceptance/joint-acceptance.md)。
 
 策略页提供单次研究评估，输入指定发布修订、快照和模拟持仓后显示实际结果、固定因子上下文或不可计算原因；支持按运行 ID 读取历史。

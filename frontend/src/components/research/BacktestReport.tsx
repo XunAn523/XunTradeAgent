@@ -24,7 +24,7 @@ export default function BacktestReport({ report, hash, runId }: { report: Replay
   const [downloadError, setDownloadError] = useState('');
   const downloadController = useRef<AbortController | null>(null);
   useEffect(() => () => downloadController.current?.abort(), []);
-  const series = useMemo(() => [{ id: 'equity', label: '资金权益', values: report.equity_curve, color: '#0fedbe' }], [report.equity_curve]);
+  const series = useMemo(() => [{ id: 'equity', label: '资金权益', values: report.equity_curve, color: 'var(--color-profit)' }], [report.equity_curve]);
   const download = async () => {
     const controller = new AbortController(); downloadController.current?.abort(); downloadController.current = controller;
     setDownloading(true); setDownloadError('');

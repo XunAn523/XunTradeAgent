@@ -11,7 +11,7 @@ function TrialInspection({ runId, sequence }: { runId: string; sequence: number 
     {data.error && <p role="alert" className="research-error">{data.error}</p>}
     {data.value && <><p>{data.value.formula} · {data.value.status} · {data.value.reason}</p><details><summary>选择协议、冻结映射和重复证据</summary><pre>{JSON.stringify({ definition: data.value.definition, selection: data.value.selection, duplicate_comparisons: data.value.duplicate_comparisons }, null, 2)}</pre></details>
       <button disabled={series} onClick={() => setSeries(true)}>加载搜索段原始值曲线</button>
-      {data.value.values && <><p>训练与选择验证前缀的因子原始值，不包含最终留出；无效位置保留为空隙，不填零。</p><div className="research-curve"><AxisSeriesChart series={[{ id: 'raw', label: '搜索段原始值', color: '#73b9ff', values: data.value.values.map((value, index) => data.value?.valid_mask?.[index] ? value : null) }]} xAxisLabel="快照 K 线序号" yAxisLabel="原始因子值" ariaLabel="搜索段因子原始值曲线" emptyText="没有足够的有效值" /></div></>}
+      {data.value.values && <><p>训练与选择验证前缀的因子原始值，不包含最终留出；无效位置保留为空隙，不填零。</p><div className="research-curve"><AxisSeriesChart series={[{ id: 'raw', label: '搜索段原始值', color: 'var(--chart-series)', values: data.value.values.map((value, index) => data.value?.valid_mask?.[index] ? value : null) }]} xAxisLabel="快照 K 线序号" yAxisLabel="原始因子值" ariaLabel="搜索段因子原始值曲线" emptyText="没有足够的有效值" /></div></>}
     </>}
   </div>;
 }
