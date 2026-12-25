@@ -11,13 +11,46 @@ PROVIDERS = {"eastmoney_public": "东方财富", "tencent_cn_public": "腾讯财
              "tencent_us_public": "腾讯财经美股", "sina_public": "新浪财经"}
 SIDES = {"SELL": "卖", "BUY": "买", "NEUTRAL": "中性", "UNKNOWN": "未知"}
 CN = timezone(timedelta(hours=8))
+GUIDE_TOPIC = re.compile(
+    r"知识库|手册|工作流|条流程|双流程|闭环|收盘|对账|回测|回撤|因子|行情|选股|风险|准入|诊断|策略|归因|消融|"
+    r"成交|报价|逐笔|样本外|留出|过拟合|未来函数|泄漏|时点|数据中台|数据质量|采集|爬虫|投递|"
+    r"积压|重启|断连|幂等|权重|模拟|实盘|止盈|止损|开仓|平仓|人工确认|自动政策|"
+    r"\b(?:pa|no_trade|paper|pit|f2|tick[s]?|kafka|backtest|factor)\b", re.I | re.ASCII)
+EXPLAIN = re.compile(r"解释|说明|介绍|概念|区别|什么|为何|为什么|如何|怎么|原则|要求|规则|标准|流程|分流|方法|知识库|手册")
+CURRENT = re.compile(r"自选|最近|最新|我的|今天|昨日|上次|这次|本次|当前|列出|查询|查看|[0-9]{6}")
+
+
+def plan(question, selected, history, symbol=""):
+    if selected != "auto":
+        return [selected]
+    if guide_followup(question, history):
+        return ["knowledge"]
+    if not GUIDE_TOPIC.search(question):
+        return _structured_plan(question, history)
+    structured = _structured_plan(question, history)
+    if EXPLAIN.search(question):
+        # Methodology questions must not pull a user's recent records without a data intent.
+        if not (symbol or CURRENT.search(question)):
+            return ["knowledge"]
+        return [*structured, "knowledge"]
+    if not structured or (not CURRENT.search(question) and re.search(
+            r"\b(?:PA|PIT|NO_TRADE|Paper|Kafka)\b|归因|消融|合成|工作流|因子挖掘|收盘对账|回测流程",
+            question, re.I | re.ASCII)):
+        return ["knowledge"]
+    return structured
+
+
+def guide_followup(question, history):
+    if not history or not re.fullmatch(r"(?:它呢|然后呢|为什么|继续|展开|具体|详细|再详细)(?:说说|解释|讲讲|一点|呢)?[？?。]?", question):
+        return False
+    return any(s["tool"] == "knowledge" and s.get("status") == "ok" for s in history[-1]["sources"])
+
+
 SYMBOL = re.compile(r"(?<![A-Za-z0-9])(?:\d{6}|[A-Z]{1,3}\d{1,4}|[A-Za-z]{1,6})(?![A-Za-z0-9])")
 DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b", re.ASCII)
 
 
-def plan(question, selected, history):
-    if selected != "auto":
-        return [selected]
+def _structured_plan(question, history):
     intents = {"watchlist": r"自选|关注列表|watchlist", "factors": r"因子|factor",
                "backtests": r"回测|backtest", "ticks": r"tick|逐笔|报价|盘口|买一|卖一|成交明细",
                "market": r"行情|价格|股价|走势|收盘|开盘|日线|K线|涨跌|最新价"}

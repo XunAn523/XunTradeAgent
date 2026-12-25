@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUp, ArrowUpRight, ChartCandlestick, Check, ChevronDown, FlaskConical,
+import { ArrowUp, ArrowUpRight, BookOpen, ChartCandlestick, Check, ChevronDown, FlaskConical,
   History, ListChecks, LoaderCircle, PanelLeft, Plus, RefreshCw, SlidersHorizontal, Sparkles,
   Square, Star, X } from 'lucide-react';
 import { ask, history, listThreads, type ChatTool, type Citation, type Folder, type Thread, type Turn } from '../services/chat';
@@ -12,9 +12,11 @@ const suggestions = [
   [Star, '我的自选里有哪些标的？', 'watchlist'],
   [FlaskConical, '哪些因子已经通过验证？', 'factors'],
   [History, '列出最近的策略回测', 'backtests'],
+  [BookOpen, '成交 Tick 和报价 Tick 有什么区别？', 'knowledge'],
+  [ListChecks, '回测结果如何归因并改进因子？', 'knowledge'],
 ] as const;
 const tools: [ChatTool, string][] = [
-  ['auto', '自动选择'], ['market', '行情'], ['ticks', 'Tick'],
+  ['auto', '自动选择'], ['knowledge', '知识库'], ['market', '行情'], ['ticks', 'Tick'],
   ['watchlist', '自选'], ['factors', '因子'], ['backtests', '回测'],
 ];
 
@@ -24,7 +26,7 @@ function Source({ item, index }: { item: Citation; index: number }) {
       {item.status === 'ok' ? <Check size={14} /> : <span>{item.status === 'empty' ? '暂无数据' : '未完成'}</span>}
       <ChevronDown size={13} /></summary>
     <div><p>{item.summary}</p>
-      <Link to={item.path}>[{index + 1}] 打开{item.label} <ArrowUpRight size={12} /></Link>
+      <Link to={item.path}>[{index + 1}] {item.tool === 'knowledge' ? '查看关联页面' : '打开' + item.label} <ArrowUpRight size={12} /></Link>
       {item.checked && <time>查询于 {new Date(item.checked).toLocaleString('zh-CN')}</time>}
     </div>
   </details>;
@@ -218,7 +220,7 @@ export default function ChatPage() {
   }
 
   const editor = <div className="chat-editor">
-    <textarea ref={composer} rows={2} aria-label="输入问题" aria-describedby="chat-notice" placeholder="问行情、逐笔明细、因子或回测…" maxLength={3000}
+    <textarea ref={composer} rows={2} aria-label="输入问题" aria-describedby="chat-notice" placeholder="问行情、逐笔明细、因子、回测或知识库…" maxLength={3000}
       value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
       }} />

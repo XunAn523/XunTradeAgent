@@ -2,7 +2,7 @@ import { fetchResponse, requestJson } from './http';
 
 export type Folder = { id: string; name: string };
 export type Thread = { id: string; title: string; folder_id: string | null; updated_at: string };
-export type ChatTool = 'auto' | 'market' | 'ticks' | 'watchlist' | 'factors' | 'backtests';
+export type ChatTool = 'auto' | 'market' | 'ticks' | 'watchlist' | 'factors' | 'backtests' | 'knowledge';
 export type Citation = { tool: string; label: string; source: string; path: string; summary: string;
   status: 'ok' | 'empty' | 'failed'; checked?: string };
 export type Turn = { id: string; question: string; answer: string; sources: Citation[]; engine: 'openai' | 'local';

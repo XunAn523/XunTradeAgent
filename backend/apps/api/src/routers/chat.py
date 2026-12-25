@@ -11,7 +11,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from platforms.agent_trading_hub.adapters.llm import chat_stream
-from platforms.agent_trading_hub.application.chat_queries import TOOLS, plan, query, resolve
+from platforms.agent_trading_hub.adapters.repositories.chat_knowledge import search
+from platforms.agent_trading_hub.application.chat_knowledge import citations
+from platforms.agent_trading_hub.application.chat_queries import TOOLS, guide_followup, plan, query, resolve
 
 router = APIRouter(prefix="/v1/chat", tags=["research-chat"])
 
@@ -21,7 +23,7 @@ class Question(BaseModel):
     thread_id: UUID | None = None
     question: str = Field(min_length=1, max_length=3000)
     symbol: str = Field(default="", max_length=32)
-    tool: Literal["auto", "watchlist", "market", "ticks", "factors", "backtests"] = "auto"
+    tool: Literal["auto", "watchlist", "market", "ticks", "factors", "backtests", "knowledge"] = "auto"
     # Old clients omitted the engine to request a free local response.
     # Require explicit intent before sending a question to any provider.
     engine: Literal["openai"]
@@ -132,13 +134,26 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
         try:
             yield event("start", thread=str(thread), id=str(turn))
             async with asyncio.timeout(100):
-                tools = plan(payload.question, payload.tool, past)
+                tools = plan(payload.question, payload.tool, past, payload.symbol)
                 target = None
                 state = request.app.state
                 if set(tools) & {"market", "ticks"}:
                     target = await resolve(store, payload.question, payload.symbol, past,
                                            await state.market_services.watchlist.list_items())
                 for tool in tools:
+                    if tool == "knowledge":
+                        yield event("tool", label="知识库")
+                        question = past[-1]["question"] if guide_followup(payload.question, past) else payload.question
+                        try:
+                            evidence = citations(await search(await store.pool(), question))
+                        except Exception:
+                            evidence = [{"tool": "knowledge", "label": "知识库", "path": "/workflows",
+                                         "source": "研究手册", "status": "failed",
+                                         "summary": "知识索引不可用，无法核实项目规则。请明确说明这一限制。"}]
+                        sources.extend(evidence)
+                        for item in evidence:
+                            yield event("source", source=item)
+                        continue
                     label, path = TOOLS[tool]
                     yield event("tool", label=label)
                     try:
