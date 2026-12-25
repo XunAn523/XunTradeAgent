@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { validWorkflowId, workflowReviewUrl } from '../services/workflowApi';
 import { useSerialPolling } from '../hooks/useSerialPolling';
 import { paCapabilities, paAccounts, paList, paDetail, paAccount, paStart, paApprove, paEdit, paControl, paCancelOrder,
   type PAAccount, type PAPolicy, type PAItem, type PADetail } from '../services/paWorkflowApi';
@@ -59,6 +61,8 @@ export default function PAWorkflowPanel({compact=false}:{compact?:boolean}) {
     {error&&<p role="alert" className="pa-error">{reasons[error]??error}</p>}{notice&&<p role="status">{notice}</p>}
     <PAManagementPanel runId={active} accountId={account} onChanged={()=>reload()}/>
     <div className="pa-controls"><label>最近活动<select aria-label="PA 活动" value={active} onChange={e=>setActive(e.target.value)}><option value="">尚无活动</option>{items.map(r=><option key={r.request_id} value={r.request_id}>{r.request.instrument_id.slice(-6)} · {states[r.state]??r.state} · {r.request_id.slice(-8)}</option>)}</select></label>{state&&<strong data-testid="pa-state">{states[state]??state}</strong>}{reason&&<span data-testid="pa-reason">{reasons[reason]??reason}</span>}</div>
+    {detail?.run && detail.request.request_id === active && validWorkflowId(active) &&
+      <Link className="pa-review-link" to={workflowReviewUrl('PA', active)}>问答复盘 · PA</Link>}
     {detail?.range_delivery&&<p>数据中台：{detail.range_delivery.state} · 投影 {detail.range_delivery.projection_state??'等待'}{detail.range_delivery.reason?` · ${detail.range_delivery.reason}`:''}</p>}
     {plan&&current&&detail&&<article className="pa-plan" aria-label="PA 最终计划"><strong>{actions[plan.action]??plan.action} · 版本 {current.revision} · {current.origin==='HUMAN_EDIT'?'人工修改':'PA 原始计划'}</strong>
       <p>数量 {plan.quantity} · 参考价 {plan.reference_price} · 止损 {plan.stop_loss_price??'—'} · 止盈 {plan.take_profit_price??'—'} · 有效至 {new Date(plan.valid_until).toLocaleString()}</p>

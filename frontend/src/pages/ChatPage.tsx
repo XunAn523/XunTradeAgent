@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowUp, ArrowUpRight, BookOpen, ChartCandlestick, Check, ChevronDown, FlaskConical,
   History, ListChecks, LoaderCircle, PanelLeft, Plus, RefreshCw, SlidersHorizontal, Sparkles,
   Square, Star, X } from 'lucide-react';
 import { ask, history, listThreads, type ChatTool, type Citation, type Folder, type Thread, type Turn } from '../services/chat';
+import { validWorkflowId, type ReviewFlow } from '../services/workflowApi';
 import ChatLibrary from './ChatLibrary';
 import './ChatPage.css';
 
@@ -16,7 +17,7 @@ const suggestions = [
   [ListChecks, '回测结果如何归因并改进因子？', 'knowledge'],
 ] as const;
 const tools: [ChatTool, string][] = [
-  ['auto', '自动选择'], ['knowledge', '知识库'], ['market', '行情'], ['ticks', 'Tick'],
+  ['auto', '自动选择'], ['memory', '运行复盘'], ['knowledge', '知识库'], ['market', '行情'], ['ticks', 'Tick'],
   ['watchlist', '自选'], ['factors', '因子'], ['backtests', '回测'],
 ];
 
@@ -46,6 +47,9 @@ function Message({ turn }: { turn: Turn }) {
 }
 
 export default function ChatPage() {
+  const [params, setParams] = useSearchParams();
+  const [flow, setFlow] = useState<ReviewFlow>('A');
+  const [runId, setRunId] = useState('');
   const [threads, setThreads] = useState<Thread[]>([]);
   const [model, setModel] = useState<string | null>(null);
   const [reading, setReading] = useState(true);
@@ -73,7 +77,27 @@ export default function ChatPage() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const welcome = !messages.length && !loading;
-  const canSend = Boolean(model && input.trim() && !reading && !busy && !loading);
+  const reviewing = tool === 'memory';
+  const validRun = validWorkflowId(runId.trim());
+  const canSend = Boolean(model && input.trim() && !reading && !busy && !loading && (!reviewing || validRun));
+
+  // A deep link only selects the source. No question, lookup or model call
+  // is initiated until the user explicitly sends a message.
+  useEffect(() => {
+    const requested = params.get('flow');
+    if (requested !== 'A' && requested !== 'PA') return;
+    setTool('memory');
+    setFlow(requested);
+    setRunId(params.get('run_id') ?? '');
+  }, [params]);
+
+  function clearReviewLink() {
+    if (!params.has('flow') && !params.has('run_id')) return;
+    const next = new URLSearchParams(params);
+    next.delete('flow');
+    next.delete('run_id');
+    setParams(next, { replace: true });
+  }
 
   // The desktop preference and the temporary overlay have independent lifetimes.
   useEffect(() => {
@@ -177,6 +201,7 @@ export default function ChatPage() {
     const current = new AbortController();
     abort.current = current;
     setActive(id); setError(''); setMessages([]); setInput(''); setSymbol(''); setTool('auto');
+    setRunId(''); setFlow('A'); clearReviewLink();
     setLoading(Boolean(id)); follow.current = true;
     if (!wide && drawer) closeDrawer();
     if (!id) { composer.current?.focus(); return; }
@@ -200,7 +225,8 @@ export default function ChatPage() {
       setMessages(prev => [...prev.slice(0, -1), fn(prev[prev.length - 1])]);
     }
     try {
-      await ask({ question, thread_id: active, tool, engine: 'openai', symbol }, current.signal, event => {
+      const context = tool === 'memory' ? { tool, flow, run_id: runId.trim() } as const : { tool, symbol } as const;
+      await ask({ question, thread_id: active, engine: 'openai', ...context }, current.signal, event => {
         if (event.type === 'start') {
           setActive(event.thread);
           change(t => ({ ...t, id: event.id }));
@@ -220,14 +246,35 @@ export default function ChatPage() {
   }
 
   const editor = <div className="chat-editor">
-    <textarea ref={composer} rows={2} aria-label="输入问题" aria-describedby="chat-notice" placeholder="问行情、逐笔明细、因子、回测或知识库…" maxLength={3000}
+    {reviewing && <div className="chat-review">
+      <label>复盘流程<select aria-label="复盘流程" value={flow} disabled={busy} onChange={event => {
+        setFlow(event.target.value as ReviewFlow); setRunId(''); clearReviewLink();
+      }}>
+        <option value="A">A · 量化研究</option>
+        <option value="PA">PA · Agent 分析</option>
+      </select></label>
+      <label>运行 UUID<input aria-label="运行 UUID" aria-describedby="chat-review-hint" value={runId}
+        disabled={busy} aria-invalid={Boolean(runId && !validRun)} spellCheck={false}
+        autoComplete="off" placeholder="粘贴该流程的运行 UUID" onChange={event => {
+          setRunId(event.target.value); clearReviewLink();
+        }} /></label>
+      <p id="chat-review-hint" role="status">
+        {runId && !validRun && <strong>请输入有效的运行 UUID。</strong>}
+        只读取所选运行的脱敏摘要。发送后才请求模型。
+      </p>
+    </div>}
+    <textarea ref={composer} rows={2} aria-label="输入问题" aria-describedby="chat-notice"
+      placeholder={reviewing ? '这次运行进展如何？下一步需要检查什么？' : '问行情、逐笔明细、因子、回测或知识库…'} maxLength={3000}
       value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
       }} />
     <div className="chat-controls">
-      <label><SlidersHorizontal size={14} /><select aria-label="选择工具" value={tool} onChange={e => setTool(e.target.value as ChatTool)}>
+      <label><SlidersHorizontal size={14} /><select aria-label="选择工具" value={tool} disabled={busy} onChange={e => {
+        setTool(e.target.value as ChatTool);
+        if (reviewing) { clearReviewLink(); setRunId(''); }
+      }}>
         {tools.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
-      <input aria-label="指定标的" placeholder="标的（可选）" value={symbol} maxLength={32} onChange={e => setSymbol(e.target.value)} />
+      {!reviewing && <input aria-label="指定标的" placeholder="标的（可选）" value={symbol} maxLength={32} onChange={e => setSymbol(e.target.value)} />}
       <output className="chat-model" aria-label="问答模型" title={model ?? undefined}>
         {model ?? (reading ? '正在读取模型…' : readFailed ? '模型状态未知' : '未配置模型')}
       </output>
@@ -269,10 +316,13 @@ export default function ChatPage() {
       {welcome ? <div className="chat-welcome"><div>
         <div className="chat-title"><Sparkles size={30} strokeWidth={1.65} /><h1>今天想研究什么？</h1></div>
         {editor}
-        <div className="chat-ideas">{suggestions.map(([Icon, text, kind]) =>
+        {reviewing ? <div className="chat-ideas"><button title="填入复盘问题" onClick={() => {
+          setInput('请根据本次运行的证据，说明当前阶段、阻断原因和下一步检查项。'); composer.current?.focus();
+        }}><History size={16} /><span>复盘当前阶段与阻断原因</span><ArrowUpRight size={14} /></button></div>
+        : <div className="chat-ideas">{suggestions.map(([Icon, text, kind]) =>
           <button key={text} title="填入示例问题" onClick={() => {
             setTool(kind); setInput(text); composer.current?.focus();
-          }}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>
+          }}><Icon size={16} /><span>{text}</span><ArrowUpRight size={14} /></button>)}</div>}
       </div></div> : <>
         <div className="chat-log" ref={log} role="region" tabIndex={0} aria-label="会话消息">
           <div>{loading && <p>正在读取会话…</p>}{messages.map(turn => <Message key={turn.id} turn={turn} />)}</div>

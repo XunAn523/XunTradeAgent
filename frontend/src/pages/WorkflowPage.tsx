@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTaskPolling } from '../hooks/useTaskPolling';
-import { controlWorkflow, createWorkflow, getWorkflow, getWorkflowCapabilities, listWorkflows, workflowStages } from '../services/workflowApi';
+import { controlWorkflow, createWorkflow, getWorkflow, getWorkflowCapabilities, listWorkflows, workflowStages, validWorkflowId, workflowReviewUrl } from '../services/workflowApi';
 import './WorkflowPage.css';
 
 const labels: Record<string, string> = { DATA_CHECK: '数据中台与行情检查', RESEARCH_DESIGN: '选定标的与研究设计', FACTOR_SEARCH: 'LLM 单因子挖掘', COMBINATION: '多因子合成', ASSEMBLY_BACKTEST: '策略装配与回测', ATTRIBUTION: '回测归因与优化', INDEPENDENT_VALIDATION: '独立样本验证', PAPER_ADMISSION: 'Paper 策略准入', PAPER_RUNNING: 'Paper 运行观察', RECONCILIATION: '收盘对账与迭代',
@@ -111,7 +111,10 @@ export default function WorkflowPage() {
       {selected && !current && !detail.error && <p role="status">正在读取工作流…</p>}
       {current && run && evidence && <>
         <section className="wf-status" aria-label="当前研究活动" ref={controls} tabIndex={-1}><div><h2>{run.request.instrument_id.split(':').at(-1)} <span className="wf-badge">{label(run.state)}</span></h2><p>{label(run.stage)} · 第 {run.generation + 1} 轮</p><p data-testid="workflow-reason">{run.reason ? label(run.reason) : '等待服务端推进'}</p><small>活动 {run.run_id} · 最近更新 {new Date(run.updated_at).toLocaleString('zh-CN')}</small></div>
-          <div className="wf-actions"><button data-tone="stop" disabled={busy || terminal.has(run.state) || run.state === 'PAUSED'} onClick={() => void execute('pause')}>暂停研究</button><button data-tone="start" disabled={busy || !['PAUSED','WAITING','OBSERVING'].includes(run.state)} onClick={() => void execute('resume')}>恢复研究</button><button data-tone="stop" disabled={busy || terminal.has(run.state)} onClick={() => void execute('cancel')}>取消研究</button></div></section>
+          <div className="wf-actions">
+            {selected === run.run_id && validWorkflowId(run.run_id) &&
+              <Link className="wf-review-link" to={workflowReviewUrl('A', run.run_id)}>问答复盘 · A</Link>}
+            <button data-tone="stop" disabled={busy || terminal.has(run.state) || run.state === 'PAUSED'} onClick={() => void execute('pause')}>暂停研究</button><button data-tone="start" disabled={busy || !['PAUSED','WAITING','OBSERVING'].includes(run.state)} onClick={() => void execute('resume')}>恢复研究</button><button data-tone="stop" disabled={busy || terminal.has(run.state)} onClick={() => void execute('cancel')}>取消研究</button></div></section>
         <div className="wf-grid"><section className="wf-panel wf-flow" aria-label="执行顺序" tabIndex={0}><h2>执行顺序</h2><ol>{workflowStages.map((stage, index) => {
           const step = [...current.steps].reverse().find((item) => item.stage === stage && item.generation === run.generation);
           return <li key={stage} className={stage === run.stage ? 'is-current' : ''} aria-current={stage === run.stage ? 'step' : undefined}><span className="wf-number">{String(index + 1).padStart(2, '0')}</span><div><strong>{label(stage)}</strong><small>{step ? label(step.state) : '尚未进入'}{stage === 'DATA_CHECK' && evidence.range_delivery ? ` · D0 ${label(evidence.range_delivery.state)} · CH ${evidence.range_delivery.projection_state ?? '待投影'}` : ''}</small></div></li>;

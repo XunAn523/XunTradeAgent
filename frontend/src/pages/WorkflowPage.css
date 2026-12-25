@@ -16,6 +16,7 @@
 .wf-status small,.wf-muted{color:var(--color-text-secondary);font-size:12px;line-height:1.7}
 .wf-badge{font-size:12px;font-weight:500;background:var(--color-accent-soft);color:var(--color-text-primary);padding:5px 8px;border-radius:5px;vertical-align:middle}
 .wf-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf-actions .wf-review-link{color:var(--color-info);font-size:13px;font-weight:600;padding:5px 4px}
 .wf-grid{display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);gap:20px}
 .wf-content{display:grid;gap:18px;align-content:start;min-width:0}
 .wf-panel{background:var(--color-bg-card);border:1px solid var(--color-border-muted);border-radius:10px;padding:20px;margin-bottom:18px;min-width:0}

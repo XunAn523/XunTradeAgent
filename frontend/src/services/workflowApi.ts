@@ -1,5 +1,22 @@
 import { commandJson, requestJson } from './http';
 
+export type ReviewFlow = 'A' | 'PA';
+export type FlowStatus = {
+  flow: ReviewFlow; enabled: boolean; run_id: string | null; state: string; stage: string;
+  reason: string | null; next_step: string; updated_at: string | null;
+};
+export type WorkflowOverview = {
+  environment: 'PAPER'; live_supported: false; flows: FlowStatus[];
+  knowledge: { revision: string; ready: boolean; chunks: number };
+};
+export const getWorkflowOverview = (signal: AbortSignal) =>
+  requestJson<WorkflowOverview>('/v1/quant-workflows/overview', { signal });
+export const validWorkflowId = (id: string | null): id is string =>
+  !!id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+    && id !== '00000000-0000-0000-0000-000000000000';
+export const workflowReviewUrl = (flow: ReviewFlow, runId: string) =>
+  '/chat?' + new URLSearchParams({ flow, run_id: runId });
+
 export const workflowStages = ['DATA_CHECK','RESEARCH_DESIGN','FACTOR_SEARCH','COMBINATION','ASSEMBLY_BACKTEST','ATTRIBUTION','INDEPENDENT_VALIDATION','PAPER_ADMISSION','PAPER_RUNNING','RECONCILIATION'] as const;
 export type WorkflowRun = { run_id: string; state: string; stage: string; reason: string | null; generation: number; created_at: string; updated_at: string;
   request: { instrument_id: string; mode: string; snapshot_id?: string; data_requirement?: { provider_id: string } } };
