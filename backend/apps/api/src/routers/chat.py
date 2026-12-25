@@ -148,14 +148,27 @@ async def memories(request: Request, x_chat_browser: UUID = Header(), thread_id:
     return dict(result, summary=summary or None, recent_limit=RECENT)
 
 
+async def _modify_memory(request, browser, operation, *args):
+    # A stale browser tab must not delete or overwrite changes it never saw.
+    tag = request.headers.get("if-match")
+    if not tag:
+        raise HTTPException(428, "请刷新页面并读取最新记忆后再修改。")
+    if len(tag) != 66 or tag[0] != '"' or tag[-1] != '"':
+        raise HTTPException(412, "记忆版本无效，请重新读取。")
+    try:
+        return await operation(await storage(request).pool(), browser, *args, expected=tag[1:-1])
+    except chat_memories.MemoryConflict:
+        raise HTTPException(412, "记忆或开关已在其他页面更改，本次修改未提交。") from None
+
+
 @router.put("/memories/settings")
 async def memory_settings(payload: MemorySetting, request: Request, x_chat_browser: UUID = Header()):
-    return await chat_memories.configure(await storage(request).pool(), x_chat_browser, payload.enabled)
+    return await _modify_memory(request, x_chat_browser, chat_memories.configure, payload.enabled)
 
 
 async def _write_note(request, browser, text, kind=None, identifier=None):
     try:
-        row = await chat_memories.save(await storage(request).pool(), browser, kind, text, identifier)
+        row = await _modify_memory(request, browser, chat_memories.save, kind, text, identifier)
     except asyncpg.UniqueViolationError:
         raise HTTPException(409, "同类记忆中已有这段内容。") from None
     except ValueError as exc:
@@ -179,14 +192,14 @@ async def edit_memory(identifier: UUID, payload: MemoryText, request: Request, x
 
 @router.delete("/memories/{identifier}")
 async def forget(identifier: UUID, request: Request, x_chat_browser: UUID = Header()):
-    if not await chat_memories.remove(await storage(request).pool(), x_chat_browser, identifier):
+    if not await _modify_memory(request, x_chat_browser, chat_memories.remove, identifier):
         raise HTTPException(404, "未找到此记忆。")
     return {"id": identifier}
 
 
 @router.delete("/memories")
 async def clear_memories(request: Request, x_chat_browser: UUID = Header()):
-    await chat_memories.remove(await storage(request).pool(), x_chat_browser)
+    await _modify_memory(request, x_chat_browser, chat_memories.remove)
     return {"enabled": False}
 
 
@@ -275,7 +288,13 @@ async def ask(payload: Question, request: Request, x_chat_browser: UUID = Header
                         additional.append(dict(tool="context", label="会话摘要", source="当前会话 · 较早提问",
                             path="/chat", checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                             status="ok", summary=summary))
-                    additional.extend(await store.recall(x_chat_browser, payload.question))
+                    try:
+                        async with asyncio.timeout(5):
+                            additional.extend(await store.recall(x_chat_browser, payload.question))
+                    except (TimeoutError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
+                        additional.append(dict(tool="recall", label="长期记忆", source="本次未使用长期记忆",
+                            path="/chat", checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            status="failed", summary="长期记忆暂不可用，仅依据其余已核实的信息回答。"))
                     for item in additional:
                         sources.append(item)
                         yield event("source", source=item)

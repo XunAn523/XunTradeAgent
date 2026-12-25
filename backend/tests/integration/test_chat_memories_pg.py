@@ -27,8 +27,15 @@ async def test_memory_consent_recall_forgetting_and_thread_boundary(fresh_databa
 
     monkeypatch.setattr(chat.chat_stream, "configuration", lambda: object())
     monkeypatch.setattr(chat.chat_stream, "stream", double)
+    async def attach_version(request):
+        if request.method != "GET" and "/memories" in request.url.path:
+            owner = UUID(request.headers["X-Chat-Browser"])
+            state = await notes.read(await store.pool(), owner)
+            request.headers["If-Match"] = '"' + state["revision"] + '"'
+
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/v1/chat/",
+                                     event_hooks={"request": [attach_version]},
                                      headers={"X-Chat-Browser": str(browser)}) as client:
             foreign = {"X-Chat-Browser": str(other)}
             path = "memories"
@@ -41,7 +48,8 @@ async def test_memory_consent_recall_forgetting_and_thread_boundary(fresh_databa
                 return events[0]["thread"], [e["source"] for e in events if e["type"] == "source"]
 
             info = (await client.get(path)).json()
-            assert info == dict(recent_limit=8, summary=None, enabled=False, items=[])
+            assert len(info["revision"]) == 64
+            assert info == dict(recent_limit=8, summary=None, enabled=False, items=[], revision=info["revision"])
             assert (await client.post(path, json=dict(kind="research", text="订单号123"))).status_code == 422
             payload = dict(kind="preference", text="优先中文")
             r = await client.post(path, json=payload)
@@ -185,3 +193,67 @@ async def test_note_vector_revocation_edit_races_and_pg_contract(fresh_database_
         assert not (await notes.read(pool, owner))["enabled"]
         await notes.remove(pool, owner)
         assert not await pool.fetchrow(sql, ident)
+
+
+async def test_two_tabs_cannot_overwrite_or_clear_unseen_items(fresh_database_url):
+    store = ChatHistory(fresh_database_url)
+    app = FastAPI()
+    app.include_router(chat.router)
+    app.state.chat_history = store
+    owner = uuid4()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/v1/chat/",
+                                     headers={"X-Chat-Browser": str(owner)}) as client:
+            async def snapshot():
+                data = (await client.get("memories")).raise_for_status().json()
+                return data, {"If-Match": '"' + data["revision"] + '"'}
+
+            _, empty = await snapshot()
+            create = dict(kind="preference", text="简要回答")
+            assert (await client.post("memories", json=create)).status_code == 428
+            assert (await client.delete("memories", headers={"If-Match": "*"})).status_code == 412
+            assert (await client.post("memories", headers=empty, json=create)).status_code == 201
+            one, initial = await snapshot()
+            item = "memories/" + one["items"][0]["id"]
+            # Two requests start from exactly the same snapshot. Only one may win.
+            results = await asyncio.gather(*(client.patch(item, headers=initial, json={"text": text})
+                                             for text in ("使用中文", "使用英文")))
+            assert sorted(r.status_code for r in results) == [200, 412]
+            changed, current = await snapshot()
+            assert changed["revision"] != one["revision"]
+            assert (await client.delete(item, headers=initial)).status_code == 412
+            assert (await client.put("memories/settings", headers=initial, json={"enabled": True})).status_code == 412
+            assert (await client.post("memories", headers=current, json=create)).status_code == 201
+            assert (await client.delete("memories", headers=current)).status_code == 412
+            two, latest = await snapshot()
+            assert len(two["items"]) == 2 and not two["enabled"]
+            assert (await client.put("memories/settings", headers=latest, json={"enabled": True})).status_code == 200
+            # A form opened with the switch OFF must not silently share new text.
+            attempt = await client.post("memories", headers=latest, json=dict(create, text="未授权笔记"))
+            assert attempt.status_code == 412 and "未授权笔记" not in attempt.text
+            data, verified = await snapshot()
+            assert len(data["items"]) == 2 and data["enabled"]
+            assert (await client.delete("memories", headers=verified)).status_code == 200
+            assert (await snapshot())[1] == empty
+    finally:
+        await store.close()
+
+
+async def test_derived_index_failure_cannot_undo_committed_edits(fresh_database_url, monkeypatch):
+    owner = uuid4()
+    async with asyncpg.create_pool(fresh_database_url, min_size=1, max_size=1) as pool:
+        async def faulty_refresh(*_):
+            raise asyncpg.PostgresConnectionError("simulated outage")
+
+        monkeypatch.setattr(notes, "_refresh", faulty_refresh)
+        note = await notes.save(pool, owner, "research", "止盈因子和波动率")
+        assert (await notes.configure(pool, owner, True))["enabled"]
+        assert note["text"] in str(await notes.recall(pool, owner, "如何研究止盈因子"))
+
+        async def stalled(*_):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(notes, "_REFRESH_TIMEOUT", .03)
+        monkeypatch.setattr(notes, "_refresh", stalled)
+        edited = await asyncio.wait_for(notes.save(pool, owner, None, "止损因子", note["id"]), 2)
+        assert (await notes.read(pool, owner))["items"] == [edited]

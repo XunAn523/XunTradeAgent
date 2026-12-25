@@ -42,6 +42,12 @@
   margin:12px var(--memory-padding);
 }
 .chat-memory .memory-error {color:var(--color-loss); font-size:13px;}
+.chat-memory .memory-conflict {
+  flex:none; max-height:calc(var(--visible-height, 100dvh) * .36); overflow:auto;
+  padding:10px var(--memory-padding); background:var(--color-bg-tool-card); outline-offset:-3px;
+}
+.chat-memory .memory-conflict label {margin:5px 0 0;}
+.chat-memory .memory-conflict textarea {min-height:60px; resize:none;}
 .chat-memory .memory-retry {align-self:start;}
 .chat-memory .memory-body, .chat-memory form {
   min-height:0; overflow:auto; overscroll-behavior:contain;

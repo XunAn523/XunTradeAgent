@@ -41,15 +41,20 @@ def test_browser_scoped_memories(preview, width):
     headers = {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, X-Chat-Browser, X-Request-ID",
+        "Access-Control-Allow-Headers": "Content-Type, X-Chat-Browser, X-Request-ID, If-Match",
         "Cache-Control": "no-store",
     }
     items = []
     enabled = False
     offline = False
+    version = 1
+    last_etag = None
+    dropped_header = False
+    legacy = False
+    rejected = []
 
     def intercept(route):
-        nonlocal enabled
+        nonlocal enabled, version, last_etag
         req = route.request
         url = urlsplit(req.url)
         path, method = url.path.rstrip("/"), req.method
@@ -90,9 +95,20 @@ def test_browser_scoped_memories(preview, width):
                 route.fulfill(status=503, headers=headers, json={"detail": "模拟读取失败"})
                 return
             summary = "仅限当前会话的摘要" if query == {"thread_id": [THREAD]} else None
-            route.fulfill(headers=headers, json={
-                "items": items, "enabled": enabled, "summary": summary, "recent_limit": 8,
-            })
+            result = {"items": items, "enabled": enabled, "summary": summary, "recent_limit": 8}
+            last_etag = None
+            if not legacy:
+                result["revision"] = f"{version:064x}"
+                last_etag = f'"{version:064x}"'
+            route.fulfill(headers=headers, json=result)
+            return
+        match = req.headers.get("if-match")
+        if not match or match != last_etag:
+            errors.append(f"{method} {path} did not use the last quoted revision")
+        if dropped_header or not match or match != f'"{version:064x}"':
+            status = 428 if dropped_header or not match else 412
+            rejected.append((method, path, status))
+            route.fulfill(status=status, headers=headers, json={"detail": "模拟版本冲突"})
             return
         if method == "PUT" and path == MEMORIES + "/settings":
             enabled = body["enabled"]
@@ -108,6 +124,7 @@ def test_browser_scoped_memories(preview, width):
             errors.append(f"Unexpected memory mutation {method} {path}")
             route.abort()
             return
+        version += 1
         route.fulfill(status=204, headers=headers)
 
     page.route("**/*", intercept)
@@ -212,6 +229,92 @@ def test_browser_scoped_memories(preview, width):
         page.locator(".chat-source summary").last.click()
         page.get_by_role("button", name="管理长期记忆", exact=True).click()
         expect(toggle).to_be_visible()
+        fits()
+
+        # A second tab enables sharing and adds a note while this tab is editing.
+        button("添加记忆").click()
+        editor.fill("尚未同意分享的草稿")
+        enabled = True
+        items.append({"id": "1", "kind": "research", "text": "另一页的研究笔记", "updated_at": STAMP})
+        version += 1
+        button("保存记忆").click()
+        conflict = dialog.locator(".memory-conflict")
+        draft = conflict.get_by_role("textbox")
+        expect(conflict).to_contain_text("本次操作未生效")
+        expect(draft).to_have_value("尚未同意分享的草稿")
+        expect(draft).not_to_be_editable()
+        expect(button("保存记忆")).to_have_count(0)
+        expect(toggle).to_have_attribute("aria-checked", "true")
+        expect(dialog.locator("li")).to_contain_text("另一页的研究笔记")
+        fits()
+
+        # The conflict draft survives a failed refresh. Reopening loads the newer text.
+        button("编辑记忆 1").click()
+        editor.fill("本地修改")
+        items[0]["text"] = "另一页的更新"
+        version += 1
+        offline = True
+        button("保存记忆").click()
+        expect(button("重新读取")).to_be_visible()
+        expect(draft).to_have_value("本地修改")
+        expect(button("保存记忆")).to_have_count(0)
+        expect(toggle).to_have_count(0)
+        offline = False
+        button("重新读取").click()
+        expect(dialog.locator("li")).to_contain_text("另一页的更新")
+        expect(draft).to_have_value("本地修改")
+        button("编辑记忆 1").click()
+        expect(editor).to_have_value("另一页的更新")
+        button("取消").click()
+
+        button("删除记忆 1").click()
+        items[0]["text"] = "删除前刚刚更新"
+        version += 1
+        button("确认删除").click()
+        expect(conflict).to_be_visible()
+        expect(dialog.locator("li")).to_contain_text("删除前刚刚更新")
+        expect(button("确认删除")).to_have_count(0)
+        button("删除记忆 1").click()
+        expect(dialog.locator("blockquote")).to_have_text("删除前刚刚更新")
+        button("取消").click()
+
+        button("清空长期记忆").click()
+        expect(dialog).to_contain_text("确认清空全部 1 条")
+        items.append({"id": "2", "kind": "preference", "text": "其他窗口新增", "updated_at": STAMP})
+        version += 1
+        button("确认清空").click()
+        expect(conflict).to_be_visible()
+        expect(button("确认清空")).to_have_count(0)
+        expect(dialog.locator("li")).to_have_count(2)
+        button("清空长期记忆").click()
+        expect(dialog).to_contain_text("确认清空全部 2 条")
+        button("确认清空").click()
+        expect(dialog).to_contain_text("尚未保存记忆")
+
+        # Simulate a proxy stripping the precondition. No unconditional retry is allowed.
+        enabled = False
+        version += 1
+        dropped_header = True
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-checked", "false")
+        expect(conflict).to_be_visible()
+        dropped_header = False
+        assert rejected == [
+            ("POST", MEMORIES, 412), ("PATCH", MEMORIES + "/1", 412),
+            ("DELETE", MEMORIES + "/1", 412), ("DELETE", MEMORIES, 412),
+            ("PUT", MEMORIES + "/settings", 428),
+        ]
+        assert len([req for req in requests if req[0] != "GET"]) == len(writes) + len(rejected) + 1
+
+        button("关闭记忆管理").click()
+        legacy = True
+        entry.click()
+        expect(dialog.get_by_role("alert")).to_contain_text("记忆版本无效")
+        expect(toggle).to_have_count(0)
+        expect(button("添加记忆")).to_have_count(0)
+        legacy = False
+        button("重新读取").click()
+        expect(toggle).to_have_attribute("aria-checked", "false")
         fits()
         assert len(browser_ids) == 1 and None not in browser_ids
         assert not errors

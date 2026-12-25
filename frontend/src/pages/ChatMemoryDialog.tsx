@@ -4,6 +4,7 @@ import {
   addMemory, clearMemories, deleteMemory, editMemory, getChatMemories, setMemoryEnabled,
   type ChatMemories, type SavedMemory,
 } from '../services/chat';
+import { ApiError } from '../services/http';
 import './ChatMemoryDialog.css';
 
 type Action = { name: 'edit'; item?: SavedMemory } | { name: 'delete'; item: SavedMemory } | { name: 'clear' };
@@ -22,6 +23,7 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [conflict, setConflict] = useState<{ draft?: string } | null>(null);
   const trimmed = text.trim();
   const length = Array.from(trimmed).length;
   const editing = action?.name === 'edit';
@@ -36,10 +38,11 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
     try {
       const result = await getChatMemories(threadId, request.signal);
       if (!request.signal.aborted) setData(result);
-    } catch {
+    } catch (reason) {
       if (request.signal.aborted) return;
       setData(null);
-      setError(afterWrite ? '更改已提交，暂时无法读取最新记忆。请重新读取。' : '无法读取记忆，请稍后重试。');
+      setError(afterWrite ? '更改已提交，暂时无法读取最新记忆。请重新读取。'
+        : reason instanceof ApiError && reason.status === 428 ? reason.message : '无法读取记忆，请稍后重试。');
     }
   }, [threadId]);
 
@@ -55,17 +58,19 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
   useLayoutEffect(() => {
     if (action) {
       dialog.current?.querySelector<HTMLElement>(editing ? 'textarea' : '.memory-cancel')?.focus();
+    } else if (!saving && conflict) {
+      dialog.current?.querySelector<HTMLElement>('.memory-conflict')?.focus();
     } else if (!saving && trigger.current) {
       const previous = trigger.current;
       trigger.current = null;
       const fallback = dialog.current?.querySelector<HTMLButtonElement>('.memory-add, .memory-retry');
       (previous.isConnected && !previous.matches(':disabled') ? previous : fallback)?.focus();
     }
-  }, [action, editing, saving]);
+  }, [action, editing, saving, conflict]);
 
   function open(next: Action, button: HTMLButtonElement) {
     trigger.current = button;
-    setError(''); setStatus('');
+    setError(''); setStatus(''); setConflict(null);
     if (next.name === 'edit') {
       setKind(next.item?.kind ?? 'preference');
       setText(next.item?.text ?? '');
@@ -78,16 +83,26 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
     setError('');
     setAction(null);
   }
-  async function commit(write: () => Promise<Response>, message: string) {
-    if (saving) return;
-    setSaving(true); setError(''); setStatus('');
+  async function commit(write: (revision: string) => Promise<Response>, message: string) {
+    if (saving || !data) return;
+    setSaving(true); setError(''); setStatus(''); setConflict(null);
     try {
-      await write();
+      await write(data.revision);
       if (!dialog.current) return;
       await refresh(true);
       setAction(null);
       setStatus(message);
     } catch (reason) {
+      if (reason instanceof ApiError && (reason.status === 412 || reason.status === 428)) {
+        // Never attach a newer revision to an old form or destructive confirmation.
+        if (!dialog.current) return;
+        trigger.current = null;
+        setConflict({ draft: editing ? text : undefined });
+        setAction(null);
+        setData(null);
+        await refresh();
+        return;
+      }
       setError(reason instanceof Error ? reason.message : '操作未完成，请稍后重试。');
     } finally { setSaving(false); }
   }
@@ -100,6 +115,12 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
         <X size={18} />
       </button>
     </header>
+    {conflict && <section className="memory-conflict" tabIndex={-1}>
+      <div className="memory-error" role="alert">记忆版本不匹配，本次操作未生效。请核对最新内容后重新操作。</div>
+      {conflict.draft && <label>未保存的草稿（仅供复制）
+        <textarea rows={2} readOnly value={conflict.draft} onFocus={event => event.currentTarget.select()} />
+      </label>}
+    </section>}
     {error && <div className="memory-error" role="alert">{error}</div>}
     {!data && (error
       ? <button type="button" className="memory-retry" onClick={() => void refresh()}>重新读取</button>
@@ -118,7 +139,7 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
           <button type="button" role="switch" aria-label="跨会话记忆" aria-checked={data.enabled}
             aria-describedby="memory-scope" disabled={saving} onClick={event => {
               trigger.current = event.currentTarget;
-              void commit(() => setMemoryEnabled(!data.enabled), '记忆设置已更新。');
+              void commit(revision => setMemoryEnabled(!data.enabled, revision), '记忆设置已更新。');
             }}>
             {data.enabled ? '已开启' : '已关闭'}<span aria-hidden="true" />
           </button>
@@ -152,10 +173,10 @@ export default function ChatMemoryDialog({ threadId, showSummary, close }: {
     {action && data && <form onSubmit={event => {
       event.preventDefault();
       if (action.name === 'clear') void commit(clearMemories, '长期记忆已清空。');
-      else if (action.name === 'delete') void commit(() => deleteMemory(action.item.id), '记忆已删除。');
+      else if (action.name === 'delete') void commit(revision => deleteMemory(action.item.id, revision), '记忆已删除。');
       else if (length && length <= 400 && trimmed !== action.item?.text) {
         const item = action.item;
-        void commit(() => item ? editMemory(item.id, trimmed) : addMemory(kind, trimmed), '记忆已保存。');
+        void commit(revision => item ? editMemory(item.id, trimmed, revision) : addMemory(kind, trimmed, revision), '记忆已保存。');
       }
     }}>
       {action.name === 'edit' ? <>

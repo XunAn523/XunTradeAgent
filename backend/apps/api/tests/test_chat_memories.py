@@ -70,3 +70,17 @@ async def test_no_matching_private_space_skips_local_inference(monkeypatch):
     monkeypatch.setattr(notes.local_bge, "vector", encode)
     assert "中文优先" in str(await notes.recall(pool, uuid4(), "花园"))
     encode.assert_not_awaited()
+
+
+async def test_private_encoder_timeout_and_cancellation(monkeypatch):
+    import asyncio
+
+    async def blocked(text):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(notes, "_VECTOR_TIMEOUT", .02)
+    monkeypatch.setattr(notes.local_bge, "vector", blocked)
+    assert await asyncio.wait_for(notes._encode("花园"), 1) is None
+    monkeypatch.setattr(notes.local_bge, "vector", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await notes._encode("花园")

@@ -1,4 +1,4 @@
-import { fetchResponse, requestJson } from './http';
+import { ApiError, fetchResponse, requestJson } from './http';
 import type { ReviewFlow } from './workflowApi';
 
 export type Folder = { id: string; name: string };
@@ -43,24 +43,38 @@ export type SavedMemory = {
   id: string; kind: 'preference' | 'research'; text: string; updated_at: string;
 };
 export type ChatMemories = {
-  enabled: boolean; items: SavedMemory[]; summary: string | null; recent_limit: number;
+  revision: string; enabled: boolean; items: SavedMemory[]; summary: string | null; recent_limit: number;
 };
 
 const memoriesPath = '/v1/chat/memories';
-export const getChatMemories = (threadId: string | null, signal: AbortSignal) =>
-  requestJson<ChatMemories>(memoriesPath + (threadId ? '?' + new URLSearchParams({ thread_id: threadId }) : ''),
+function checkRevision(revision: string) {
+  if (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)) {
+    throw new ApiError('记忆版本无效，已暂停写入。请重新读取。', 428);
+  }
+}
+export async function getChatMemories(threadId: string | null, signal: AbortSignal) {
+  const result = await requestJson<ChatMemories>(memoriesPath + (threadId ? '?' + new URLSearchParams({ thread_id: threadId }) : ''),
     { headers, signal });
+  checkRevision(result.revision);
+  return result;
+}
 
 // A write may return 204. Always use the subsequent GET as the displayed state.
-export const setMemoryEnabled = (enabled: boolean) =>
-  fetchResponse(memoriesPath + '/settings', { method: 'PUT', headers: jsonHeaders, body: JSON.stringify({ enabled }) });
-export const addMemory = (kind: SavedMemory['kind'], text: string) =>
-  fetchResponse(memoriesPath, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ kind, text }) });
-export const editMemory = (id: string, text: string) =>
-  fetchResponse(memoriesPath + '/' + encodeURIComponent(id), { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ text }) });
-export const deleteMemory = (id: string) =>
-  fetchResponse(memoriesPath + '/' + encodeURIComponent(id), { method: 'DELETE', headers });
-export const clearMemories = () => fetchResponse(memoriesPath, { method: 'DELETE', headers });
+function writeMemory(revision: string, method: 'PUT' | 'POST' | 'PATCH' | 'DELETE', path = '', body?: object) {
+  checkRevision(revision);
+  return fetchResponse(memoriesPath + path, {
+    method, headers: { ...(body ? jsonHeaders : headers), 'If-Match': `"${revision}"` }, body: JSON.stringify(body),
+  });
+}
+export const setMemoryEnabled = (enabled: boolean, revision: string) =>
+  writeMemory(revision, 'PUT', '/settings', { enabled });
+export const addMemory = (kind: SavedMemory['kind'], text: string, revision: string) =>
+  writeMemory(revision, 'POST', '', { kind, text });
+export const editMemory = (id: string, text: string, revision: string) =>
+  writeMemory(revision, 'PATCH', '/' + encodeURIComponent(id), { text });
+export const deleteMemory = (id: string, revision: string) =>
+  writeMemory(revision, 'DELETE', '/' + encodeURIComponent(id));
+export const clearMemories = (revision: string) => writeMemory(revision, 'DELETE');
 
 export async function ask(payload: Question,
   signal: AbortSignal, receive: (event: ChatEvent) => void) {

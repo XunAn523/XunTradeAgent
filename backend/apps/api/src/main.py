@@ -78,7 +78,7 @@ def create_app() -> FastAPI:
         # Command endpoints are idempotent.  This header must be explicitly
         # allowed so the browser's CORS preflight cannot silently turn the
         # durable Paper / factor / backtest paths into a fake front-end error.
-        allow_headers=["Accept", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Chat-Browser"],
+        allow_headers=["Accept", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Chat-Browser", "If-Match"],
         max_age=600,
     )
 

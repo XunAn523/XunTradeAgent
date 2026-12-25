@@ -1,15 +1,25 @@
 """Only explicitly saved notes may leave a thread, and only after opt-in."""
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import hashlib
+import json
+import logging
 import math
 import re
 import unicodedata
 from uuid import uuid4
+
+import asyncpg
 
 from platforms.agent_trading_hub.adapters.llm.chat_stream import PRIVATE
 from platforms.agent_trading_hub.application import chat_knowledge as kb
 from .. import local_bge
 
 MAX_ITEMS = 50
+_VECTOR_TIMEOUT = 3
+_REFRESH_TIMEOUT = 5
+_log = logging.getLogger(__name__)
 _FIELDS = "id,kind,content as text,updated_at"
 # Reject identifying and financial details before they can enter the shared context.
 _RESTRICTED = re.compile(
@@ -34,7 +44,8 @@ def _unit(vector):
 
 async def _encode(text):
     try:
-        vector = await local_bge.vector(text)
+        async with asyncio.timeout(_VECTOR_TIMEOUT):
+            vector = await local_bge.vector(text)
         return vector if _unit(vector) else None
     except Exception:
         # Missing or unusable local model. Never send the text to a remote fallback.
@@ -61,33 +72,68 @@ async def _refresh(pool, browser, identifier):
             browser, identifier, row["updated_at"], row["content"], vector, local_bge.SPACE)
 
 
+async def _update_vectors(pool, browser, identifier=None):
+    # Only derived data is written here. Never make a committed edit look
+    # unsuccessful because the optional index timed out or lost its connection.
+    try:
+        async with asyncio.timeout(_REFRESH_TIMEOUT):
+            if identifier is not None:
+                await _refresh(pool, browser, identifier)
+                return
+            pending = await pool.fetch("""
+                select id from core.chat_saved_memories where browser_id=$1 and kind='research'
+                  and embedding_space is distinct from $2 order by updated_at desc,id limit $3""",
+                browser, local_bge.SPACE, MAX_ITEMS)
+            for row in pending:
+                await _refresh(pool, browser, row["id"])
+    except (TimeoutError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
+        _log.warning("Private note vectors deferred (%s)", type(exc).__name__)
+
+
+class MemoryConflict(Exception):
+    """The visible notes or the opt-in state have changed since the last read."""
+
+
+async def _snapshot(c, browser):
+    enabled = bool(await c.fetchval("select enabled from core.chat_memory_settings where browser_id=$1", browser))
+    rows = await c.fetch(f"""select {_FIELDS} from core.chat_saved_memories where browser_id=$1
+                            order by updated_at desc,id limit $2""", browser, MAX_ITEMS)
+    # Only visible fields contribute. Refreshing an embedding, the active
+    # thread or the conversation summary must not invalidate an open editor.
+    visible = [str(browser), enabled, [list(row.values()) for row in rows]]
+    digest = hashlib.sha256(json.dumps(visible, default=str, separators=(",", ":")).encode()).hexdigest()
+    return dict(enabled=enabled, items=[dict(r) for r in rows], revision=digest)
+
+
 async def read(pool, browser):
     async with pool.acquire() as c, c.transaction(isolation="repeatable_read", readonly=True):
-        enabled = await c.fetchval("select enabled from core.chat_memory_settings where browser_id=$1", browser)
-        rows = await c.fetch(f"""select {_FIELDS} from core.chat_saved_memories where browser_id=$1
-                                order by updated_at desc,id limit $2""", browser, MAX_ITEMS)
-    return dict(enabled=bool(enabled), items=[dict(r) for r in rows])
+        return await _snapshot(c, browser)
 
 
-async def configure(pool, browser, enabled):
-    await pool.execute("""insert into core.chat_memory_settings(browser_id,enabled) values($1,$2)
-        on conflict(browser_id) do update set enabled=excluded.enabled""", browser, enabled)
+@asynccontextmanager
+async def _mutation(pool, browser, expected):
+    async with pool.acquire() as c, c.transaction():
+        # Serialize writers for one browser even before the first note exists
+        # or immediately after a clear. Read only after acquiring the lock.
+        await c.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", "chat-memory:" + str(browser))
+        if expected is not None and (await _snapshot(c, browser))["revision"] != expected:
+            raise MemoryConflict()
+        yield c
+
+
+async def configure(pool, browser, enabled, *, expected=None):
+    async with _mutation(pool, browser, expected) as c:
+        await c.execute("""insert into core.chat_memory_settings(browser_id,enabled) values($1,$2)
+            on conflict(browser_id) do update set enabled=excluded.enabled""", browser, enabled)
     if enabled:
-        # Saving while switched off is supported. On opt-in, index only this
-        # browser's missing/outdated research notes, rechecking consent for each.
-        pending = await pool.fetch("""
-            select id from core.chat_saved_memories where browser_id=$1 and kind='research'
-              and embedding_space is distinct from $2 order by updated_at desc,id limit $3""",
-            browser, local_bge.SPACE, MAX_ITEMS)
-        for row in pending:
-            await _refresh(pool, browser, row["id"])
+        await _update_vectors(pool, browser)
     return {"enabled": enabled}
 
 
-async def save(pool, browser, kind, text, identifier=None):
+async def save(pool, browser, kind, text, identifier=None, *, expected=None):
     if not safe_note(text):
         raise ValueError("UNSAFE_NOTE")
-    async with pool.acquire() as c, c.transaction():
+    async with _mutation(pool, browser, expected) as c:
         if identifier is not None:
             row = await c.fetchrow(f"""update core.chat_saved_memories
                 set content=$3,updated_at=clock_timestamp(),embedding=null,embedding_space=null
@@ -102,17 +148,18 @@ async def save(pool, browser, kind, text, identifier=None):
             row = await c.fetchrow(f"""insert into core.chat_saved_memories(id,browser_id,kind,content)
                 values($1,$2,$3,$4) returning {_FIELDS}""", uuid4(), browser, kind, text)
     if row and row["kind"] == "research":
-        await _refresh(pool, browser, row["id"])
+        await _update_vectors(pool, browser, row["id"])
     return dict(row) if row else None
 
 
-async def remove(pool, browser, identifier=None):
-    if identifier is None:
-        # Removing the parent revokes opt-in and atomically cascades to notes and vectors.
-        await pool.execute("delete from core.chat_memory_settings where browser_id=$1", browser)
-        return True
-    return bool(await pool.fetchval("""delete from core.chat_saved_memories
-        where browser_id=$1 and id=$2 returning true""", browser, identifier))
+async def remove(pool, browser, identifier=None, *, expected=None):
+    async with _mutation(pool, browser, expected) as c:
+        if identifier is None:
+            # Removing the parent revokes opt-in and atomically cascades to notes and vectors.
+            await c.execute("delete from core.chat_memory_settings where browser_id=$1", browser)
+            return True
+        return bool(await c.fetchval("""delete from core.chat_saved_memories
+            where browser_id=$1 and id=$2 returning true""", browser, identifier))
 
 
 def rank(question, items, dense=None):
@@ -172,4 +219,4 @@ async def recall(pool, browser, question):
 def for_history(sources):
     # Do not duplicate editable notes or derived summaries in immutable source cards.
     return [dict(s, summary="本轮使用了当时可见的记忆。当前内容请在记忆管理中核对。")
-            if s["tool"] in {"recall", "context"} else s for s in sources]
+            if s["tool"] in {"recall", "context"} and s.get("status") != "failed" else s for s in sources]
