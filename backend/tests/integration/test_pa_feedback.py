@@ -19,15 +19,18 @@ async def audit(f,identifier,*,cause='CONTROLLED_AUDIT'):
         if (await f.pool.fetchval('select state from core.dispatch_tasks where dispatch_id=$1::uuid',task))=='SUCCEEDED':
             return await f.pool.fetchrow('select * from pa.reconciliations where run_id=$1::uuid and cause_key=$2',identifier,cause)
         await f.pa.recover_due()
-        # Two independent production consumers share this single test driver.
-        # A retried reconciliation must not starve its own projection when
-        # broker round trips take longer than the retry interval.
+        # Emulate the two independent consumers for this audit. Other
+        # order/fill events can enqueue independent reconciliations, so
+        # only dispatch this explicit command and its own projection.
         row=await f.pool.fetchrow("""
             select * from core.dispatch_tasks
-            where kind=any($1::text[]) and state in ('PENDING','WAITING')
-              and eligible_at<=clock_timestamp() and (kind='projection' or payload->>'phase'='RECONCILIATION')
-            order by delivery_count,created_at,dispatch_id limit 1
-        """,list(handlers))
+            where state in ('PENDING','WAITING') and eligible_at<=clock_timestamp()
+              and ((kind='pa-workflow' and dispatch_id=$1::uuid and payload->>'phase'='RECONCILIATION')
+                or (kind='projection' and aggregate_id in (
+                    select projection_id::text from pa.reconciliations
+                    where run_id=$2::uuid and cause_key=$3)))
+            order by case when kind='projection' then 0 else 1 end,delivery_count,created_at,dispatch_id limit 1
+        """,task,identifier,cause)
         if row is None:await asyncio.sleep(.05);continue
         async def checked(grant):
             try:return await handlers[row['kind']](grant)
