@@ -57,7 +57,10 @@ class BundlePaperAdmission:
                 'mapping_version':'synthetic-daily-v1','transformer_version':'synthetic-daily-v1'}:
             raise WorkflowConflict('Paper seed source differs from its owned synthetic proof')
         verified=await self.results.get(context['run_id'],context['generation'],'INDEPENDENT_BUNDLE',include_series=True)
-        if verified['result_hash']!=qualification['independent_result_hash'] or not verified['metadata']['qualification']['passed']:
+        from platforms.workflow_hub.domain.independent import verified_holdout
+        if (verified['result_hash']!=qualification['independent_result_hash']
+                or qualification['bundle_id']!=selected['bundle_id'] or qualification['passed'] is not True
+                or not verified_holdout(selected,design,verified['body'])):
             raise WorkflowConflict('Paper qualification report differs from the fixed result')
         if future and (verified['metadata'].get('input_snapshot_hash')!=seed_hash
                 or verified['metadata'].get('future_input_manifest_hash')!=future['manifest_hash']):

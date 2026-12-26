@@ -1,6 +1,6 @@
 """Versioned long-only replay over verified daily sessions."""
 from datetime import datetime
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, ROUND_FLOOR, localcontext
 from zoneinfo import ZoneInfo
 import re
 
@@ -14,11 +14,13 @@ from platforms.trading_hub.domain.performance import performance_metrics, period
 
 
 BACKTEST_VERSION = "cash-equity-backtest-v2"
+LIQUIDITY_AUDIT = "volume-participation-v1"
 
 
 def replay(bars: tuple[dict, ...], targets: list[float | None] | None, *, config: ExecutionConfig,
            initial_cash=None, initial_position=0, expected_opens: list[str] | None = None,
-           stop_loss=None, take_profit=None, order_type="MARKET", limit_price=None, decision=None) -> dict:
+           stop_loss=None, take_profit=None, order_type="MARKET", limit_price=None, decision=None,
+           audit_liquidity=False) -> dict:
     if config.order_policy!='day-orders-sized-to-participation-v1':
         raise ValueError('backtest requires the supported DAY replay policy')
     if (len(bars) < 2 or len(bars) > 50000 or (targets is None) == (decision is None)
@@ -104,7 +106,25 @@ def replay(bars: tuple[dict, ...], targets: list[float | None] | None, *, config
             price, reason = fill_price(side=side, order_type="MARKET" if handled_protection else order_type,
                 limit_price=None if handled_protection else limit_price, trigger_price=exit_price,
                 previous_close=previous_close, bar=bar, config=config)
-            desired = liquidity_quantity(desired, bar, config)
+            audit = {}
+            if audit_liquidity:
+                volume = bar.get("volume")
+                audit = {"requested_quantity": str(requested_quantity),
+                         "bar_volume": str(number(volume)) if volume is not None else None,
+                         "liquidity_limited_quantity": None}
+                if price is None:
+                    audit["liquidity_status"] = (reason if reason in {"BAR_NOT_ELIGIBLE", "NO_CONFIRMED_LIQUIDITY"}
+                                                  else "PRICE_REJECTED")
+                else:
+                    # Isolate participation from the order cap, before cash,
+                    # lot rounding or settlement can reduce the fill further.
+                    with localcontext() as ctx:
+                        ctx.prec = 96
+                        desired = liquidity_quantity(requested_quantity, bar, config)
+                        cut = min(requested_quantity, config.maximum_order_quantity) - desired
+                    audit.update(liquidity_status="EVALUATED", liquidity_limited_quantity=str(cut))
+            else:
+                desired = liquidity_quantity(desired, bar, config)
             if price is not None:
                 quantity = affordable_buy(account.cash, desired, price, config) if side == "BUY" else sellable_quantity(desired, account, config)
                 if quantity:
@@ -116,15 +136,15 @@ def replay(bars: tuple[dict, ...], targets: list[float | None] | None, *, config
                         "quantity_policy": "REDUCED_BY_CONSTRAINT" if quantity < requested_quantity else "AS_REQUESTED",
                         "execution_at": bar["open_time"] if not handled_protection or exit_reason.endswith("GAP") else None,
                         "execution_bar": bar["open_time"], "timing": "OPEN" if not handled_protection or exit_reason.endswith("GAP") else "INTRABAR_UNORDERED",
-                        "reason": exit_reason or "TARGET_EXPOSURE", "sequence": len(trades)+1})
+                        "reason": exit_reason or "TARGET_EXPOSURE", "sequence": len(trades)+1, **audit})
                     total_notional += number(receipt["notional"])
                     total_fees += number(receipt["fees"])
                     if side == "BUY":
                         last_entry = index
                 else:
-                    rejected.append({"index": index, "reason": "CASH_LOT_OR_SETTLEMENT_CONSTRAINT", "side": side})
+                    rejected.append({"index": index, "reason": "CASH_LOT_OR_SETTLEMENT_CONSTRAINT", "side": side, **audit})
             else:
-                rejected.append({"index": index, "reason": reason, "side": side})
+                rejected.append({"index": index, "reason": reason, "side": side, **audit})
         marked = account.cash + account.quantity * number(bar["close"]) * config.contract_multiplier
         equity.append(float(marked))
         observations.append({"at": closes[index].isoformat(), "phase": "CLOSE", "equity": str(marked),
@@ -147,7 +167,8 @@ def replay(bars: tuple[dict, ...], targets: list[float | None] | None, *, config
             decisions.append({**signal, "index": index, "decision_at": closes[index].isoformat(),
                               "position_quantity": str(account.quantity), "cash": str(account.cash)})
     metrics = performance_metrics(equity, annual_periods=annual, turnover=float(total_notional / initial_equity))
-    return {"engine_version": BACKTEST_VERSION, "execution_config": config.model_dump(mode="json"),
+    return {**({"liquidity_audit": LIQUIDITY_AUDIT} if audit_liquidity else {}),
+        "engine_version": BACKTEST_VERSION, "execution_config": config.model_dump(mode="json"),
         "metrics": {**metrics, "initial_equity": float(initial_equity), "final_equity": equity[-1],
                     "net_profit": equity[-1]-float(initial_equity), "trade_count": len(trades), "total_fees": str(total_fees)},
         "equity_curve": equity, "observations": observations, "trades": trades, "rejected": rejected,

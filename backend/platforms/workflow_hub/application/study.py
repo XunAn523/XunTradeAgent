@@ -35,8 +35,12 @@ class StudyDesignService:
         if successor and (successor['body']['known_snapshot_id']!=snapshot['snapshot_id']
                 or successor['body']['known_snapshot_hash']!=snapshot['snapshot_hash']):
             raise WorkflowConflict('Runtime successor known input differs')
-        try:plan=(future_study_plan(len(rows),declared_at=successor['created_at'].isoformat(),known_last_close=rows[-1]['close_time'])
-            if successor else study_plan(len(rows)))
+        from platforms.workflow_hub.domain.qualification_policy import V1, frozen_policy
+        previous=await self.get(context['run_id'])
+        legacy=previous is not None and frozen_policy(previous['plan'])[0]==V1
+        try:plan=(future_study_plan(len(rows),declared_at=successor['created_at'].isoformat(),
+            known_last_close=rows[-1]['close_time'],legacy=legacy)
+            if successor else study_plan(len(rows),legacy=legacy))
         except ValueError:
             return StageResult(disposition='WAIT',reason='STUDY_EFFECTIVE_SAMPLES_INSUFFICIENT')
         if successor:plan['future_holdout']['clock_evidence']=successor['body'].get('clock_evidence','WALL_CLOCK_ONLY')

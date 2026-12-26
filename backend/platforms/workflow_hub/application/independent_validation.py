@@ -87,7 +87,8 @@ class IndependentValidationService:
         verified=await self.results.get(context['run_id'],context['generation'],'INDEPENDENT_BUNDLE',include_series=True)
         if verified['metadata']['bundle_hash']!=bundle['bundle_hash'] or verified['metadata']['feedback_allowed'] is not False:
             raise WorkflowConflict('Independent result is not bound to the final strategy')
-        passed=verified['metadata']['qualification']['passed']
+        from platforms.workflow_hub.domain.independent import verified_holdout
+        passed=verified_holdout(bundle,design,verified['body'])
         async with (await self.repository.pool()).acquire() as connection,connection.transaction():
             await self.repository.fence(connection,context['_lease']['dispatch_id'],context['_lease']['token'])
             run=await connection.fetchrow('select * from workflow.runs where run_id=$1::uuid for update',context['run_id'])

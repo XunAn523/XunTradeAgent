@@ -14,7 +14,7 @@ async def test_real_scoped_ablation_freezes_bundle_before_any_holdout(dispatch_e
         result=await f.results.get(f.run['run_id'],0,'BUNDLE_ATTRIBUTION',include_series=True)
         assert len(result['metadata']['trials'])==4
         assert result['metadata']['decision']['action']=='FREEZE'
-        assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==6
+        assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==7
         assert await pool.fetchval('select count(*) from workflow.strategy_selections')==1
         assert await pool.fetchval('select holdout_bundle_hash from workflow.study_designs') is None
         assert await pool.fetchval('select count(*) from trading.orders')==0
@@ -77,6 +77,6 @@ async def test_controlled_decision_creates_child_and_real_kafka_rebacktests(acti
             assert {item['candidate_hash'] for item in old['metadata']['candidates'] if item['role']!='ENTRY'}=={item['candidate_hash'] for item in new['metadata']['candidates'] if item['role']!='ENTRY'}
         child=await f.results.get(f.run['run_id'],1,'BUNDLE_BACKTEST',include_series=True)
         assert len(child['metadata']['trials'])==1
-        assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==8
+        assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==10
         assert await pool.fetchval('select holdout_bundle_hash from workflow.study_designs') is None
         assert await pool.fetchval('select count(*) from trading.orders')==0

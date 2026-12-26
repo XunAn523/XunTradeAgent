@@ -41,7 +41,7 @@ async def test_frozen_whole_bundle_qualifies_once_then_blocks_further_search(mod
         assert result['metadata']['bundle_hash']==selected['bundle_hash']
         assert not result['metadata']['feedback_allowed'] and result['metadata']['llm_feedback'] is None
         assert await pool.fetchval('select count(*) from workflow.bundle_qualifications')==1
-        assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==7
+        assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==8
         assert f.provider.calls==1 and await pool.fetchval('select count(*) from trading.orders')==0
         with pytest.raises(ValueError,match='grant'):
             await StudyDesignService(f.repo,f.snapshots).research_input(identifier)

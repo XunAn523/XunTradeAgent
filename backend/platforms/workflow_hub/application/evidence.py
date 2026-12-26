@@ -8,7 +8,8 @@ from platforms.workflow_hub.adapters.repository import WorkflowConflict
 SUMMARY_FIELDS = {'version','scope','qualification','covered_roles','candidates','rejections',
     'reports','bundles','header','bundle_hash','report_hash','feedback_allowed','clock_evidence',
     'actual_session_count','reconciled','reason','decision','selection','action','target_role',
-    'real_alpha_qualified','live_qualified','financial','minimum_runtime_sessions','trials','selected_bundle_hash'}
+    'real_alpha_qualified','live_qualified','financial','minimum_runtime_sessions','trials','selected_bundle_hash',
+    'robustness','backtest_count'}
 
 
 class WorkflowEvidence:

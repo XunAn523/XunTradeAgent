@@ -13,6 +13,7 @@ from platforms.workflow_hub.application.combinations import CombinationService
 from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.application.refinement_plans import role_result
 from platforms.workflow_hub.domain.bundles import assemble
+from platforms.workflow_hub.domain.qualification_policy import research_count
 from platforms.workflow_hub.domain.contracts import StageResult
 from platforms.workflow_hub.application.campaign_budget import budget_for
 
@@ -84,7 +85,8 @@ class BundleResearchService:
         if saved is None:
             bundles=await self._assemble(context,design)
             payload={'bundles':[{'bundle_hash':item['bundle_hash'],'body':item['body']} for item in bundles],'rows':rows,'plan':design['plan']}
-            if not await admit_backtests(self.repository,context,'RESEARCH',2*len(bundles),canonical_hash(payload),design['plan']):
+            count=research_count(design['plan'],len(bundles))
+            if not await admit_backtests(self.repository,context,'RESEARCH',count,canonical_hash(payload),design['plan']):
                 return StageResult(disposition='NO_QUALIFIED_CANDIDATE',reason='BACKTEST_BUDGET_EXHAUSTED')
             directory=Path(os.getenv('WORKFLOW_COMPUTE_DIR',str(Path(__file__).resolve().parents[3]/'var/workflow-compute')))/new_uuid7()
             try:body=await compute_backtests(context['run_id'],payload,directory)

@@ -81,7 +81,8 @@ async def test_roles_wait_for_real_ch_and_kafka_notification_then_advance(dispat
             assert (await f.repo.get_run(identifier))['stage']=='ATTRIBUTION'
             verified_backtest=await results.get(identifier,0,'BUNDLE_BACKTEST',include_series=True)
             assert len(verified_backtest['metadata']['trials'])==1
-            assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==2
+            assert verified_backtest['metadata']['robustness']['slippage_bps_delta']==5
+            assert await pool.fetchval('select sum(trial_count) from workflow.backtest_admissions')==3
             assert len(await research.bundles(identifier,0))==1
             assert await pool.fetchval('select count(*) from trading.orders')==0
             # Explicit controlled exhaustion of the cumulative ledger, no real extra
@@ -89,8 +90,8 @@ async def test_roles_wait_for_real_ch_and_kafka_notification_then_advance(dispat
             current=await grant(f.repo,identifier);context=await f.repo.begin(current)
             context['_lease']={'dispatch_id':str(current['dispatch_id']),'token':str(current['lease_token'])}
             design=await StudyDesignService(f.repo,f.snapshots).get(identifier)
-            assert not await admit_backtests(f.repo,context,'ABLATION',22,'0'*64,design['plan'])
-            assert await admit_backtests(f.repo,context,'ABLATION',21,'1'*64,design['plan'])
+            assert not await admit_backtests(f.repo,context,'ABLATION',21,'0'*64,design['plan'])
+            assert await admit_backtests(f.repo,context,'ABLATION',20,'1'*64,design['plan'])
             assert not await admit_backtests(f.repo,context,'ABLATION',1,'2'*64,design['plan'])
             with pytest.raises(ValueError,match='kind'):
                 await admit_backtests(f.repo,context,'INDEPENDENT',1,'3'*64,design['plan'])

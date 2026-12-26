@@ -23,6 +23,9 @@ class ResearchFeedbackService:
         self.research=BundleResearchService(repository,snapshots)
 
     async def _select(self,context,bundle,backtest,attribution,decision):
+        from platforms.workflow_hub.domain.bundles import verify_selection
+        design=await self.study.get(context['run_id'])
+        verify_selection(bundle,design['plan'],backtest['body'])
         rationale={'policy':POLICY,'decision':decision,'research_result_hash':backtest['result_hash'],
             'attribution_result_hash':attribution['result_hash'],'feedback_scope':'TRAIN_AND_SELECTION_ONLY',
             'qualification':'SYNTHETIC_TECHNICAL_ONLY','real_alpha_qualified':False}
@@ -44,7 +47,13 @@ class ResearchFeedbackService:
     async def _refine(self,context,bundle,roles,backtest,attribution,decision):
         pool=await self.repository.pool()
         consumed=await pool.fetchval('select coalesce(sum(trial_count),0) from workflow.backtest_admissions where run_id=$1::uuid',context['run_id'])
-        if (context['generation']>=1 or context['generation']+1>=context['request'].budget.max_generations or consumed+3>24):
+        # One refinement tests one combination plus the independent replay.
+        # V2 also spends a stress replay and keeps room for both Paper contrasts.
+        from platforms.workflow_hub.domain.qualification_policy import V2
+        needed=3
+        if bundle['body']['version']==V2:
+            needed+=1+(2 if context['request'].mode=='synthetic_paper' else 0)
+        if (context['generation']>=1 or context['generation']+1>=context['request'].budget.max_generations or consumed+needed>24):
             return None
         if decision['action']=='FACTOR_SEARCH':
             async with pool.acquire() as connection:budget=await budget_for(connection,context['run_id'])
