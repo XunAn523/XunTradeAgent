@@ -11,7 +11,7 @@ from platforms.workflow_hub.domain.contracts import Stage,WorkflowRequest
 from platforms.workflow_hub.domain.study import future_study_plan
 from scripts.register_sse_calendar import reference_calendar
 from tests.integration.test_quant_workflow_repository import grant
-from tests.workflow_support import synthetic_study
+from tests.workflow_support import synthetic_study, restrict_future_calendar
 
 
 async def test_new_calendar_metadata_enqueues_only_unpaused_workflows_and_never_collects(fresh_database_url,tmp_path):
@@ -35,11 +35,12 @@ async def test_new_calendar_metadata_enqueues_only_unpaused_workflows_and_never_
                 await c.execute("update workflow.runs set state=$2,reason='FUTURE_REVIEWED_CALENDAR_REQUIRED' where run_id=$1::uuid",run['run_id'],state)
             return run
         waiting=await waiter('metadata-waiting','WAITING');paused=await waiter('metadata-paused','PAUSED')
+        await restrict_future_calendar(pool,'EQUITY:CN.SSE:600519')
         assert await release_reviewed_future_designs(f.repo)==0
         ref=reference_calendar()
         # Deliberate test-only append, never installed in the retained activity.
         await pool.execute("""insert into market.market_calendars(calendar_id,version,timezone,source,effective_from,effective_to)
-            values('CONTROLLED.FUTURE.METADATA','v1','Asia/Shanghai','CONTROLLED_NOTIFICATION_FIXTURE','2025-01-01','2028-01-01')""")
+            values('CONTROLLED.FUTURE.METADATA','v1','Asia/Shanghai','CONTROLLED_NOTIFICATION_FIXTURE','2025-01-01',$1)""",ref['effective_to']+timedelta(days=100))
         await pool.execute('''insert into market.market_calendar_sessions(calendar_id,calendar_version,trading_date,session_no,open_at,close_at,is_trading_day,breaks)
             select 'CONTROLLED.FUTURE.METADATA','v1',trading_date,session_no,open_at,close_at,is_trading_day,breaks
             from market.market_calendar_sessions where calendar_id=$1 and calendar_version=$2''',ref['calendar_id'],ref['version'])
@@ -51,7 +52,7 @@ async def test_new_calendar_metadata_enqueues_only_unpaused_workflows_and_never_
             values('CONTROLLED.FUTURE.METADATA','v1',$1,1,$2,$3,true)""",extra)
         await pool.execute("""insert into market.instrument_trading_specs(instrument_id,spec_version,effective_from,quantity_unit,
             quantity_increment,min_quantity,price_increment,contract_multiplier,market_calendar_id,market_calendar_version)
-            values('EQUITY:CN.SSE:600519','CONTROLLED_METADATA_EXTENSION',clock_timestamp()-interval '1 hour','SHARE',100,100,.01,1,'CONTROLLED.FUTURE.METADATA','v1')""")
+            values('EQUITY:CN.SSE:600519','CONTROLLED_METADATA_EXTENSION',clock_timestamp(),'SHARE',100,100,.01,1,'CONTROLLED.FUTURE.METADATA','v1')""")
         before=await pool.fetchval('select count(*) from core.dispatch_tasks')
         assert await release_reviewed_future_designs(f.repo)==1
         assert (await f.repo.get_run(waiting['run_id']))['state']=='QUEUED'

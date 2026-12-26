@@ -1,0 +1,52 @@
+{
+  "schema_version": "watchlist-sessions.v1",
+  "purpose": "DISPLAY_ONLY",
+  "reviewed_on": "2026-12-26",
+  "sources": {
+    "us_cash": [
+      "https://www.nyse.com/trade/hours-calendars",
+      "https://www.nasdaq.com/market-activity/stock-market-holiday-schedule",
+      "https://ir.theice.com/press/news-details/2024/NYSE-Group-Announces-2025-2026-and-2027-Holiday-and-Early-Closings-Calendar/default.aspx",
+      "https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx"
+    ],
+    "cn_futures": [
+      "https://www.shfe.com.cn/publicnotice/notice/202612/t20261218_834543.html",
+      "https://www.shfe.com.cn/publicnotice/notice/202612/t20261218_834540.html",
+      "https://www.shfe.com.cn/services/calenderandholidays/tradinghours/",
+      "https://www.czce.com.cn/cn/content_file/flfg/zcjywgz/pzxz/2026/11/c82b1ca79d25459bb3536cf5693c6a22.pdf",
+      "https://www.czce.com.cn/cn/content_file/flfg/zcjywgz/pzxz/2026/11/5765154f83244db28d26d2f541fa638b.pdf"
+    ],
+    "fx_week": [
+      "https://www.forex.com/en-us/help-and-support/market-trading-hours/",
+      "https://www.oanda.com/us-en/trading/hours-of-operation/"
+    ]
+  },
+  "us_cash": {
+    "timezone": "America/New_York",
+    "years": {
+      "2025": {
+        "closed": ["01-01", "01-09", "01-20", "02-17", "04-18", "05-26", "06-19", "07-04", "09-01", "11-27", "12-25"],
+        "close_at_1300": ["07-03", "11-28", "12-24"]
+      },
+      "2026": {
+        "closed": ["01-01", "01-19", "02-16", "04-03", "05-25", "06-19", "07-03", "09-07", "11-26", "12-25"],
+        "close_at_1300": ["11-27", "12-24"]
+      },
+      "2027": {
+        "closed": ["01-01", "01-18", "02-15", "03-26", "05-31", "06-18", "07-05", "09-06", "11-25", "12-24"],
+        "close_at_1300": ["11-26"]
+      }
+    }
+  },
+  "cn_futures": {
+    "scope": "APPROXIMATE",
+    "note": "Use the bundled SSE reference as a conservative day filter. The 2027 SHFE and INE notices confirm these suppressed night starts. Other venues may differ.",
+    "no_night_starts": ["2026-12-31", "2027-02-04", "2027-04-02", "2027-04-30", "2027-06-08", "2027-09-14", "2027-09-30"]
+  },
+  "fx_week": {
+    "scope": "APPROXIMATE",
+    "note": "Indicative public quote window from Sunday 17:00 to Friday 17:00 New York. Provider hours and rollover vary. The holiday pauses are local sampling exclusions, without a venue or broker calendar claim.",
+    "closed": ["01-01", "12-25"],
+    "pause_after_1700": ["12-24", "12-31"]
+  }
+}

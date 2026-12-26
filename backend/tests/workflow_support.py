@@ -18,6 +18,23 @@ from scripts.synthetic_paper_feed import initialize,closed_bars
 from tests.integration.test_quant_workflow_repository import grant
 
 
+async def restrict_future_calendar(pool, instrument):
+    """Private DB only. Exercise missing metadata independently of the shipped year."""
+    from scripts.register_sse_calendar import reference_calendar
+    ref = reference_calendar()
+    async with pool.acquire() as c, c.transaction():
+        await c.execute("""insert into market.market_calendars(calendar_id,version,timezone,source,effective_from,effective_to)
+            values('TEST.WINDOW','short','Asia/Shanghai','CONTROLLED_SHORT','2025-01-01',$1)""", ref['effective_to'])
+        await c.execute("""insert into market.market_calendar_sessions(calendar_id,calendar_version,trading_date,
+                session_no,open_at,close_at,is_trading_day,breaks)
+            select 'TEST.WINDOW','short',trading_date,session_no,open_at,close_at,is_trading_day,breaks
+            from market.market_calendar_sessions where calendar_id=$1 and calendar_version=$2
+            and (not is_trading_day or open_at<=clock_timestamp())""",ref['calendar_id'],ref['version'])
+        await c.execute("""insert into market.instrument_trading_specs(instrument_id,spec_version,effective_from,quantity_unit,
+            quantity_increment,min_quantity,price_increment,contract_multiplier,market_calendar_id,market_calendar_version)
+            values($1,'SHORT_WINDOW',clock_timestamp(),'SHARE',100,100,.01,1,'TEST.WINDOW','short')""",instrument)
+
+
 class DiagnosedFixtureDelivery(DataDeliveryService):
     """Keep owned-fixture validation codes when the production gate stays waiting."""
     validation_error=None

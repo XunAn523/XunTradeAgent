@@ -75,6 +75,8 @@ async def test_controlled_future_range_waits_for_ch_preserves_prefix_and_seeds_n
             await f.repo._new_step(c,child['run_id'],0,Stage.INDEPENDENT_VALIDATION,dispatch=True)
             await c.execute("update workflow.runs set state='QUEUED' where run_id=$1::uuid",child['run_id'])
         if current_window:
+            from tests.workflow_support import restrict_future_calendar
+            await restrict_future_calendar(pool, instrument)
             from tests.integration.test_kafka_dispatch import kafka_delivery
             from platforms.workflow_hub.application.future_holdout import release_reviewed_future_designs
             async def run_current():

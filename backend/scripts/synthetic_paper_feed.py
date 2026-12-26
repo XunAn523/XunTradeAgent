@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import asyncpg
 
-from scripts.register_sse_calendar import reference_calendar, register
+from scripts.register_sse_calendar import LEGACY_VERSION, LATEST_YEAR, reference_calendar, register
 from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
 from platforms.data_hub.domain.instrument import AssetClass
 from platforms.data_hub.domain.timeframe import CanonicalTimeframe
@@ -40,11 +40,11 @@ def validate_target(url,*,allow_workflow=False):
     return parsed.path[1:]
 
 
-def closed_bars(now,*,instrument_id=INSTRUMENT):
+def closed_bars(now,*,instrument_id=INSTRUMENT, through=LATEST_YEAR):
     if now.tzinfo is None:
         raise ValueError('Use an aware authority clock')
     if instrument_id not in SYNTHETIC_STREAMS:raise ValueError('Unknown predeclared owned synthetic stream')
-    reference = reference_calendar()
+    reference = reference_calendar(through=through)
     if now >= reference['effective_to']:
         raise ValueError('Reviewed calendar expired; register a reviewed new version before continuing')
     rows = [row for row in reference['rows'] if row[4]]
@@ -97,7 +97,7 @@ async def initialize(connection):
 async def emit(connection, writer, *, seed=False,instrument_id=INSTRUMENT,registered_calendar=False):
     marker = await connection.fetchrow('select * from core.synthetic_paper_trial where singleton')
     if (not marker or marker['database_name'] != await connection.fetchval('select current_database()')
-            or marker['data_label'] != LABEL or marker['calendar_version'] != reference_calendar()['version']):
+            or marker['data_label'] != LABEL or marker['calendar_version'] not in {LEGACY_VERSION, reference_calendar()['version']}):
         raise ValueError('Trial identity or reviewed calendar changed')
     now = await connection.fetchval('select clock_timestamp()')
     if instrument_id not in SYNTHETIC_STREAMS:raise ValueError('Unknown predeclared owned synthetic stream')
@@ -115,7 +115,11 @@ async def emit(connection, writer, *, seed=False,instrument_id=INSTRUMENT,regist
         if len(sessions)>10000:raise ValueError('Registered calendar exceeds bounded history')
         calendar={'timezone':reference['timezone'],'effective_to':reference['effective_to'].isoformat() if reference['effective_to'] else None}
         bars=registered_history(now,sessions,calendar,instrument_id=instrument_id)
-    else:bars = closed_bars(now,instrument_id=instrument_id)
+    else:
+        # A pre-upgrade stream remains pinned until --registered-calendar
+        # explicitly selects a registered, prefix-verified successor.
+        through = 2026 if marker['calendar_version'] == LEGACY_VERSION else LATEST_YEAR
+        bars = closed_bars(now,instrument_id=instrument_id,through=through)
     if seed:
         selected = tuple(bar for bar in bars if bar.close_time <= marker['seed_end'])[-300:]
     else:

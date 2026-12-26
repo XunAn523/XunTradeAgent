@@ -24,7 +24,9 @@ def test_original_or_remote_database_is_rejected(url):
 def test_explicit_isolated_target_is_required():
     assert validate_target('postgresql://127.0.0.1:55434/xuntradeagent_paper_synthetic_0123456789ab') == 'xuntradeagent_paper_synthetic_0123456789ab'
     with pytest.raises(ValueError): closed_bars(datetime(2026,11,7))
-    with pytest.raises(ValueError, match='expired'): closed_bars(datetime(2027,1,1,tzinfo=timezone.utc))
+    with pytest.raises(ValueError, match='expired'): closed_bars(datetime(2027,1,1,tzinfo=timezone.utc),through=2026)
+    with pytest.raises(ValueError, match='expired'): closed_bars(datetime(2028,1,1,tzinfo=timezone.utc))
+    assert closed_bars(datetime(2027,1,4,7,tzinfo=timezone.utc))[-1].open_time.year == 2027
 
 
 def test_predeclared_second_stream_preserves_original_exact_values():

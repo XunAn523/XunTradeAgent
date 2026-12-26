@@ -1,0 +1,12 @@
+{
+  "schema_version": "exchange-holidays.v1",
+  "exchange": "CN.SSE",
+  "timezone": "Asia/Shanghai",
+  "reviewed_on": "2026-12-26",
+  "sources": [
+    {"year": 2027, "published_on": "2026-12-23", "url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml"}
+  ],
+  "years": {
+    "2027": [["2027-01-01", "2027-01-03"], ["2027-02-05", "2027-02-13"], ["2027-04-03", "2027-04-05"], ["2027-05-01", "2027-05-05"], ["2027-06-09", "2027-06-09"], ["2027-09-15", "2027-09-15"], ["2027-10-01", "2027-10-07"]]
+  }
+}
