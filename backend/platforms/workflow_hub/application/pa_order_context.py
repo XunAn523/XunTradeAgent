@@ -3,6 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from platforms.workflow_hub.application.pa_plans import PAPlans,checked
 from platforms.workflow_hub.application.pa_inputs import account_context
+from platforms.workflow_hub.application.pa_close_boundary import TIMEOUT, close_status, fill_cutoff
 from platforms.workflow_hub.domain.pa_plans import PAPlan,PAAutoPolicy,check_plan
 from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
@@ -71,7 +72,14 @@ async def fill_denial(c,row,bar):
     except ValueError as error:return str(error)
     if (approved['plan_hash']!=marker['plan_hash'] or str(approved['approval_id'])!=marker['approval_id']
             or row['source_id']!=marker['plan_id']):raise ValueError('PA_FILL_AUTHORITY_HASH_CHANGED')
-    if bar.open_time>=plan.valid_until:return 'PA_PLAN_EXPIRED_BEFORE_FILL'
+    now=await c.fetchval('select clock_timestamp()')
+    cutoff=fill_cutoff(bar,plan.valid_until,now)
+    if cutoff=='PA_PLAN_EXPIRED_BEFORE_FILL' and bar.open_time>=plan.valid_until:
+        # A worker restart may expose tomorrow's bar before the expiry job.
+        # Never consume it as a substitute for a missing final session.
+        if await close_status(c,row,plan.valid_until,now)==TIMEOUT:
+            return TIMEOUT
+    if cutoff:return cutoff
     if plan.action=='ENTER_LONG':
         if bar.open<=plan.stop_loss_price:return 'PA_ENTRY_ALREADY_BELOW_STOP'
         if plan.order_type=='MARKET' and abs(bar.open/plan.reference_price-1)>Decimal('.005'):return 'PA_ENTRY_PRICE_DRIFT_RECONFIRM'

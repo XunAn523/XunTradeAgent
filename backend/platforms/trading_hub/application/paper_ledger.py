@@ -133,10 +133,17 @@ class PostgresPaperLedger:
             return {'replayed':False,'receipt':None,'reason':'ORDER_TERMINAL'}
         policy=await connection.fetchval('select rules from trading.paper_execution_profiles where account_id=$1::uuid and revision=$2',row['account_id'],row['execution_profile_revision'])
         if context.get('pa_plan') and row['source_type']!='PROTECTION':
+            # A replay of a pre-submission bar must not cancel the live plan.
+            if row['submitted_at']>bar.open_time:
+                return {'replayed':False,'receipt':None,'reason':'NOT_NEXT_ELIGIBLE_BAR'}
+            from platforms.workflow_hub.application.pa_close_boundary import STALE, TIMEOUT
             from platforms.workflow_hub.application.pa_order_context import fill_denial
             denial=await fill_denial(connection,row,bar)
+            if denial==STALE:
+                return {'replayed':False,'receipt':None,'reason':denial}
             if denial:
-                await self._change(connection,order_id,'CANCELLED','order.cancelled',{'reason':denial},bar.close_time)
+                at=await connection.fetchval('select clock_timestamp()') if denial==TIMEOUT else bar.close_time
+                await self._change(connection,order_id,'CANCELLED','order.cancelled',{'reason':denial},at)
                 return {'replayed':False,'receipt':None,'reason':denial}
         if policy is None or execution_hash(decoded(policy))!=row['execution_config_hash']:
             raise ValueError('PAPER_REGISTERED_PROFILE_CHANGED')

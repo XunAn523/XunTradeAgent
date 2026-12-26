@@ -7,6 +7,7 @@ from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.shared.adapters.postgres.dispatch_repository import decoded
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.workflow_hub.application.pa_plans import checked
+from platforms.workflow_hub.application.pa_close_boundary import close_status, TIMEOUT
 
 async def schedule_expiry(c,repo,plan_id,run_id,expires):
     previous=await c.fetchrow('select * from pa.expiry_requests where plan_id=$1::uuid',plan_id)
@@ -98,15 +99,36 @@ class PAOrders:
             if now<plan.valid_until:return False
             disposition='SUPERSEDED' if str(run['current_plan_id'])!=plan_id else 'EXPIRED'
             cancelled=[]
+            evidence={}
             if disposition=='EXPIRED':
                 await c.fetchrow('select account_id from trading.accounts where account_id=$1 for update',run['account_id'])
-                orders=await c.fetch('''select o.order_id from trading.orders o join trading.order_intents i using(order_intent_id)
+                orders=await c.fetch('''select o.order_id,o.submitted_at,i.execution_context,i.instrument_id
+                    from trading.orders o join trading.order_intents i using(order_intent_id)
                     where i.account_id=$1 and i.source_type='AGENT' and i.source_id=$2 and o.status in ('ACCEPTED','PARTIALLY_FILLED') order by o.order_id for update of o''',run['account_id'],plan_id)
+                now=await c.fetchval('select clock_timestamp()')
                 for order in orders:
-                    await self.ledger._change(c,str(order['order_id']),'CANCELLED','order.cancelled',{'reason':'PA_PLAN_EXPIRED','plan_id':plan_id},now)
+                    status=await close_status(c,order,plan.valid_until,now)
+                    if status=='WAITING_CLOSE':
+                        # Returning False releases all locks and requests a normal Kafka redelivery.
+                        return False
+                    evidence[str(order['order_id'])]=status
+                for order in orders:
+                    reason=TIMEOUT if evidence[str(order['order_id'])]==TIMEOUT else 'PA_PLAN_EXPIRED'
+                    await self.ledger._change(c,str(order['order_id']),'CANCELLED','order.cancelled',{'reason':reason,'plan_id':plan_id},now)
                     cancelled.append(str(order['order_id']))
+                # A late bar can reach the ledger before this worker restarts.
+                # Preserve its terminal reason even if no open remainder exists.
+                for late in await c.fetch("""select o.order_id,o.submitted_at,i.execution_context,i.instrument_id,
+                            e.payload->>'reason' reason from trading.orders o
+                        join trading.order_intents i using(order_intent_id) join trading.order_events e using(order_id)
+                        where i.account_id=$1 and i.source_type='AGENT' and i.source_id=$2
+                          and o.status='CANCELLED' and e.payload->>'reason' in ($3,'PA_PLAN_EXPIRED_BEFORE_FILL')""",
+                        run['account_id'],plan_id,TIMEOUT):
+                    evidence[str(late['order_id'])]=(TIMEOUT if late['reason']==TIMEOUT else
+                        await close_status(c,late,plan.valid_until,now))
                 await c.execute("update pa.runs set state='STOPPED',reason='PA_PLAN_EXPIRED',updated_at=clock_timestamp() where run_id=$1::uuid and state in ('WAITING_APPROVAL','APPROVED')",run_id)
             receipt={'plan_id':plan_id,'run_id':run_id,'disposition':disposition,'cancelled_orders':cancelled,'observed_at':now.isoformat(),'protective_exits_remain_managed':True}
+            receipt['close_evidence']=evidence
             await c.execute('insert into pa.plan_terminations(plan_id,receipt,receipt_hash) values($1::uuid,$2::jsonb,$3)',plan_id,json.dumps(receipt),canonical_hash(receipt))
         return True
 
@@ -137,7 +159,7 @@ class PAOrders:
                 elif current:
                     order=current[-1]
                     state='CANCEL_PENDING' if order['cancel_pending'] and order['status'] in {'ACCEPTED','PARTIALLY_FILLED'} else 'EXPIRY_PENDING' if expired and order['status'] in {'ACCEPTED','PARTIALLY_FILLED'} else order['status']
-                    if order['status']=='CANCELLED' and order['reason'] in {'PA_PLAN_EXPIRED','PA_PLAN_EXPIRED_BEFORE_FILL'}:state='EXPIRED'
+                    if order['status']=='CANCELLED' and order['reason'] in {'PA_PLAN_EXPIRED','PA_PLAN_EXPIRED_BEFORE_FILL',TIMEOUT}:state='EXPIRED'
                 elif expired:state='EXPIRED'
                 elif state=='APPROVED':state='EXECUTION_PENDING'
             return {'state':state,'plan_expired':expired,'run_state':run['state'],'orders':orders,

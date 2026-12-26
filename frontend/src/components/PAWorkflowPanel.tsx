@@ -9,7 +9,7 @@ import PAManagementPanel from './PAManagementPanel';
 const states: Record<string,string> = { QUEUED:'等待派发', WAITING_DATA:'等待数据中台', ANALYZING:'两阶段分析中', WAITING_APPROVAL:'待人工确认',
   APPROVED:'已批准，等待执行', EXECUTING:'Paper 委托处理中', OBSERVING:'已对账，持续观察', STOPPED:'已停止／无交易', PAUSED:'已暂停', CANCELLED:'已取消', FAILED:'需要复查' };
 const actions: Record<string,string> = { ENTER_LONG:'做多开仓', REDUCE_LONG:'减仓', EXIT_LONG:'平仓', CANCEL_ORDER:'撤单', NO_TRADE:'不交易' };
-const orderStates: Record<string,string> = { ACCEPTED:'待成交', PARTIALLY_FILLED:'部分成交', FILLED:'已全部成交', CANCELLED:'已撤销', EXPIRED:'已过期', EXPIRY_PENDING:'已过期，等待撤余单', CANCEL_PENDING:'撤单待回执', EXECUTION_PENDING:'等待接纳', NO_TRADE:'不交易' };
+const orderStates: Record<string,string> = { ACCEPTED:'待成交', PARTIALLY_FILLED:'部分成交', FILLED:'已全部成交', CANCELLED:'已撤销', EXPIRED:'已过期', EXPIRY_PENDING:'到期处理中，等待核对成交与余量', CANCEL_PENDING:'撤单待回执', EXECUTION_PENDING:'等待接纳', NO_TRADE:'不交易' };
 const reasons: Record<string,string> = { PA_MODEL_BUDGET_REQUIRED:'等待关联原模型预算，尚未发起收费调用', PA_CONFIRMATION_REQUIRED:'请审阅最终版本后确认',
   PA_NO_TRADE:'建议不交易，保留分析证据', PA_D0_LATEST_CLOSED_SESSION_REQUIRED:'需要最新 D0 数据后重新分析', PA_ACCOUNT_CHANGED_REANALYZE:'账户发生变化，请重新分析',
   PA_RECONCILED_DESCRIPTIVE_FEEDBACK:'账本已核对，归因供复查', PA_ORDER_ACCEPTED:'委托已接纳，等待后续可成交日线', PA_EXECUTION_QUEUED:'最终计划已固定并派发' };
@@ -72,6 +72,8 @@ export default function PAWorkflowPanel({compact=false}:{compact?:boolean}) {
         <button type="button" className="primary-button" disabled={busy||editQty!==plan.quantity||editStop!==(plan.stop_loss_price??'')} onClick={()=>void command(()=>paApprove(active,current.plan_hash),'已确认最终计划，等待 Paper 接纳')}>确认此版本并提交 Paper</button></div>}
       {detail.approvals.map(a=><p key={a.approval_id}>批准方式：{a.mode==='AUTO'?'自动政策':'人工确认'}</p>)}
       {detail.lifecycle&&<p data-testid="pa-lifecycle">计划／委托状态：{orderStates[detail.lifecycle.state]??states[detail.lifecycle.state]??detail.lifecycle.state}</p>}
+      {detail.lifecycle?.orders.some(o=>o.reason==='PA_CLOSE_FACT_TIMEOUT')&&
+        <p role="status">收盘行情未在时限内确认，已撤销剩余委托。已成交部分继续保留原保护规则。</p>}
       {detail.lifecycle?.orders.map(o=><div key={o.order_id} data-testid={'pa-order-'+o.order_id}><p>{o.source_type==='PROTECTION'?'持仓保护':'Paper 委托'} {o.order_id} · {orderStates[o.status]??o.status} · 已成交 {o.filled_quantity}/{o.quantity} · 费用 ¥{o.fees}{o.reason?` · ${o.reason}`:''}</p>
         {o.cancel_pending&&<small>撤单已派发，等待最终回执。</small>}{o.can_cancel&&<button data-tone="stop" type="button" disabled={busy} onClick={()=>void command(()=>paCancelOrder(active,o.order_id),'撤单已派发，请核对最终回执')}>撤销剩余委托</button>}</div>)}
       {!!detail.executions.length&&<details><summary>原始接纳收据</summary>{detail.executions.map((e,i)=><p key={i}>{e.receipt.order_id} · 接纳时 {e.receipt.status}，当前状态以上方权威记录为准。</p>)}</details>}
