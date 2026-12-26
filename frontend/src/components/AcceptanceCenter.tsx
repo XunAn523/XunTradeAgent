@@ -1,9 +1,17 @@
-import { ArrowLeft, CalendarDays, CheckCircle2, CircleDashed, CircleX, Clock3, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CalendarDays, CheckCircle2, CircleDashed, CircleX, Clock3, Download, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { flowNames, isPreview, status, useAcceptance, type Evidence, type FlowName, type Snapshot } from '../services/acceptance';
 import './AcceptanceCenter.css';
 
 const observers = { RUNNING: '观察进程在线', OFFLINE: '观察进程离线', FINISHED: '观察已结束', UNKNOWN: '进程未知', OVERDUE: '观察已超期' };
+const progressLabels = { WAITING_CLOSE: '等待收盘', ADVANCING: '等待检查回执', OVERDUE: '进度超期', REVIEW: '等待复核', FINISHED: '已结束', UNKNOWN: '进度未知' };
+const databases = { UNKNOWN: '未探测', EVIDENCE_ONLY: '未探测，仅有历史证据', REACHABLE: '最近探测可达', UNREACHABLE: '最近探测失败' };
+const alerts = {
+  MISSED_WINDOW: '错过收盘窗口，请复核交易日缺口', OBSERVER_OFFLINE: '观察进程离线，请核查运行状态',
+  CHECK_OVERDUE: '收盘检查超期，请复核最新记录', DATE_EVIDENCE_INVALID: '交易日证据无效，请复核日期',
+  REVIEW_REQUIRED: '需要人工复核验收记录',
+};
 const calendarStates = { OK: '覆盖充足', RENEW_SOON: '即将续期', INSUFFICIENT: '覆盖不足', EXPIRED: '已过期', UNKNOWN: '未确认' };
 const stages: Record<string, string> = {
   OBSERVING: '观察中', COMPLETED: '已完成', WAITING: '等待中', RUNNING: '运行中', QUEUED: '排队中',
@@ -47,6 +55,44 @@ function dateTime(date?: string | null) {
   return date && Number.isFinite(Date.parse(date)) ? bj.format(new Date(date)) : '—';
 }
 
+// Keep only validated fields used by the view, even if the server later adds private data.
+function iso(value: string | null) {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+    && Number.isFinite(Date.parse(value)) ? value : null;
+}
+function summary(f: Evidence): Evidence {
+  const known = <T extends string>(value: T | null | undefined, dict: object): value is T =>
+    typeof value === 'string' && Object.hasOwn(dict, value);
+  const count = (n: number | null) => n != null && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  const amount = (v: string | null) => typeof v === 'string' && /^\d{1,14}(?:\.\d{1,12})?$/.test(v) ? v : null;
+  const timeline = (Array.isArray(f.timeline) ? f.timeline : []).flatMap(t =>
+    typeof t?.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isFinite(Date.parse(t.date))
+    && new Date(t.date).toISOString().slice(0, 10) === t.date && (t.state === 'CLOSED' || t.state === 'PENDING')
+      ? [{ date: t.date, state: t.state }] : []);
+  return {
+    flow: f.flow, run_id: typeof f.run_id === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(f.run_id) ? f.run_id : null,
+    state: known(f.state, status) ? f.state : 'UNAVAILABLE', observer: known(f.observer, observers) ? f.observer : 'UNKNOWN',
+    progress: known(f.progress, progressLabels) ? f.progress : 'UNKNOWN', database: known(f.database, databases) ? f.database : 'UNKNOWN',
+    alert: known(f.alert, alerts) ? f.alert : null, timeline, reason: known(f.reason, reasons) ? f.reason : 'REVIEW_REQUIRED',
+    workflow_state: known(f.workflow_state, stages) ? f.workflow_state : null,
+    checked_at: iso(f.checked_at), next_close: iso(f.next_close), stop_before: iso(f.stop_before),
+    observed: count(f.observed), required: count(f.required), orders: count(f.orders), fills: count(f.fills),
+    pending: count(f.pending), protections: count(f.protections), quantity: amount(f.quantity), reconciliations: count(f.reconciliations),
+    calls: count(f.calls), fee_upper_cny: amount(f.fee_upper_cny), new_model_calls: count(f.new_model_calls),
+    gates: f.gates.flatMap(g => known(g?.name, labels) && (g.state === 'PASS' || g.state === 'FAIL' || g.state === 'WAIT')
+      ? [{ name: g.name, state: g.state, reason: known(g.reason, reasons) ? g.reason : 'REVIEW_REQUIRED' }] : []),
+  };
+}
+
+function download(snapshot: Snapshot) {
+  const data = { read_only: true, checked_at: iso(snapshot.checked_at), flows: snapshot.flows.map(summary) };
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  link.download = 'xuntrade-acceptance.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function Calendar({ value }: { value: Snapshot['calendar'] }) {
   return <section className="ac-calendar">
     <strong><CalendarDays size={17} />随附交易日历</strong>
@@ -57,7 +103,48 @@ function Calendar({ value }: { value: Snapshot['calendar'] }) {
   </section>;
 }
 
-function Flow({ name, item }: { name: FlowName; item?: Evidence }) {
+function comparison(f: Evidence): Record<string, string | number | null> {
+  return {
+    验收: status[f.state], 进程: observers[f.observer], 进度: progressLabels[f.progress ?? 'UNKNOWN'],
+    数据库: databases[f.database ?? 'UNKNOWN'], 告警: f.alert ? alerts[f.alert] : '未报告', 原因: reasons[f.reason],
+    收盘次数: f.observed, 下次收盘: dateTime(f.next_close), 截止: dateTime(f.stop_before),
+    订单: f.orders, 成交: f.fills, 待处理: f.pending, 保护单: f.protections, 持仓: f.quantity,
+    对账: f.reconciliations, 模型调用: f.calls, 观察期新增: f.new_model_calls, 费用上限: f.fee_upper_cny,
+    ...Object.fromEntries(f.gates.map(g => [labels[g.name], status[g.state]])),
+    ...Object.fromEntries((f.timeline ?? []).map(t => [t.date, t.state === 'CLOSED' ? '已收盘' : '待收盘'])),
+  };
+}
+
+function Timeline({ item, previous }: { item: Evidence; previous: Evidence[] }) {
+  const [selection, select] = useState<Evidence>();
+  const prior = selection && previous.includes(selection) ? selection : previous[0];
+  const before = prior ? comparison(prior) : {};
+  const now = comparison(item);
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(k => before[k] !== now[k]);
+  return <details className="ac-timeline">
+    <summary>收盘时间线与历史对比 <span>本次浏览 · {previous.length + 1} 条</span></summary>
+    <div className="ac-days">
+      {item.timeline?.length ? item.timeline.map(t => <span key={t.date} data-tone={t.state === 'CLOSED' ? 'PASS' : 'WAIT'}>
+        <time dateTime={t.date}>{t.date}</time> {t.state === 'CLOSED' ? '已收盘' : '待收盘'}
+      </span>) : '暂无交易日证据'}
+    </div>
+    <label className="ac-compare">对比记录
+      <select disabled={!prior} value={previous.indexOf(prior)} onChange={event => select(previous[Number(event.target.value)])}>
+        {!prior && <option value={-1}>暂无同一运行的历史记录</option>}
+        {previous.map((p, index) => <option key={index} value={index}>
+          {index === 0 ? '上次' : '前 ' + (index + 1) + ' 次'} · {dateTime(p.checked_at)} · {status[p.state]}
+        </option>)}
+      </select>
+    </label>
+    {prior && <div className="ac-diff" aria-live="polite">
+      {changed.length ? changed.map(k => <div key={k}><b>{k}</b> {before[k] ?? '—'} → {now[k] ?? '—'}</div>)
+        : '核验结果无变化'}
+    </div>}
+    <small>只保留本页刷新时的最近 50 条不同记录，重载页面后清空。</small>
+  </details>;
+}
+
+function Flow({ name, item, previous }: { name: FlowName; item?: Evidence; previous: Evidence[] }) {
   const gates = item?.gates ?? [];
   const passed = gates.filter(g => g.state === 'PASS').length;
   const observe = item?.observer ?? 'UNKNOWN';
@@ -78,6 +165,11 @@ function Flow({ name, item }: { name: FlowName; item?: Evidence }) {
       <span data-tone={observe} className="ac-observer">{observers[observe]}</span>
       <span data-tone={state} className="ac-tag">{status[state]}</span>
     </header>
+    <div className="ac-health">
+      <span className="ac-progress" data-tone={item?.progress}>进度 · {progressLabels[item?.progress ?? 'UNKNOWN']}</span>
+      <span className="ac-database" data-tone={item?.database}>数据库 · {databases[item?.database ?? 'UNKNOWN']}</span>
+    </div>
+    {item?.alert && <p className="ac-alert" role="alert">{alerts[item.alert]}</p>}
     <div className="ac-highlight">
       <strong title={item?.reason}>{reasons[item?.reason ?? 'EVIDENCE_MISSING'] ?? '需要复核验收依据'}</strong>
       <span>已观察收盘 <b>{item?.observed ?? '—'}{item?.required != null && ' / ' + item.required}</b> 次</span>
@@ -87,6 +179,7 @@ function Flow({ name, item }: { name: FlowName; item?: Evidence }) {
       <div><dt>下次收盘</dt><dd>{dateTime(item?.next_close)}</dd></div>
       <div><dt>观察截止</dt><dd>{dateTime(item?.stop_before)}</dd></div>
     </dl>
+    {item && <Timeline item={item} previous={previous} />}
     <section className="ac-gates">
       <h3>验收证据 {gates.length ? <><progress value={passed} max={gates.length} aria-label="已通过的核验项" />
         <span>{passed} / {gates.length} 项通过</span></> : <span>暂缺记录</span>}</h3>
@@ -105,20 +198,43 @@ function Flow({ name, item }: { name: FlowName; item?: Evidence }) {
   </article>;
 }
 
+function EvidenceColumns({ snapshot }: { snapshot: Snapshot }) {
+  // Only evidence from a flow counts. The HTTP snapshot time changes on every read.
+  const current = useMemo(() => snapshot.flows.map(summary), [snapshot]);
+  const [history, setHistory] = useState<Evidence[][]>([]);
+  useEffect(() => {
+    const fingerprint = JSON.stringify(current);
+    setHistory(old => [current, ...old.filter(previous => JSON.stringify(previous) !== fingerprint)].slice(0, 50));
+  }, [current]);
+  return <div className="ac-columns">{flowNames.map(name => {
+    const item = current.find(f => f.flow === name);
+    const seen = new Set([JSON.stringify(item)]);
+    const previous = history.flat().filter(f => {
+      if (!item?.run_id || f.flow !== name || f.run_id !== item.run_id) return false;
+      const key = JSON.stringify(f);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 49);
+    return <Flow key={name + item?.run_id} name={name} item={item} previous={previous} />;
+  })}</div>;
+}
+
 export default function AcceptanceCenter() {
   const { snapshot, busy, error, refresh } = useAcceptance();
   return <main className="ac-center" aria-busy={busy}>
     <header className="ac-top">
       <div><div className="ac-context">{!isPreview && <Link to="/workspace"><ArrowLeft size={14} />总览</Link>}
         <ShieldCheck size={15} />隔离验收 · 合成行情 · 只读</div><h1>双工作流运行与验收中心</h1></div>
-      <span role="status">北京时间 · {snapshot ? dateTime(snapshot.checked_at) : busy ? '正在核验…' : '—'}</span>
+      <span role="status">查询时间 · 北京时间 {snapshot ? dateTime(snapshot.checked_at) : busy ? '正在核验…' : '—'}</span>
+      {snapshot && <button type="button" disabled={busy} className="ac-export" onClick={() => download(snapshot)}>
+        <Download size={15} />导出脱敏 JSON</button>}
       <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={15} />{busy ? '读取中' : '刷新'}</button>
     </header>
     {error && <p className="ac-error" role="alert">{error}</p>}
     {snapshot && <>
       <Calendar value={snapshot.calendar} />
-      <div className="ac-columns">{flowNames.map(name =>
-        <Flow key={name} name={name} item={snapshot.flows.find(f => f.flow === name)} />)}</div>
+      <EvidenceColumns snapshot={snapshot} />
       <footer>所有时间均为北京时间 · “—” 表示暂无数据或不适用 · 费用上限仅作估算，实际扣费以服务商账单为准</footer>
     </>}
   </main>;

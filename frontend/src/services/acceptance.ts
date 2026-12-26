@@ -12,6 +12,10 @@ export interface Evidence {
   flow: FlowName;
   state: keyof typeof status;
   observer: 'RUNNING' | 'OFFLINE' | 'FINISHED' | 'UNKNOWN' | 'OVERDUE';
+  progress?: 'WAITING_CLOSE' | 'ADVANCING' | 'OVERDUE' | 'REVIEW' | 'FINISHED' | 'UNKNOWN';
+  database?: 'UNKNOWN' | 'EVIDENCE_ONLY' | 'REACHABLE' | 'UNREACHABLE';
+  timeline?: { date: string; state: 'CLOSED' | 'PENDING' }[];
+  alert?: 'MISSED_WINDOW' | 'OBSERVER_OFFLINE' | 'CHECK_OVERDUE' | 'DATE_EVIDENCE_INVALID' | 'REVIEW_REQUIRED' | null;
   reason: string;
   run_id: Text;
   workflow_state: Text;

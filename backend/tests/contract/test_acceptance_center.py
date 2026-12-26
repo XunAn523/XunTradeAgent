@@ -11,7 +11,8 @@ import pytest
 from apps.api.src import acceptance_center as center
 from apps.api.src.routers.workflows import router
 
-NOW = datetime.now(timezone.utc)
+NOW = datetime(2026, 1, 8, 8, tzinfo=timezone.utc)
+FIRST = datetime(2026, 1, 5, 7, tzinfo=timezone.utc)
 SECRET = 'DO_NOT_RETURN_THIS_VALUE'
 
 
@@ -25,6 +26,11 @@ def read(path):
 
 @pytest.fixture
 def records(tmp_path, monkeypatch):
+    class EvidenceClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+    monkeypatch.setattr(center, 'datetime', EvidenceClock)
     monkeypatch.setenv('XUNTRADE_ACCEPTANCE_ROOT', str(tmp_path))
     files = []
     for prefix, gates, reason in [('a', center.A_GATES, 'A_LOOP_VERIFIED'),
@@ -39,7 +45,9 @@ def records(tmp_path, monkeypatch):
                         stop_before=(NOW + timedelta(days=7)).isoformat(),
                         next_close=None, gates=[], private=SECRET)
         detail = {
-            'a_actual_dates': dict(clock_evidence='WALL_CLOCK_ONLY', verified_window_sessions=3, required_sessions=3),
+            'a_actual_dates': dict(clock_evidence='WALL_CLOCK_ONLY', verified_window_sessions=3, required_sessions=3,
+                                   candidate_sessions=[dict(trading_date=f'2026-01-0{i}', open_at=f'2026-01-0{i}T09:30:00+08:00',
+                                                            close_at=f'2026-01-0{i}T15:00:00+08:00') for i in (5,6,7)]),
             'a_session_projection': dict(verified=3, required=3),
             'a_runtime_feedback': dict(decision=dict(action='OBSERVE')),
             'pa_finance': dict(quantity='0.00', fill_count=2),
@@ -51,9 +59,10 @@ def records(tmp_path, monkeypatch):
         if prefix == 'a':
             source['run_id'] = run_id
             evidence.update(scope=center.SCOPES['A'], workflow_state='COMPLETED', orders=0, fills=0, observed=3,
-                            required=3, real_alpha_qualified=False, clock_evidence='WALL_CLOCK_ONLY')
+                            required=3, real_alpha_qualified=False, clock_evidence='WALL_CLOCK_ONLY',
+                            sessions=[dict(date=f'2026-01-0{i}', eligible=True) for i in (5,6,7)])
         else:
-            source['pa'] = dict(run_id=run_id, plan=dict(plan_hash='a' * 64), verified=True)
+            source['pa'] = dict(run_id=run_id, plan=dict(plan_hash='a' * 64, valid_until=FIRST.isoformat()), verified=True)
             evidence.update(scope=center.SCOPES['PA'], approval='HUMAN_CONFIRMED', plan_hash='a' * 64,
                             workflow_state='OBSERVING', orders=[dict(private=SECRET, source_type='AGENT', side='BUY'),
                                                                dict(source_type='PROTECTION', side='SELL')],
@@ -155,16 +164,16 @@ def test_stale_order_evidence_hidden_after_failed_check(records, state, monkeypa
 @pytest.mark.parametrize('offset,observer', [(1800, 'RUNNING'), (-60, 'RUNNING'), (-970, 'OVERDUE')])
 def test_sleep_is_normal_until_next_close(records, monkeypatch, offset, observer):
     script = records[0].parent / 'paper_watch.py'
-    checked = NOW - timedelta(days=2)
+    checked = FIRST - timedelta(days=2)
     fake = SimpleNamespace(cmdline=lambda: ['python', str(script), '--watch'],
                            create_time=lambda: checked.timestamp(), is_running=lambda: True)
     monkeypatch.setattr(center.psutil, 'Process', lambda _: fake)
     data = read(records[0])
     data['gates'][-1]['state'] = 'WAIT'
-    write(records[0], data | dict(state='WAIT', checked_at=checked.isoformat(),
-                                  next_close=(NOW + timedelta(seconds=offset)).isoformat(),
+    write(records[0], data | dict(state='WAIT', checked_at=checked.isoformat(), observed=0, sessions=[],
+                                  next_close=FIRST.isoformat(),
                                   reason='PAPER_ACTUAL_TRADING_DATES_PENDING'))
-    result = center.snapshot()['flows'][0]
+    result = center._inspect(records[0].parent.parent,'A',FIRST-timedelta(seconds=offset))
     assert result['observer'] == observer and result['state'] == 'WAIT'
     fake.create_time = lambda: NOW.timestamp()
     assert center.snapshot()['flows'][0]['observer'] == 'OFFLINE'
@@ -182,6 +191,57 @@ def test_bad_evidence_isolated(records, monkeypatch):
         assert a['reason'] == 'EVIDENCE_INVALID' and pa['state'] == 'PASS'
     monkeypatch.setattr(center, '_calendar', lambda: (_ for _ in ()).throw(OSError()))
     assert center.snapshot()['calendar']['state'] == 'UNKNOWN'
+
+
+@pytest.mark.parametrize('closed,as_of', [
+    (['2026-01-05','2026-01-06'], '2026-01-06T14:59:59+08:00'),
+    (['2026-01-05','2026-01-06'], '2026-01-05T15:00:00+08:00'),
+    (['2026-01-03','2026-01-05'], NOW.isoformat()),
+    (['2026-01-05','2026-01-07'], NOW.isoformat()),
+    (['2026-01-05','2026-01-09'], NOW.isoformat()),
+])
+def test_ineligible_roundtrip_is_hidden(records, closed, as_of):
+    path = records[1]
+    write(path, read(path) | dict(closed_dates=closed,checked_at=as_of))
+    a, pa = center.snapshot()['flows']
+    assert a['state'] == 'PASS'
+    assert pa['state'] == 'ERROR' and pa['alert'] == 'DATE_EVIDENCE_INVALID'
+    assert pa['timeline'] == [] and pa['gates'] == []
+
+
+def test_unreviewed_calendar_and_tampered_a_session(records):
+    path = records[0]
+    data = read(path)
+    write(path, data | dict(calendar_version='unknown'))
+    assert center.snapshot()['flows'][0]['alert'] == 'DATE_EVIDENCE_INVALID'
+    data['sessions'][2]['date'] = '2026-01-08'
+    write(path, data)
+    assert center.snapshot()['flows'][0]['alert'] == 'DATE_EVIDENCE_INVALID'
+
+
+def test_missed_window_has_priority_over_sleep(records, monkeypatch):
+    path = records[1]
+    data = read(path)
+    monkeypatch.setattr(center,'_process',lambda *args:'RUNNING')
+    write(path,data | dict(state='WAIT',closed_dates=[],observed=0, next_close=FIRST.isoformat(),
+                           checked_at=(FIRST-timedelta(hours=5)).isoformat(),reason='WAITING_ENTRY_CLOSE'))
+    result = center.snapshot()['flows'][1]
+    assert result['alert'] == 'MISSED_WINDOW' and result['progress'] == 'OVERDUE'
+    assert result['timeline'] == [dict(date='2026-01-05',state='PENDING')]
+
+
+def test_probe_is_independent_of_success_and_expires(records):
+    p = records[1].with_name('database-status.json')
+    data = dict(flow='PA',run_id=read(records[1])['run_id'],scope='SYNTHETIC_PAPER_ONLY',
+                state='UNREACHABLE',checked_at=NOW.isoformat())
+    write(p,data)
+    a, pa = center.snapshot()['flows']
+    assert a['database']=='EVIDENCE_ONLY' and len(a['timeline']) == 3
+    assert pa['database']=='UNREACHABLE' and pa['state']=='PASS'
+    for change in (dict(run_id=str(uuid4())),dict(scope='LIVE'),
+                   dict(checked_at=(NOW-timedelta(seconds=121)).isoformat())):
+        write(p,data | change)
+        assert center.snapshot()['flows'][1]['database']=='EVIDENCE_ONLY'
 
 
 def test_local_only_route(records):

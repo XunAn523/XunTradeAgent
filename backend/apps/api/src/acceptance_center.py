@@ -12,6 +12,7 @@ from uuid import UUID
 
 import psutil
 from fastapi import HTTPException, Request
+from apps.api.src.acceptance_dates import progress, verify_dates
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[3] / 'var' / 'validation'
 MAX_BYTES = 1 << 20
@@ -71,7 +72,7 @@ def _read(root, path):
         return _publication(path, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=6)
 def _publication(path, inode, modified, created, size):
     if path.resolve(strict=True) != path or not path.is_file() or size > MAX_BYTES:
         raise ValueError('Unsafe report')
@@ -126,7 +127,8 @@ def _blank(flow, reason):
     fields = ('run_id workflow_state observed required checked_at next_close stop_before orders fills '
               'pending protections quantity reconciliations calls fee_upper_cny new_model_calls')
     return dict.fromkeys(fields.split()) | dict(flow=flow, state='UNAVAILABLE', observer='UNKNOWN',
-                                               reason=reason, gates=[])
+                                               reason=reason, gates=[], progress='UNKNOWN',
+                                               database='UNKNOWN', timeline=[], alert=None)
 
 
 def _gates(flow, source):
@@ -241,6 +243,13 @@ def _inspect(root, flow, now):
             result.update(orders=len(report['orders']), pending=_count(report['pending_count']),
                           protections=_count(report['protection_count']), quantity=_amount(report['quantity']),
                           reconciliations=_count(report['reconciliations']))
+    if state in {'PASS', 'COMPLETED', 'WAIT'}:
+        try:
+            verify_dates(report, source, gates, result, now)
+        except (ImportError, OSError, KeyError, TypeError, AttributeError, ValueError, IndexError, OverflowError):
+            result.update(state='ERROR', reason='EVIDENCE_INCOMPLETE', progress='REVIEW',
+                          alert='DATE_EVIDENCE_INVALID', timeline=[], gates=[], observer='UNKNOWN')
+            return result
     if state in {'PASS', 'COMPLETED'}:
         if not _complete(flow, gates, result, report):
             result.update(state='ERROR', reason='EVIDENCE_INCOMPLETE')
@@ -271,13 +280,33 @@ def _calendar():
     return reference_calendar()
 
 
+def _database(root, result, now):
+    # Never open a database connection in the preview. Only a fresh, run-specific
+    # receipt from the optional external probe can attest to connectivity.
+    fallback = 'EVIDENCE_ONLY' if result['gates'] else 'UNKNOWN'
+    directory = root / ('a-loop-1' if result['flow'] == 'A' else 'b-loop-1')
+    try:
+        probe = _read(root, directory/'database-status.json')
+        if (result['run_id'] and probe['flow'] == result['flow'] and probe['run_id'] == result['run_id']
+                and probe['scope'] == 'SYNTHETIC_PAPER_ONLY'
+                and probe['state'] in {'REACHABLE', 'UNREACHABLE'}
+                and 0 <= (now - _time(probe['checked_at'])).total_seconds() <= 120):
+            return probe['state']
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError):
+        pass
+    return fallback
+
+
 def snapshot():
     now = datetime.now(timezone.utc)
     root = Path(os.environ.get('XUNTRADE_ACCEPTANCE_ROOT') or DEFAULT_ROOT)
     flows = []
     for flow in SCOPES:
         try:
-            flows.append(_inspect(root, flow, now))
+            result = _inspect(root, flow, now)
+            result['progress'] = progress(result, now)
+            result['database'] = _database(root, result, now)
+            flows.append(result)
         except FileNotFoundError:
             flows.append(_blank(flow, 'EVIDENCE_MISSING'))
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError):
