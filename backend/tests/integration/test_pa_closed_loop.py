@@ -20,7 +20,9 @@ async def test_pa_complete_controlled_fill_cancel_protection_feedback_loop(execu
     assert first['receipt']['fill_id']
     async with f.pool.acquire() as c,c.transaction():assert (await f.execution.writer.ledger.fill_order(c,order.order_id,partial,previous_close=f.bars[-4].close))['replayed']
     before=await audit(f,identifier,cause='CONTROLLED_PARTIAL_LOOP')
-    assert json.loads(before['body'])['financial']['quantity']=='100'
+    partial_body=json.loads(before['body'])
+    assert partial_body['financial']['quantity']=='100'
+    assert [rule['state'] for rule in partial_body['account_context']['protection']]==['V1_ACTIVE']
     command=await orders.request_cancel(identifier,order.order_id,'closed-loop-cancel-remainder')
     assert (await deliver(f,command))['status']=='CANCELLED'
     assert await f.pool.fetchval("select remaining_quantity from trading.protective_exit_rules where state='V1_ACTIVE'")==100
@@ -35,6 +37,9 @@ async def test_pa_complete_controlled_fill_cancel_protection_feedback_loop(execu
     after=await audit(f,identifier,cause='CONTROLLED_PROTECTIVE_EXIT_LOOP')
     assert after==await audit(f,identifier,cause='CONTROLLED_PROTECTIVE_EXIT_LOOP')
     body=json.loads(after['body']);assert body['financial']['quantity']=='0' and body['financial']['fill_count']==2
+    # Retain terminal evidence in the ledger without blocking natural roundtrips.
+    assert await f.pool.fetchval("select count(*) from trading.protective_exit_rules where state='TRIGGERED' and remaining_quantity=0")==1
+    assert body['account_context']['protection']==[] and body['account_context']['pending_orders']==[]
     assert Decimal(body['financial']['total_fees'])==await f.pool.fetchval('select sum(fee) from trading.fills')
     assert [body]==await f.analytics.read_points(str(after['projection_id']),'reconciliations',0,1)
     assert body['actual_runtime_sessions']==0 and not body['live_qualified'] and not body['real_alpha_qualified']

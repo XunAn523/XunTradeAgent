@@ -42,7 +42,9 @@ async def account_context(c,account_id,instrument_id,*,lock=True):
         left join trading.paper_order_progress p using(order_id)
         where i.account_id=$1::uuid and o.status in ('ACCEPTED','PARTIALLY_FILLED') order by o.order_id limit 101''',account_id)
     protection=await c.fetch('''select protective_exit_id,state,remaining_quantity,stop_loss_price,take_profit_price from trading.protective_exit_rules
-        where account_id=$1::uuid and instrument_id=$2 and state not in ('CANCELLED','COMPLETED') order by protective_exit_id limit 101''',account_id,instrument_id)
+        where account_id=$1::uuid and instrument_id=$2
+        and not (state in ('CANCELLED','TRIGGERED') and remaining_quantity=0)
+        order by protective_exit_id limit 101''',account_id,instrument_id)
     audit=await c.fetchrow("select count(*) as entries,coalesce(sum(amount),0) as cash from trading.cash_ledger_entries where account_id=$1::uuid and currency='CNY'",account_id)
     if len(pending)>100 or len(protection)>100 or audit['cash']!=account['available_cash']:raise ValueError('PA_ACCOUNT_RECONCILIATION_REQUIRED')
     return wire({'version':'pa-account-context-v1','account_id':str(account_id),'instrument_id':instrument_id,
