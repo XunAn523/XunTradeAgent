@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime,timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 import httpx
 import psutil
@@ -60,10 +62,17 @@ class Guardian:
         self.state=contained(self.root,self.config['state_directory']);self.state.mkdir(exist_ok=True,parents=True)
         self.minimum=int(self.config.get('minimum_free_bytes',2*1024**3))
         if self.minimum<64*1024**2:raise ValueError('Invalid disk reserve')
+        self.backup_policy=self.config.get('backup_policy','helper-v1')
+        self.interval=int(self.config.get('backup_interval_seconds',86400))
+        if self.backup_policy not in {'manifest-v1','helper-v1'} or self.interval<=0:
+            raise ValueError('Invalid backup policy')
+        self.backup_status={}
+        self.retry_after=0
 
     def event(self,state,reasons):
         # Fixed codes only. Never include errors, request bodies or credentials.
         value={'checked_at':datetime.now(timezone.utc).isoformat(),'state':state,'reasons':sorted(set(reasons))}
+        value['backup']=self.backup_status
         previous=read(self.state/'status.json') if (self.state/'status.json').is_file() else None
         write(self.state/'status.json',value)
         if previous is None or (previous['state'],previous['reasons'])!=(state,value['reasons']):
@@ -117,24 +126,83 @@ class Guardian:
             module['stop'](metadata,profile)
         module['start'](metadata,profile);return 'RESTORED'
 
-    def backup(self):
+    def _backup_age(self):
         receipt=self.state/'last-backup.json'
-        if receipt.is_file() and time.time()-read(receipt)['completed_epoch']<self.config.get('backup_interval_seconds',86400):return
-        disk_budget(self.root,self.minimum+int(self.config.get('backup_reserve_bytes',512*1024**2)))
+        if not receipt.is_file():return None
+        try:
+            last=read(receipt)
+            age=time.time()-float(last['completed_epoch'])
+            if not math.isfinite(age) or age<0 or last['helper_sha256']!=self.config['backup_helper_sha256']:
+                return None
+            if self.backup_policy!=last.get('policy','helper-v1'):return None
+            if self.backup_policy=='manifest-v1':
+                if last['source_sha']!=self.release()[0]['source_sha']:return None
+                manifest=contained(self.state,self.state/'manifests'/(last['backup_id']+'.json'))
+                if hashlib.sha256(manifest.read_bytes()).hexdigest()!=last['manifest_sha256']:return None
+            return int(age)
+        except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
+            return None
+
+    def backup(self):
+        reserve=int(self.config.get('backup_reserve_bytes',512*1024**2))
+        if reserve<0:raise ValueError('Invalid backup reserve')
+        disk_budget(self.root,self.minimum+reserve)
         helper=contained(self.root,self.config['backup_helper'])
         if hashlib.sha256(helper.read_bytes()).hexdigest()!=self.config['backup_helper_sha256']:raise ValueError('Backup helper changed')
         environment=dict(os.environ);environment.update(self.config.get('backup_environment',{}))
+        evidence={'policy':self.backup_policy,'helper_sha256':self.config['backup_helper_sha256']}
+        if self.backup_policy=='manifest-v1':
+            from scripts.backup_manifest import verify_manifest
+            release=self.release()[0]['source_sha']
+            identity=str(uuid4())
+            directory=contained(self.state,self.state/'manifests')
+            directory.mkdir(exist_ok=True)
+            manifest=directory/(identity+'.json')
+            environment.update(XUNTRADE_BACKUP_MANIFEST=str(manifest),XUNTRADE_BACKUP_ID=identity,
+                               XUNTRADE_BACKUP_RELEASE=release)
         # Helper reports only after an owned, isolated restore and comparison.
         result=subprocess.run([sys.executable,str(helper)],cwd=self.root.parent,env=environment,
             capture_output=True,timeout=600)
         if result.returncode:raise RuntimeError('Backup restore check failed')
-        write(receipt,{'completed_epoch':time.time(),'helper_sha256':self.config['backup_helper_sha256']})
+        if self.backup_policy=='manifest-v1':
+            verified=verify_manifest(manifest,self.root,release)
+            if verified['backup_id']!=identity or self.release()[0]['source_sha']!=release:
+                raise ValueError('Backup identity changed')
+            evidence.update(verified,source_sha=release)
+        write(self.state/'last-backup.json',dict(evidence,completed_epoch=time.time()))
+
+    def _schedule_backup(self,enabled,reasons):
+        age=self._backup_age()
+        due=age is None or age>=self.interval
+        self.backup_status={'policy':self.backup_policy,'age_seconds':age,'interval_seconds':self.interval,
+                            'state':'DISABLED' if not enabled else 'CURRENT'}
+        if not enabled or not due:return
+        # Historical market collection errors are advisory for backups only.
+        # Keep them visible in the overall health and do not relax safety checks.
+        if set(reasons)-{'COLLECTION_REQUIRES_REVIEW'}:
+            self.backup_status['state']='BLOCKED'
+        elif time.monotonic()<self.retry_after:
+            self.backup_status['state']='RETRY_WAIT'
+            reasons.append('BACKUP_RESTORE_FAILED')
+        else:
+            try:
+                self.backup()
+                self.backup_status.update(state='COMPLETED',age_seconds=0)
+                return
+            except Exception:
+                self.retry_after=time.monotonic()+300
+                reasons.append('BACKUP_RESTORE_FAILED')
+                self.backup_status['state']='FAILED'
+        if age is not None or 'backup_helper' in self.config:
+            reasons.append('BACKUP_OVERDUE')
 
     def tick(self,*,backup=True):
         reasons=[]
         try:disk_budget(self.root,self.minimum)
         except OSError:reasons.append('DISK_RESERVE_LOW')
-        if reasons:return self.event('DEGRADED',reasons)
+        if reasons:
+            self._schedule_backup(backup,reasons)
+            return self.event('DEGRADED',reasons)
         try:self.dependencies()
         except Exception:reasons.append('DEPENDENCY_START_FAILED')
         if not reasons and self.config.get('flink'):
@@ -155,9 +223,7 @@ class Guardian:
                 if any(row['unresolved_dead'] or row['lineage_unknown'] for row in value['sources']):reasons.append('COLLECTION_REQUIRES_REVIEW')
                 if value['projections']['oldest_pending_seconds']>300:reasons.append('PROJECTION_LAG_HIGH')
             except Exception:reasons.append('READINESS_UNAVAILABLE')
-        if backup and not reasons:
-            try:self.backup()
-            except Exception:reasons.append('BACKUP_RESTORE_FAILED')
+        self._schedule_backup(backup,reasons)
         if self.config.get('observe_synthetic_paper'):
             try:
                 from scripts.paper_trial_monitor import capture
