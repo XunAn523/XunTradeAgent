@@ -19,9 +19,21 @@ RISK={'maximum_exposure':.25,'minimum_stop_fraction':.005,'maximum_stop_fraction
 
 def compile_factor(formula):
     if not isinstance(formula,str) or len(formula)>2000:raise ValueError('FACTOR_SOURCE_BUDGET')
-    source=ast.parse(formula,mode='eval')
-    if any(isinstance(node,ast.Lambda) for node in ast.walk(source)):raise ValueError('FACTOR_LAMBDA_FORBIDDEN')
-    ir=compile_expression(formula,expected='number')
+    try:
+        source=ast.parse(formula,mode='eval')
+    except (SyntaxError, UnicodeError) as exc:
+        raise ValueError('FACTOR_SYNTAX_INVALID') from exc
+    for node in ast.walk(source):
+        if isinstance(node,ast.Lambda):
+            raise ValueError('FACTOR_LAMBDA_FORBIDDEN')
+        if (isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
+                and node.func.attr in {'open','high','low','close','volume'} and node.args
+                and isinstance(node.args[0],ast.UnaryOp) and isinstance(node.args[0].op,ast.USub)):
+            raise ValueError('FACTOR_FUTURE_REFERENCE')
+    try:
+        ir=compile_expression(formula,expected='number')
+    except ValueError as exc:
+        raise ValueError('FACTOR_EXPRESSION_INVALID') from exc
     pending=[ir]
     while pending:
         node=pending.pop()
@@ -94,6 +106,35 @@ def replay_roles(rows,components,segment,execution,*,disabled=None):
         decision=lambda index,account:role_decision(selected,index,account,components,start=segment['start'],stop=segment['stop'],disabled=disabled))
 
 
+_PUBLIC_REASONS = frozenset({
+    'FACTOR_SYNTAX_INVALID', 'FACTOR_LAMBDA_FORBIDDEN', 'FACTOR_SOURCE_BUDGET',
+    'FACTOR_LOOKBACK_BUDGET', 'FACTOR_FUTURE_REFERENCE', 'FACTOR_EXPRESSION_INVALID',
+    'FACTOR_CONTEXT_FORBIDDEN', 'FACTOR_OPERATOR_FORBIDDEN', 'FACTOR_VARIANCE_REQUIRED',
+    'FACTOR_COVERAGE_REQUIRED', 'FACTOR_VALUE_MISSING', 'DUPLICATE_ROLE_FORMULA',
+    'DUPLICATE_ROLE_SIGNAL', 'ROLE_POSITION_PATH_REQUIRED',
+})
+
+
+def _rejection_code(error):
+    # Never echo source text, expression diagnostics or values from a market row.
+    if isinstance(error, RecursionError):
+        return 'FACTOR_COMPLEXITY_LIMIT'
+    if isinstance(error, ZeroDivisionError) or isinstance(error.__cause__, ZeroDivisionError):
+        return 'FACTOR_DIVISION_BY_ZERO'
+    if isinstance(error, EvaluationUnavailable):
+        return 'FACTOR_COMPLEXITY_LIMIT' if error.code == 'BUDGET_EXCEEDED' else 'FACTOR_NUMERIC_UNAVAILABLE'
+    if isinstance(error, ArithmeticError):
+        return 'FACTOR_NUMERIC_UNAVAILABLE'
+    return str(error) if str(error) in _PUBLIC_REASONS else 'ROLE_FORMULA_OR_PATH_REJECTED'
+
+
+def _training_signal(role, values, fit):
+    # The same positive affine transform yields the same training z-scores.
+    # Never inspect selection or holdout to decide which hypothesis to keep.
+    series = values[fit['fit_start']:fit['fit_stop']]
+    return role, tuple(round(finite((x-fit['mean'])/fit['scale']), 10) for x in series)
+
+
 def evaluate_proposals(proposals,rows,plan):
     batch=ProposalBatch.model_validate(proposals)
     if len(rows)!=plan['research_prefix_stop'] or len(rows)>=plan['segments']['holdout']['start']:
@@ -101,6 +142,7 @@ def evaluate_proposals(proposals,rows,plan):
     output={'version':VERSION,'risk':RISK,'qualification':'SYNTHETIC_TECHNICAL_ONLY',
             'mapping_policy':'TRAIN_ONLY_NO_LABEL_FIT','candidates':[],'rejections':[],'series':{}}
     seen=set()
+    accepted_signals=set()
     for ordinal,proposal in enumerate(batch.proposals):
         try:
             ir=compile_factor(proposal.formula)
@@ -109,6 +151,9 @@ def evaluate_proposals(proposals,rows,plan):
             seen.add(identity)
             values=vector(ir,rows)
             fit=mapping(values,plan['segments']['train'])
+            signal=_training_signal(proposal.role,values,fit)
+            if signal in accepted_signals:
+                raise ValueError('DUPLICATE_ROLE_SIGNAL')
             component={'values':values,'mapping':fit}
             reports={name:replay_roles(rows,{proposal.role:component},plan['segments'][name],plan['execution']) for name in ('train','selection')}
             if any(report['metrics']['trade_count']==0 for report in reports.values()):raise ValueError('ROLE_POSITION_PATH_REQUIRED')
@@ -117,11 +162,13 @@ def evaluate_proposals(proposals,rows,plan):
                 'role_reports':{name:{'header':{key:value for key,value in report.items() if key not in SERIES},'metrics':report['metrics'],'report_hash':canonical_hash(report),
                     'position_decisions':sum(float(item['position_quantity'])>0 for item in report['decisions'])} for name,report in reports.items()},
                 'component_qualification':'TECHNICAL_ROLE_COMPUTATION_ONLY','formal_factor_qualified':False}
-            output['candidates'].append(candidate)
-            output['series'][identity+':values']=[{'observed_at':row['close_time'],'value':value} for row,value in zip(rows,values)]
+            series={identity+':values':[{'observed_at':row['close_time'],'value':value} for row,value in zip(rows,values)]}
             for name,report in reports.items():
-                for field in SERIES:output['series'][identity+':'+name+':'+field]=report[field]
-        except (ValueError,ArithmeticError,RecursionError):
-            output['rejections'].append({'ordinal':ordinal,'role':proposal.role,'reason':'ROLE_FORMULA_OR_PATH_REJECTED'})
+                for field in SERIES:series[identity+':'+name+':'+field]=report[field]
+            accepted_signals.add(signal)
+            output['candidates'].append(candidate)
+            output['series'].update(series)
+        except (ValueError,ArithmeticError,RecursionError) as error:
+            output['rejections'].append({'ordinal':ordinal,'role':proposal.role,'reason':_rejection_code(error)})
     output['covered_roles']=sorted({candidate['role'] for candidate in output['candidates']})
     return output
