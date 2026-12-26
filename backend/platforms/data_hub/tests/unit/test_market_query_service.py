@@ -146,7 +146,7 @@ class MarketQueryServiceTests(IsolatedAsyncioTestCase):
         self.assertTrue(bar.is_closed)
         self.assertEqual(str(bar.high), "107")
         self.assertEqual(str(bar.low), "99")
-        self.assertEqual(str(bar.volume), "1000")
+        self.assertEqual(str(bar.volume), "100000")
         self.assertEqual(bar.derived_from_timeframe, CanonicalTimeframe.H1)
 
     async def test_concurrent_cache_misses_share_one_upstream_request(self) -> None:

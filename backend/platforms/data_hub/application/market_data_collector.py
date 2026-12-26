@@ -169,8 +169,10 @@ class MarketDataCollector:
             raise ValueError('A stable collection identity must be nonblank and bounded')
         if self._dispatch is not None:
             kind={CollectionPriority.INTERACTIVE:'market-interactive',CollectionPriority.DETAIL:'market-detail',CollectionPriority.BACKGROUND:'market-background'}[job.priority]
-            key=request_identity or job.key+':'+str(int(time.time()/2))
-            return await self._dispatch.enqueue(kind,job.key,key,asdict(job))
+            if request_identity is not None:
+                # Workflows and watchlist slots own their idempotency boundary.
+                return await self._dispatch.enqueue(kind, job.key, request_identity, asdict(job))
+            return await self._dispatch.enqueue_public_refresh(kind, job.key, asdict(job), int(time.time() / 2))
         if request_identity is not None:
             raise ValueError('Workflow collection requires durable Kafka dispatch')
         async with self._pending_guard:

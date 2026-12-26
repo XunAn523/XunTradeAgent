@@ -41,7 +41,8 @@ class FormatTransformerFactory:
                 transformer.provider_id,
                 registration.asset_class,
                 registration.data_kind,
-                transformer.transformer_version,
+                # Source schema can stay fixed across normalization revisions.
+                getattr(transformer, "provider_schema_version", transformer.transformer_version),
             )
             if key in self._transformers:
                 raise ValueError(f"duplicate transformer registration: {key}")

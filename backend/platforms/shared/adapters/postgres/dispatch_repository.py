@@ -27,11 +27,25 @@ class DispatchRepository:
         return self._pool
 
     @staticmethod
-    async def enqueue_in(connection,kind,aggregate_id,key,payload):
+    async def enqueue_in(connection,kind,aggregate_id,key,payload,*,public_window=None):
         contract=CONTRACTS[kind]
         raw=json.dumps(payload,sort_keys=True,separators=(',',':'),allow_nan=False)
         if len(raw.encode())>contract.max_bytes:raise ValueError('Dispatch payload exceeds its contract budget')
         digest=hashlib.sha256(raw.encode()).hexdigest()
+        if public_window is not None:
+            # Serialize only identical public refreshes. No row lock on the
+            # worker's lease, and no resetting retry/backoff on a page reload.
+            scope = f'public-refresh:v1:{LOCAL_TENANT_ID}:{kind}:{digest}'
+            await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))', scope)
+            active = await connection.fetchval("""
+                select dispatch_id from core.dispatch_tasks
+                where tenant_id=$1::uuid and kind=$2 and request_hash=$3 and aggregate_id=$4
+                  and idempotency_key like 'public-refresh:v1:%'
+                  and state in ('PENDING','RUNNING','WAITING')
+                limit 1""", LOCAL_TENANT_ID, kind, digest, str(aggregate_id))
+            if active:
+                return str(active)
+            key = f'public-refresh:v1:{digest}:{public_window}'
         await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','dispatch:'+kind+':'+key)
         existing=await connection.fetchrow('select dispatch_id,request_hash from core.dispatch_tasks where tenant_id=$1::uuid and kind=$2 and idempotency_key=$3',LOCAL_TENANT_ID,kind,key)
         if existing is not None:
@@ -54,6 +68,18 @@ class DispatchRepository:
     async def enqueue(self,kind,aggregate_id,key,payload):
         async with (await self.pool()).acquire() as connection:
             async with connection.transaction():return await self.enqueue_in(connection,kind,aggregate_id,key,payload)
+
+    async def enqueue_public_refresh(self, kind, aggregate_id, payload, window):
+        if (kind not in {'market-interactive', 'market-detail', 'market-background'}
+                or payload.get('kind') not in {'bars', 'trade-tape', 'order-book', 'watchlist-quotes'}
+                or payload.get('key') != aggregate_id or aggregate_id.startswith('sample:')
+                or type(window) is not int or window < 0):
+            raise ValueError('Expected an automatic public market refresh')
+        # The marker keeps explicit requests out of the refresh payload hash.
+        # Redrives inherit the payload but use a distinct idempotency namespace.
+        async with (await self.pool()).acquire() as connection, connection.transaction():
+            return await self.enqueue_in(connection, kind, aggregate_id, None,
+                                         {**payload, 'public_refresh': True}, public_window=window)
 
     async def get(self,identifier):
         row=await (await self.pool()).fetchrow('select * from core.dispatch_tasks where tenant_id=$1::uuid and dispatch_id=$2::uuid',LOCAL_TENANT_ID,identifier)
@@ -99,7 +125,8 @@ class DispatchRepository:
                 expired=collection and await connection.fetchval("select clock_timestamp()-$1>=interval '1 hour'",row['created_at'])
                 dead=failures>=8 or row['delivery_count']>=3600 or expired or bool(collection and detail and not detail.get('retryable',True))
                 state='SUCCEEDED' if completed else 'DEAD' if dead else 'WAITING'
-                delay=retry_delay(identifier,failures,detail or {}) if collection and error else 2
+                delay=retry_delay(identifier,failures,detail or {},
+                                  deliveries=row['delivery_count']) if collection and error else 2
                 await connection.execute('''update core.dispatch_tasks set state=$2,failure_count=$3,last_error=$4,
                     last_error_detail=$5::jsonb,lease_until=null,lease_token=null,lease_owner=null,
                     next_delivery_at=clock_timestamp()+make_interval(secs=>$6),eligible_at=clock_timestamp()+make_interval(secs=>$6),

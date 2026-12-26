@@ -78,7 +78,11 @@ def diagnostic(error):
     return result
 
 
-def retry_delay(identifier,failures,detail):
-    base=min(300,5*2**min(max(failures-1,0),6))
-    jitter=int(hashlib.sha256((identifier+':'+str(failures)).encode()).hexdigest()[:8],16)/0xffffffff
-    return min(3600,max(base*(1+.2*jitter),detail.get('retry_after_seconds',0)))
+def retry_delay(identifier, failures, detail, *, deliveries=0):
+    # Local cooldowns consume deliveries but must not consume provider failures.
+    # An unavailable upstream still follows its own failure counter afterwards.
+    attempt = max(deliveries - failures, 1) if detail.get('deferred') else failures
+    base = min(300, 5 * 2**min(max(attempt - 1, 0), 6))
+    jitter = int(hashlib.sha256(f'{identifier}:{attempt}'.encode()).hexdigest()[:8], 16) / 0xffffffff
+    floor = retry_after(detail.get('retry_after_seconds')) or 0
+    return min(3600, max(base, floor) + base * .2 * jitter)

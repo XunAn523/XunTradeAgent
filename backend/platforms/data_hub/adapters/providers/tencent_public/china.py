@@ -54,12 +54,22 @@ def _detail(symbol: str, action: str, page: int = 0) -> tuple[int, str]:
 
 def _print(raw: str, date: str) -> ProviderTradePrint:
     try:
-        seq, clock, price, _, lots, _, side = raw.split('/')
+        seq, clock, price, change, lots, turnover, side = raw.split('/')
         event_time = datetime.strptime(f'{date} {clock}', '%Y%m%d %H:%M:%S').replace(tzinfo=_CST)
         px, quantity = Decimal(price), Decimal(lots)
-        if not (seq.isdigit() and px.is_finite() and px > 0 and quantity.is_finite() and quantity > 0):
+        if not (seq.isdigit() and px.is_finite() and px > 0 and quantity.is_finite()):
             raise ValueError
-        return ProviderTradePrint(int(seq) + 1, event_time.astimezone(timezone.utc), px, quantity * 100,
+        if quantity > 0:
+            shares = quantity * 100
+        elif (lots == '0' and side in ('B', 'S') and re.fullmatch(r'[0-9]+\.[0-9]{2}', price)
+              and re.fullmatch(r'-?[0-9]+\.[0-9]{2}', change) and re.fullmatch(r'[1-9][0-9]*', turnover)
+              and Decimal(turnover) < px * 100):
+            # Tencent can report zero whole lots with a positive amount below
+            # one lot. The amount cannot establish an exact share count.
+            shares = None
+        else:
+            raise ValueError
+        return ProviderTradePrint(int(seq) + 1, event_time.astimezone(timezone.utc), px, shares,
                                   {'B': TradeSide.BUY, 'S': TradeSide.SELL, 'M': TradeSide.NEUTRAL}.get(side, TradeSide.UNKNOWN))
     except (ValueError, InvalidOperation) as exc:
         raise UpstreamSchemaInvalidError('Invalid Tencent trade print') from exc

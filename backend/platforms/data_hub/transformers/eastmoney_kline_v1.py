@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+import re
 
 from platforms.data_hub.domain.canonical_market_bar import BarSource, CanonicalMarketBar
-from platforms.data_hub.domain.instrument import Instrument
+from platforms.data_hub.domain.instrument import AssetClass, Instrument
 from platforms.data_hub.domain.market_calendar import MarketCalendar
 from platforms.data_hub.domain.market_data_kind import MarketDataKind
 from platforms.data_hub.domain.quality import QualityStatus
@@ -15,9 +16,31 @@ from platforms.data_hub.transformers.canonical_validator import validate_bar
 from platforms.shared.kernel.errors import UpstreamSchemaInvalidError
 
 
+_A_SHARE = {
+    "CN.SSE": ("1", re.compile(r"(?:600|601|603|605|688)[0-9]{3}")),
+    "CN.SZSE": ("0", re.compile(r"(?:000|001|002|003|300|301)[0-9]{3}")),
+    "CN.BSE": ("0", re.compile(r"(?:43|83|87|88|92)[0-9]{4}")),
+}
+
+
+def _volume_multiplier(page: ProviderBarPage, instrument: Instrument, mapping: SymbolMapping) -> int:
+    # EastMoney f56 is in lots for mainland A-shares. Never infer the unit
+    # from turnover/close, which can differ for adjusted or aggregated bars.
+    source = _A_SHARE.get(instrument.venue_id)
+    if not (instrument.asset_class == AssetClass.EQUITY and instrument.volume_unit == "SHARE"
+            and instrument.quote_currency == "CNY" and source and source[1].fullmatch(instrument.symbol)):
+        return 1
+    if (mapping.provider_id != page.provider_id or mapping.instrument_id != instrument.instrument_id
+            or mapping.provider_symbol != f"{source[0]}.{instrument.symbol}"
+            or instrument.instrument_id != Instrument.build_id(AssetClass.EQUITY, instrument.venue_id, instrument.symbol)):
+        raise UpstreamSchemaInvalidError("EastMoney A-share symbol mapping mismatch")
+    return 100
+
+
 class EastMoneyKlineV1Transformer:
     provider_id = "eastmoney_public"
-    transformer_version = "eastmoney-kline-v1"
+    provider_schema_version = "eastmoney-kline-v1"
+    transformer_version = "eastmoney-kline-v2"
     data_kind = MarketDataKind.BAR
 
     def to_canonical(
@@ -28,8 +51,11 @@ class EastMoneyKlineV1Transformer:
         calendar: MarketCalendar,
     ) -> list[CanonicalMarketBar]:
         bars_by_close_time: dict[datetime, CanonicalMarketBar] = {}
+        if page.provider_id != self.provider_id or page.provider_schema_version != self.provider_schema_version:
+            raise UpstreamSchemaInvalidError("Unexpected EastMoney K-line source or schema")
+        volume_multiplier = _volume_multiplier(page, instrument, mapping)
         for row in page.rows:
-            bar = self._to_bar(row, page, instrument, mapping, calendar)
+            bar = self._to_bar(row, page, instrument, mapping, calendar, volume_multiplier)
             previous = bars_by_close_time.get(bar.close_time)
             if previous is not None and previous != bar:
                 raise UpstreamSchemaInvalidError("EastMoney K-line contains conflicting duplicate timestamps")
@@ -43,6 +69,7 @@ class EastMoneyKlineV1Transformer:
         instrument: Instrument,
         mapping: SymbolMapping,
         calendar: MarketCalendar,
+        volume_multiplier: int,
     ) -> CanonicalMarketBar:
         fields = [part.strip() for part in row.split(",")]
         if len(fields) < 7:
@@ -51,7 +78,7 @@ class EastMoneyKlineV1Transformer:
             label = fields[0]
             close_local, open_local = self._resolve_boundaries(label, page, calendar)
             open_price, close_price, high_price, low_price = (Decimal(fields[index]) for index in (1, 2, 3, 4))
-            volume = Decimal(fields[5])
+            volume = Decimal(fields[5]) * volume_multiplier
             turnover = Decimal(fields[6])
         except (InvalidOperation, ValueError) as exc:
             raise UpstreamSchemaInvalidError("EastMoney K-line contains an invalid decimal or timestamp") from exc

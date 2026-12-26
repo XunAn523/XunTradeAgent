@@ -5,6 +5,47 @@ from platforms.shared.adapters.postgres.outbox_repository import LOCAL_TENANT_ID
 from platforms.data_hub.adapters.clickhouse.market_fact_store import ClickHouseMarketFactStore
 
 
+def source_rating(outcomes, p95):
+    """Public display routing only. Terminal delivery latency includes queueing."""
+    if not outcomes:
+        return dict(health_score=None, health_state='UNKNOWN', recent_samples=0,
+                    delivery_p95_seconds=None)
+    lag = max(0., float(p95 or 0))
+    reliability = outcomes.count('SUCCEEDED') / len(outcomes)
+    score = round(100 * reliability / (1 + min(lag, 300) / 300))
+    if len(outcomes) < 3:
+        state = 'UNKNOWN'
+    elif outcomes[:3] == ['DEAD'] * 3:
+        state = 'OPEN'
+    else:
+        state = 'HEALTHY' if score >= 80 else 'DEGRADED'
+    return dict(health_score=score, health_state=state, recent_samples=len(outcomes),
+                delivery_p95_seconds=round(lag, 3))
+
+
+async def recent_outcomes(connection):
+    # Cap the history per provider and data type. A stale sample is a no-op
+    # delivery, so do not count scheduled sampling as interactive success.
+    rows = await connection.fetch("""
+        with recent as (
+          select coalesce(payload->>'provider_id',payload#>>'{bars_query,provider_id}') provider,
+                 payload->>'kind' job, state, completed_at, dispatch_id,
+                 extract(epoch from completed_at-created_at) as latency
+          from core.dispatch_tasks
+          where tenant_id=$1::uuid and kind in ('market-detail','market-interactive')
+            and state in ('SUCCEEDED','DEAD') and completed_at >= now()-interval '24 hours'
+            and coalesce(payload->>'key','') not like 'sample:%'
+        ), numbered as (
+          select *,row_number() over(partition by provider,job order by completed_at desc,dispatch_id desc) n
+          from recent where provider is not null
+        )
+        select provider,job,array_agg(state order by n) outcomes,
+            percentile_cont(.95) within group (order by latency) p95
+        from numbered where n<=32 group by provider,job
+    """, LOCAL_TENANT_ID)
+    return {(r['provider'],r['job']): source_rating(r['outcomes'],r['p95']) for r in rows}
+
+
 async def collection_health(repository,settings,*,limit=50):
     pool=await repository.pool()
     async with pool.acquire() as connection,connection.transaction(isolation='repeatable_read',readonly=True):
@@ -27,6 +68,7 @@ async def collection_health(repository,settings,*,limit=50):
             from core.dispatch_tasks d left join resolved r on r.root=d.dispatch_id
             where d.tenant_id=$1::uuid and d.kind like 'market-%'
             group by 1,2 order by 1,2''',LOCAL_TENANT_ID)
+        ratings = await recent_outcomes(connection)
         attempts=await connection.fetchrow('''select count(*) as deliveries,
             count(*) filter(where a.outcome='SUCCEEDED') as completed,
             count(*) filter(where a.diagnostic->>'deferred'='true') as cooldown_waits,
@@ -44,6 +86,7 @@ async def collection_health(repository,settings,*,limit=50):
             where d.tenant_id=$1::uuid and d.kind='projection' and d.state='DEAD' ''',LOCAL_TENANT_ID)
     sources=[dict(row) for row in rows]
     for source in sources:
+        source.update(ratings.get((source['provider_id'],source['job_kind']),source_rating([],None)))
         if source['last_success_at']:source['last_success_at']=source['last_success_at'].isoformat()
         terminal=source['succeeded']+source['unresolved_dead']
         source['terminal_task_completion_ratio']=source['succeeded']/terminal if terminal else None
@@ -57,6 +100,7 @@ async def stored_freshness(settings,*,limit):
     store=ClickHouseMarketFactStore(settings.clickhouse_url,settings.clickhouse_user,settings.clickhouse_password,
         connect_timeout=1,read_timeout=2,query_retries=0)
     definitions=(('bars','market_data.canonical_bar_revisions_v1','close_time','timeframe','is_closed=1','BAR_CLOSE_TIME'),
+        ('trades','market_data.trade_prints_logical_v1','observed_at',"'trade'",'1','PUBLIC_PRINT_TIME'),
         ('quotes','market_data.quote_ticks_logical_v1','observed_at',"'quote'",'1','ADAPTER_OBSERVED_AT'),
         ('order-book','market_data.order_book_l1_snapshots_logical_v1','observed_at',"'book'",'1','ADAPTER_OBSERVED_AT'))
     try:

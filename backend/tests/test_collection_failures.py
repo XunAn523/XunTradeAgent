@@ -6,6 +6,15 @@ import pytest
 from platforms.shared.kernel.collection_failures import diagnostic,retry_after,retry_delay
 from platforms.shared.kernel.errors import ProviderUnavailableError,UpstreamSchemaInvalidError
 
+
+def test_local_deferral_backs_off_without_inflating_real_failures():
+    local = {"deferred": True, "reason": "LOCAL_RATE_LIMIT"}
+    values = [retry_delay("fixed", 0, local, deliveries=n) for n in range(1, 6)]
+    assert values == sorted(set(values))
+    assert retry_delay("fixed", 1, {}, deliveries=20) == retry_delay("fixed", 1, {})
+    assert 120 <= retry_delay("fixed", 0, dict(local, retry_after_seconds=120), deliveries=1) < 121
+    assert retry_delay("fixed", 0, dict(local, retry_after_seconds=7200), deliveries=100) == 3600
+
 def test_wrapped_http_diagnostics_preserve_status_and_retry_after_without_secrets():
     headers=Message();headers['Retry-After']='120';headers['Authorization']='Bearer private-secret'
     underlying=HTTPError('https://private-user:private-secret@host.invalid/path?key=private-secret',429,'private-secret',headers,None)

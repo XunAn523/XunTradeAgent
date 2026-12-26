@@ -360,6 +360,12 @@ class DatasetSnapshotService:
                     or bar.instrument_id != request.instrument_id
                     or bar.timeframe != request.timeframe or not bar.is_closed):
                 raise ValueError("historical bars do not match the requested source and scope")
+            # v1 stored A-share lots under a SHARE label. Never repair frozen
+            # rows in place or mix them with v2 when freezing a new study.
+            if (request.provider_id == 'eastmoney_public' and bar.instrument_id.startswith('EQUITY:CN.')
+                    and bar.source.transformer_version == 'eastmoney-kline-v1'
+                    and bar.volume_unit == 'SHARE' and bar.volume is not None):
+                raise ValueError('EASTMONEY_VOLUME_RECOLLECTION_REQUIRED')
             prices = [bar.open, bar.high, bar.low, bar.close]
             if (not all(value.is_finite() and value > 0 for value in prices)
                     or bar.low > min(bar.open, bar.close) or bar.high < max(bar.open, bar.close)
