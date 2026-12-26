@@ -22,3 +22,5 @@
 当前固定运行版为 `eb158e85808e`，schema 0071，API `127.0.0.1:8004`。启用需要统一栈、`EXECUTION_MODE=paper`、`WORKFLOW_B_ENABLED=1` 和安全的 `WORKFLOW_B_MODEL_METADATA`；只有 PA 分析 worker 获得其模型凭据。一般迁移、Kafka topic 和 worker 操作分别使用 `scripts.migrate`、`scripts.setup_unified_topics`、`scripts.worker_runtime`。本机活动部署登记在 `backend/var/deployments/workflow-a-20261120/active-release.json`，B 的切换、费用与验收收据在 `backend/var/deployments/workflow-b-20261120/`；私有 profile 不入 Git，不应复制到聊天。
 
 此次真实模型活动 `01a1f6c5-b96e-74d3-ab71-2906a2e6fb46` 返回 NO_TRADE，完整到达对账。原累计费用上界 ¥0.278294/¥10，预留 0；活动额度已占 3/3、模型请求 4/8。剩余金额不等于自动增加活动次数；下一次收费分析不能绕过原授权组的次数门槛。具体结果见[完整验收](workflow-b-acceptance-20261120.md)，实现批次与回归见[开发记录](../development/workflow-b-delivery-20261120.md)。
+
+两条工作流共用一份累计授权。新请求按完整请求大小和输出上限预留，结算后释放差额。查看[动态预算规则与双工作流真实验收](workflow-model-budget.md)。
