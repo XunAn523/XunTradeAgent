@@ -52,7 +52,7 @@ async def test_acceptance_inherits_one_grant_and_shared_actual_usage(campaign):
     with pytest.raises(ValueError,match='reset'):await child.service.authorize(child.run['run_id'],'ANOTHER_TEN_WOULD_RESET',10)
     calls=await asyncio.gather(reserve(root),reserve(child))
     assert all(str(row['grant_id'])==identifier for row in calls)
-    assert await pool.fetchval('select reserved_cny from workflow.model_grants')==Decimal('4.04')
+    assert await pool.fetchval('select reserved_cny from workflow.model_grants')==sum(row['reservation_cny'] for row in calls)<Decimal('0.10')
     await asyncio.gather(*(execute(f,call) for f,call in zip((root,child),calls)))
     row=await pool.fetchrow('select * from workflow.model_grants')
     assert row['committed_cny']==Decimal('.0036') and row['reserved_cny']==0 and row['authorized_cny']==10
@@ -62,8 +62,8 @@ async def test_acceptance_inherits_one_grant_and_shared_actual_usage(campaign):
 
 async def test_concurrent_activities_cannot_spend_unknown_reserved_money(campaign):
     root,child,service=campaign;pool=await root.repo.pool()
-    await root.service.authorize(root.run['run_id'],'BOUNDED_THREE_CNY',3)
-    await service.link_acceptance(root.run['run_id'],child.run['run_id'],'BOUNDED_THREE_CNY')
+    await root.service.authorize(root.run['run_id'],'SHARED_FIVE_FEN',Decimal('0.05'))
+    await service.link_acceptance(root.run['run_id'],child.run['run_id'],'SHARED_FIVE_FEN')
     calls=await asyncio.gather(reserve(root),reserve(child))
     assert sum(row is not None for row in calls)==1
     winner=0 if calls[0] else 1;f=(root,child)[winner];other=(root,child)[1-winner]
@@ -73,7 +73,7 @@ async def test_concurrent_activities_cannot_spend_unknown_reserved_money(campaig
     assert (await f.service.get(f.run['run_id'],0))['state']=='UNKNOWN'
     await other.repo.control(other.run['run_id'],'resume')
     assert await reserve(other) is None
-    assert await pool.fetchval('select reserved_cny from workflow.model_grants')==Decimal('2.02')
+    assert await pool.fetchval('select reserved_cny from workflow.model_grants')==calls[winner]['reservation_cny']
     assert await pool.fetchval('select committed_cny from workflow.model_grants')==0
     assert f.provider.calls==1 and other.provider.calls==0
 

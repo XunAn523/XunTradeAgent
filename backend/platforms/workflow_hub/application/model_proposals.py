@@ -9,10 +9,10 @@ from platforms.shared.kernel.ids import new_uuid7
 from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.application.study import StudyDesignService
 from platforms.workflow_hub.domain.contracts import StageResult
-from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY,ProposalBatch,request_reservation,usage_upper
+from platforms.workflow_hub.domain.model_proposals import ProposalBatch,proposal_payload,request_reservation,usage_upper
 from platforms.data_hub.application.data_policy import resolve_profile
 from platforms.data_hub.domain.data_use import DataUse,DataUseDeniedError,require_data_use
-from platforms.workflow_hub.application.campaign_budget import budget_for
+from platforms.workflow_hub.application.campaign_budget import billing_overrun,budget_for
 
 
 class ProposalService:
@@ -21,8 +21,8 @@ class ProposalService:
 
     async def authorize(self, run_id, authority_key, amount):
         amount=Decimal(str(amount))
-        if not amount.is_finite() or not 0<amount<=10:
-            raise WorkflowConflict('Model authorization must be in (0,10] CNY')
+        if not amount.is_finite() or not 0<amount<=10 or amount!=amount.quantize(Decimal('0.00000001')):
+            raise WorkflowConflict('Model authorization must be in (0,10] CNY with at most eight decimal places')
         async with (await self.repository.pool()).acquire() as connection:
             async with connection.transaction():
                 await connection.execute('select pg_advisory_xact_lock(hashtextextended($1,0))','model-authority:'+authority_key)
@@ -91,16 +91,18 @@ class ProposalService:
                 if budget is None:return StageResult(disposition='WAIT',reason='MODEL_BUDGET_REQUIRED')
                 from platforms.workflow_hub.application.campaign_budget import model_request_count
                 count=await model_request_count(connection,budget['grant_id'])
-                reservation=request_reservation()
+                estimate=request_reservation(proposal_payload(prompt))
+                reservation=estimate.amount
                 if (count>=min(design['plan']['limits']['model_requests'],budget['max_model_requests']) or budget['provider_id']!=self.provider.provider_id
-                        or budget['committed_cny']+budget['reserved_cny']+reservation>budget['authorized_cny']):
+                        or budget['committed_cny']+budget['reserved_cny']+reservation>budget['authorized_cny']
+                        or await billing_overrun(connection,budget['grant_id'])):
                     return StageResult(disposition='WAIT',reason='MODEL_BUDGET_EXHAUSTED')
                 identifier=new_uuid7()
                 await connection.execute('update workflow.model_grants set reserved_cny=reserved_cny+$2 where grant_id=$1',budget['grant_id'],reservation)
                 await connection.execute('''insert into workflow.model_calls(call_id,run_id,grant_id,generation,provider_id,model,configuration_hash,
                     price_policy,prompt,prompt_hash,origin,state,reservation_cny) values($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,'QUEUED',$12)''',
                     identifier,context['run_id'],budget['grant_id'],context['generation'],self.provider.provider_id,self.provider.model,
-                    self.provider.configuration_hash,json.dumps(PRICE_POLICY),json.dumps(prompt),canonical_hash(prompt),self.provider.origin,reservation)
+                    self.provider.configuration_hash,json.dumps(estimate.policy),json.dumps(prompt),canonical_hash(prompt),self.provider.origin,reservation)
                 dispatch=await self.repository.enqueue_in(connection,'model-proposal',context['run_id'],identifier,{'call_id':identifier})
                 await connection.execute('update workflow.model_calls set dispatch_id=$2::uuid where call_id=$1::uuid',identifier,dispatch)
         return StageResult(disposition='WAIT',reason='MODEL_QUEUED')
@@ -128,6 +130,13 @@ class ProposalService:
                     return dict(row),False
                 if self.provider.configuration_hash!=row['configuration_hash'] or self.provider.origin!=row['origin']:
                     raise WorkflowConflict('Model route changed after reservation')
+                prompt=decoded(row['prompt'])
+                estimate=request_reservation(proposal_payload(prompt))
+                stored=decoded(row['price_policy'])
+                if (canonical_hash(prompt)!=row['prompt_hash'] or estimate.amount>row['reservation_cny']
+                        or ('reservation' in stored and stored!=estimate.policy)
+                        or await billing_overrun(connection,row['grant_id'])):
+                    raise WorkflowConflict('Model input or budget differs from reservation')
                 delivery=await connection.fetchrow('select delivery,delivery_hash from workflow.data_requirements where run_id=$1',row['run_id'])
                 design=await connection.fetchrow('select scope,holdout_bundle_hash from workflow.study_designs where run_id=$1',row['run_id'])
                 if (delivery is None or canonical_hash(decoded(delivery['delivery']))!=delivery['delivery_hash']
@@ -161,6 +170,10 @@ class ProposalService:
             state,error=('INVALID','MODEL_OUTPUT_INVALID') if metadata is not None else ('UNKNOWN','MODEL_RESULT_UNKNOWN')
         usage=metadata.get('usage') if metadata else None
         cost=usage_upper(usage)
+        if cost is not None and cost>row['reservation_cny']:
+            state,error,cost='UNKNOWN','MODEL_USAGE_OVER_RESERVATION',None
+        elif metadata is not None and cost is None:
+            state,error='UNKNOWN','MODEL_USAGE_NOT_EXPOSED'
         async with (await repo.pool()).acquire() as connection:
             async with connection.transaction():
                 await repo.fence(connection,str(grant['dispatch_id']),str(grant['lease_token']))

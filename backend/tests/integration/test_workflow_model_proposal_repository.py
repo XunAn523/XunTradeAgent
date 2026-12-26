@@ -79,7 +79,7 @@ async def test_unknown_request_keeps_reservation_and_is_never_retried(model_stud
     assert saved['state']=='UNKNOWN' and saved['error_code']=='MODEL_RESULT_UNKNOWN'
     assert saved['response'] is None and saved['cost_upper_cny'] is None
     budget=await (await f.repo.pool()).fetchrow('select * from workflow.model_grants')
-    assert budget['reserved_cny']==Decimal('2.02') and budget['committed_cny']==0
+    assert budget['reserved_cny']==call['reservation_cny'] and budget['committed_cny']==0
 
 
 async def test_abandoned_inflight_becomes_unknown_without_network(model_study):
@@ -98,10 +98,10 @@ async def test_cancelled_queued_call_releases_only_unused_reservation(model_stud
 
 
 async def test_budget_cannot_reset_or_oversubscribe(model_study):
-    f=model_study;await queue(f,amount=2)
+    f=model_study;await queue(f,amount=Decimal('0.01'))
     assert await f.service.get(f.run['run_id'],0) is None
     assert f.provider.calls==0
-    await f.service.authorize(f.run['run_id'],'USER_TECHNICAL_TEST_BUDGET',2)
+    await f.service.authorize(f.run['run_id'],'USER_TECHNICAL_TEST_BUDGET',Decimal('0.01'))
     with pytest.raises(ValueError,match='reset'):
         await f.service.authorize(f.run['run_id'],'USER_TECHNICAL_TEST_BUDGET',10)
     assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==0
@@ -138,7 +138,7 @@ async def test_http_failure_keeps_uncertain_billing_and_error_is_redacted(model_
     await f.service.execute(await claim(f,call))
     saved=await f.service.get(f.run['run_id'],0)
     assert saved['state']=='REJECTED' and saved['error_code']=='HTTP_401'
-    assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==Decimal('2.02')
+    assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==call['reservation_cny']
 
 
 async def test_revocation_between_queue_and_call_prevents_paid_request(model_study):
@@ -156,3 +156,35 @@ async def test_exhausted_parent_cannot_make_an_already_queued_paid_request(model
     await f.service.execute(await claim(f,call))
     assert (await f.service.get(f.run['run_id'],0))['state']=='CANCELLED' and f.provider.calls==0
     assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==0
+
+
+async def test_small_grant_records_dynamic_quote_and_no_round_up_of_authority(model_study):
+    from platforms.shared.adapters.postgres.dispatch_repository import decoded
+    from platforms.workflow_hub.domain.model_proposals import proposal_payload,request_reservation
+    f=model_study
+    with pytest.raises(ValueError,match='decimal'):
+        await f.service.authorize(f.run['run_id'],'USER_TECHNICAL_TEST_BUDGET','0.099999999')
+    call=await queue(f,amount=Decimal('0.99854'))
+    estimate=request_reservation(proposal_payload(decoded(call['prompt'])))
+    assert call['reservation_cny']==estimate.amount<Decimal('0.05')
+    assert decoded(call['price_policy'])==estimate.policy
+    await f.service.execute(await claim(f,call))
+    assert (await f.service.get(f.run['run_id'],0))['state']=='SUCCEEDED'
+
+
+@pytest.mark.parametrize('usage,code',[({},'MODEL_USAGE_NOT_EXPOSED'),
+                                      ({'prompt_tokens':990000,'completion_tokens':2},'MODEL_USAGE_OVER_RESERVATION')])
+async def test_unverified_usage_never_releases_money_or_accepts_output(model_study,usage,code):
+    f=model_study;call=await queue(f,amount=1)
+    original=f.provider.generate
+    async def generate(prompt):
+        _,response=await original(prompt)
+        return {'usage':usage},response
+    f.provider.generate=generate
+    current=await claim(f,call)
+    await f.service.execute(current)
+    await f.service.execute(current)
+    saved=await f.service.get(f.run['run_id'],0)
+    assert saved['state']=='UNKNOWN' and saved['error_code']==code and f.provider.calls==1
+    assert saved['cost_upper_cny'] is None
+    assert await (await f.repo.pool()).fetchval('select reserved_cny from workflow.model_grants')==call['reservation_cny']

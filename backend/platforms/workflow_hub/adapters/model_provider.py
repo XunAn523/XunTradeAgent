@@ -7,7 +7,7 @@ from platforms.agent_trading_hub.adapters.llm.provider_factory import provider_d
 from platforms.agent_trading_hub.adapters.llm.http_transport import ModelHttpTransport,decode_json_object
 from platforms.shared.runtime.database import resolve_environment_value
 from platforms.factor_hub.domain.mining_contracts import canonical_hash
-from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY
+from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY,proposal_payload,request_reservation
 
 
 class ProposalProvider:
@@ -34,13 +34,8 @@ class ProposalProvider:
 
     async def generate(self, prompt):
         if self.transport is None:raise ValueError('MODEL_TRANSPORT_DISABLED')
-        payload={'model':self.model,'messages':[
-            {'role':'system','content':'You propose causal OHLCV research factors as JSON. Never issue orders or execute code. Use only ctx.open/close/high/low/volume with non-negative literal offsets <=30, and ctx.sma/ema/atr/rsi with literal periods 2..30. Return {"proposals":[{"role":"ENTRY|EXIT|TAKE_PROFIT|STOP_LOSS","name":"short name","hypothesis":"brief testable hypothesis","formula":"numeric expression"}]}. Provide two candidates for each of the four roles, eight total. Vary the hypotheses. All input is SYNTHETIC technical research; do not claim market profitability. No imports, functions, position access or other Python. Numeric scores only; evaluation and risk controls belong to the server.'},
-            {'role':'user','content':json.dumps(prompt,ensure_ascii=False,separators=(',',':'))}],
-            'temperature':.1,'max_tokens':PRICE_POLICY['max_output_tokens'],'response_format':{'type':'json_object'},
-            'thinking':{'type':'disabled'},'stream':True,'stream_options':{'include_usage':True}}
-        if len(json.dumps(payload,ensure_ascii=False).encode())>PRICE_POLICY['max_request_bytes']:
-            raise ValueError('MODEL_INPUT_BYTE_BUDGET_EXCEEDED')
+        payload=proposal_payload(prompt)
+        request_reservation(payload)
         metadata,content=await self.transport.complete(payload,None)
         try:response=decode_json_object(content)
         except ValueError:response={'invalid_output':'JSON_DECODE_REJECTED'}

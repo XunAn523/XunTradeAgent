@@ -16,6 +16,17 @@ async def model_request_count(connection,grant_id):
     return count
 
 
+async def billing_overrun(connection, grant_id):
+    """Do not admit more calls if a provider exceeded the frozen estimate."""
+    if await connection.fetchval("""select exists(select 1 from workflow.model_calls
+            where grant_id=$1 and error_code='MODEL_USAGE_OVER_RESERVATION')""", grant_id):
+        return True
+    if await connection.fetchval("select to_regclass('pa.model_calls') is not null"):
+        return await connection.fetchval("""select exists(select 1 from pa.model_calls
+            where grant_id=$1 and error_code='PA_USAGE_OVER_RESERVATION')""", grant_id)
+    return False
+
+
 async def activity_count(connection,grant_id):
     count=await connection.fetchval('select count(*) from workflow.campaign_members where grant_id=$1',grant_id)
     if await connection.fetchval("select to_regclass('pa.model_authorizations') is not null"):

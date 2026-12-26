@@ -10,7 +10,7 @@ from tests.integration.test_quant_workflow_repository import grant
 from platforms.factor_hub.domain.mining_contracts import canonical_hash
 from platforms.shared.kernel.ids import new_uuid7
 from platforms.workflow_hub.application.evidence import WorkflowEvidence
-from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY
+from platforms.workflow_hub.domain.model_proposals import PRICE_POLICY,PA_MAX_REQUEST_BYTES,request_reservation
 
 PAYLOAD={'model':'deepseek-flash','max_tokens':2048,'thinking':{'type':'disabled'},'messages':[{'role':'user','content':'CONTROLLED_NO_NETWORK'}]}
 
@@ -61,7 +61,8 @@ async def test_pa_authorizations_consume_the_same_activity_limit(pa_case):
 
 @pytest.mark.parametrize('kind',['transport','usage','interrupted'])
 async def test_unknown_b_request_keeps_reservation_and_never_pays_again(pa_case,kind):
-    f=pa_case;run,budget,identifier,lease=await setup(f,amount=3);transport=Transport()
+    expected=Decimal('2.02') if kind=='interrupted' else request_reservation(PAYLOAD,max_bytes=PA_MAX_REQUEST_BYTES).amount
+    f=pa_case;run,budget,identifier,lease=await setup(f,amount=expected);transport=Transport()
     transport.failure=kind=='transport';transport.unknown_usage=kind=='usage'
     try:
         if kind=='interrupted':
@@ -74,6 +75,49 @@ async def test_unknown_b_request_keeps_reservation_and_never_pays_again(pa_case,
         with pytest.raises(ValueError,match='UNKNOWN_NO_RETRY'):await budget.complete(run,'DIAGNOSIS',lease,transport,PAYLOAD)
         with pytest.raises(ValueError,match='EXHAUSTED'):await budget.complete(run,'DECISION',lease,transport,PAYLOAD)
         row=await f.pool.fetchrow('select reserved_cny,committed_cny from workflow.model_grants')
-        assert row['reserved_cny']==Decimal('2.02') and row['committed_cny']==0 and transport.calls==(0 if kind=='interrupted' else 1)
+        assert row['reserved_cny']==expected and row['committed_cny']==0 and transport.calls==(0 if kind=='interrupted' else 1)
         assert await f.pool.fetchval('select state from pa.model_calls')=='UNKNOWN'
+    finally:await budget.close()
+
+
+async def test_pa_unexpected_usage_freezes_both_stages(pa_case):
+    f=pa_case;run,budget,identifier,lease=await setup(f,amount=1)
+    transport=Transport()
+    async def excessive(payload,progress):
+        transport.calls+=1
+        return {'usage':{'prompt_tokens':80000,'completion_tokens':1}},'{"controlled":true}'
+    transport.complete=excessive
+    try:
+        with pytest.raises(ValueError,match='OVER_RESERVATION'):
+            await budget.complete(run,'DIAGNOSIS',lease,transport,PAYLOAD)
+        with pytest.raises(ValueError,match='EXHAUSTED'):
+            await budget.complete(run,'DECISION',lease,transport,PAYLOAD)
+        row=await f.pool.fetchrow('select * from workflow.model_grants')
+        assert transport.calls==1 and row['committed_cny']==0
+        assert row['reserved_cny']==request_reservation(PAYLOAD,max_bytes=PA_MAX_REQUEST_BYTES).amount
+    finally:await budget.close()
+
+
+async def test_a_held_funds_block_pa_until_real_usage_is_settled(pa_case):
+    """This grant covers either request plus settled cost, never both holds."""
+    f=pa_case
+    run,budget,identifier,lease=await setup(f,amount=Decimal('0.05'))
+    transport=Transport()
+    provider=FixtureProposalProvider()
+    service=ProposalService(f.repo,f.snapshots,provider)
+    try:
+        stage=await service.stage({'run_id':f.run['run_id'],'generation':0})
+        assert stage.reason=='MODEL_QUEUED'
+        call=await service.get(f.run['run_id'],0)
+        assert str(call['grant_id'])==identifier
+        with pytest.raises(ValueError,match='PA_MODEL_BUDGET_EXHAUSTED'):
+            await budget.complete(run,'DIAGNOSIS',lease,transport,PAYLOAD)
+        assert transport.calls==0 and await f.pool.fetchval('select count(*) from pa.model_calls')==0
+        task=await f.repo.claim(str(call['dispatch_id']),'model-proposal','controlled-budget-worker')
+        await service.execute(task)
+        await budget.complete(run,'DIAGNOSIS',lease,transport,PAYLOAD)
+        row=await f.pool.fetchrow('select * from workflow.model_grants')
+        assert provider.calls==transport.calls==1
+        assert row['reserved_cny']==0 and row['committed_cny']==Decimal('0.0036')
+        assert row['authorized_cny']==Decimal('0.05') and await model_request_count(f.pool,row['grant_id'])==2
     finally:await budget.close()

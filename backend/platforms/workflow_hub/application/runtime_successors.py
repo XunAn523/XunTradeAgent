@@ -8,7 +8,7 @@ from platforms.workflow_hub.adapters.research_results import ResearchResults
 from platforms.workflow_hub.application.campaign_budget import CampaignBudget,budget_for,activity_count,model_request_count
 from platforms.workflow_hub.application.refinement_plans import role_result
 from platforms.workflow_hub.domain.contracts import WorkflowRequest
-from platforms.workflow_hub.domain.model_proposals import request_reservation
+from platforms.workflow_hub.domain.model_proposals import proposal_ceiling
 
 
 async def successor_for(repository,run_id,*,parent=False):
@@ -75,7 +75,7 @@ class RuntimeSuccessors:
             if count>=budget['max_runs']:return None,'RUNTIME_SUCCESSOR_ACTIVITY_LIMIT'
             if action['action']=='FACTOR_SEARCH':
                 calls=await model_request_count(c,budget['grant_id'])
-                if (calls>=budget['max_model_requests'] or budget['committed_cny']+budget['reserved_cny']+request_reservation()>budget['authorized_cny']):
+                if (calls>=budget['max_model_requests'] or budget['committed_cny']+budget['reserved_cny']+proposal_ceiling()>budget['authorized_cny']):
                     return None,'RUNTIME_SUCCESSOR_MODEL_BUDGET_EXHAUSTED'
             child=await repo.create_in(c,WorkflowRequest(instrument_id=context['request'].instrument_id,mode='synthetic_paper',
                 snapshot_id=body['known_snapshot_id'],budget=context['request'].budget),'runtime-successor:'+context['run_id'])

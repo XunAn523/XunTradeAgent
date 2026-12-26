@@ -3,13 +3,41 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from platforms.workflow_hub.domain.model_proposals import ProposalBatch,request_reservation,usage_upper
+from platforms.workflow_hub.domain.model_proposals import (PA_MAX_REQUEST_BYTES, ProposalBatch, proposal_ceiling,
+    proposal_payload, request_reservation, usage_upper)
 
 
-def test_reservation_covers_the_entire_context_at_peak_rates():
-    assert request_reservation()==Decimal('2.02')
-    assert usage_upper({'prompt_tokens':1000000,'completion_tokens':2048})<=request_reservation()
+def test_reservation_uses_complete_utf8_payload_and_peak_prices():
+    small=proposal_payload({'scope':'TEST','price':'10'})
+    estimate=request_reservation(small)
+    receipt=estimate.policy['reservation']
+    assert request_reservation(proposal_payload({'price':'10','scope':'TEST'}))==estimate
+    assert estimate.amount==usage_upper({'prompt_tokens':receipt['request_bytes']+8192,'completion_tokens':2048})
+    assert Decimal('0.03')<estimate.amount<proposal_ceiling()<Decimal('0.07')
+    long=proposal_payload({'scope':'TEST','price':'10'+'\u884c'*1000})
+    assert request_reservation(long).amount-estimate.amount==Decimal('0.006')
+    assert request_reservation({**small,'max_tokens':1024}).amount<estimate.amount
     assert usage_upper({'prompt_tokens':100,'completion_tokens':200})==Decimal('.0018')
+    assert usage_upper({'prompt_tokens':1000000,'completion_tokens':2048})==Decimal('2.016384')
+
+
+@pytest.mark.parametrize('update', [
+    {'max_tokens':True}, {'max_tokens':0}, {'max_tokens':2049}, {'model':'unreviewed'},
+    {'thinking':{'type':'enabled'}}, {'n':2}, {'tools':[]}, {'messages':[]},
+    {'messages':[{'role':'user','content':[{'image_url':'redacted'}]}]},
+])
+def test_reservation_rejects_unpriced_requests(update):
+    with pytest.raises(ValueError,match='MODEL_REQUEST_POLICY'):
+        request_reservation(proposal_payload({}) | update)
+
+
+def test_byte_ceiling_distinguishes_a_and_pa():
+    payload=proposal_payload({'data':'x'*16000})
+    with pytest.raises(ValueError,match='INPUT_BYTE'):
+        request_reservation(payload)
+    assert request_reservation(payload,max_bytes=PA_MAX_REQUEST_BYTES).amount>proposal_ceiling()
+    with pytest.raises(ValueError,match='INPUT_BYTE'):
+        request_reservation(proposal_payload({'data':'x'*512000}),max_bytes=PA_MAX_REQUEST_BYTES)
 
 
 @pytest.mark.parametrize('usage',[None,{}, {'prompt_tokens':True,'completion_tokens':1},
