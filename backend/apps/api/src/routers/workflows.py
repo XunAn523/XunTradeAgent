@@ -2,7 +2,7 @@
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from platforms.workflow_hub.adapters.repository import WorkflowConflict
 from platforms.workflow_hub.domain.contracts import Stage, WorkflowRequest
@@ -67,6 +67,15 @@ async def workflow_overview(request: Request):
     return await overview(await store.pool() if store is not None else None,
                           quant=getattr(state, 'workflow_repository', None) is not None,
                           pa=getattr(state, 'pa_inputs', None) is not None)
+
+
+@router.get('/acceptance')
+def acceptance_center(request: Request, response: Response):
+    from apps.api.src.acceptance_center import require_local, snapshot
+
+    require_local(request)
+    response.headers['Cache-Control'] = 'no-store'
+    return snapshot()
 
 
 @router.get('/{run_id}')

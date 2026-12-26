@@ -1,3 +1,16 @@
+.workspace-acceptance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 9px 12px;
+  gap: 6px 16px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-card);
+  border-bottom: 1px solid var(--color-border-muted);
+  font-size: 13px;
+}
+.workspace-acceptance :is(strong, b) { color: var(--color-text-primary); }
+.workspace-acceptance a { margin-left: auto; color: var(--color-info); }
 .workspace-flows {
   border-block-end: 1px solid var(--color-border-muted);
   background: var(--color-bg-card);

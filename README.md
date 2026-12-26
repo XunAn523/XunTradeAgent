@@ -12,7 +12,9 @@ MVP 仅支持 `research` 与 `paper` 模式，不包含实盘下单。
 
 打开[本机总览](http://127.0.0.1:5177/workspace)可分别查看两条流程的阶段和下一步。参阅[双流程受控验收记录](docs/operations/dual-controlled-acceptance.md)了解合成数据测试、状态判定和真实模型等待项。
 
-Agent 问答由配置的模型生成。[研究手册与混合检索](docs/architecture/agent-rag.md)提供通用依据。普通会话保留最近 8 轮及早期问题摘要，右上角“记忆”可管理自愿启用的偏好和笔记。“运行复盘”单独核查指定运行。首次部署迁移至 0080 并发布手册索引。可选本地 BGE、pgvector 和精排的配置、严格验收及回退步骤见[运维说明](docs/operations/chat-rag-memory.md)。
+[运行与验收中心](docs/operations/p0-acceptance-center.md)单列两条隔离 Paper 记录，可通过本机只读预览核对自然收盘、进程状态和费用上限。关联改动包括[交易日历](docs/operations/p0-calendar.md)、[公开行情治理及迁移 0081](docs/operations/p0-public-collection.md)和[PA 到期顺序](docs/operations/p0-pa-close-ordering.md)。
+
+Agent 问答由配置的模型生成。[研究手册与混合检索](docs/architecture/agent-rag.md)提供通用依据。普通会话保留最近 8 轮及早期问题摘要，右上角“记忆”可管理自愿启用的偏好和笔记。“运行复盘”单独核查指定运行。首次部署迁移至 0081 并发布手册索引。可选本地 BGE、pgvector 和精排的配置、严格验收及回退步骤见[运维说明](docs/operations/chat-rag-memory.md)。
 
 ## 历史实施记录
 
